@@ -97,19 +97,19 @@ pub fn roll(entries: &[DropEntry], g: &Gameplay, mut roll: impl FnMut(u32) -> u3
 // ---------------------------------------------------------------------------
 //
 // Elements number as the crystal items run: 1 fire, 2 ice, 3 wind, 4 earth,
-// 5 lightning, 6 water; 0 none. A monster that drops shards and crystals at
-// all (its list has shard or crystal rows) drops those of its own element: its
-// family's (`server_battlenpc_genus.element`: elementals, bombs...), else the
-// weather in its zone at the time, else its region's.
+// 5 lightning, 6 water; 0 none. As in 1.0 and 2.0, every monster drops
+// shards of its own element: its family's (`server_battlenpc_genus.element`:
+// elementals, bombs...), else the weather in its zone at the time, else its
+// region's. Shards drop on nearly every kill (`[drops] shard_chance_percent`,
+// 1 to `shard_count_max`); crystals, the next tier, only from monsters of
+// `crystal_min_level` and up, at `crystal_chance_percent`. A monster too weak
+// to give EXP drops neither ([`crystals_allowed`]). The drop lists' own shard
+// and crystal rows give way to these ([`without_shards_and_crystals`]).
 
 /// The Fire Shard; the six shards run 1000003-1000008 in element order.
 pub const FIRE_SHARD: u32 = 1_000_003;
 /// The Fire Crystal; the six crystals run 1000009-1000014 in element order.
 pub const FIRE_CRYSTAL: u32 = 1_000_009;
-/// Chance (per 10000) of the element's shards, 1-3 of them.
-pub const SHARD_CHANCE: u32 = 3_000;
-/// Chance (per 10000) of one crystal of the element.
-pub const CRYSTAL_CHANCE: u32 = 1_500;
 
 /// An elemental shard or crystal (not a cluster).
 pub fn is_shard_or_crystal(item_id: u32) -> bool {
@@ -154,33 +154,49 @@ pub fn crystal_element(monster: u8, weather: u16, region_id: u32) -> u8 {
     }
 }
 
-/// `entries` with its shard and crystal rows swapped for `element`'s: the
-/// shards at [`SHARD_CHANCE`] (1-3) and a crystal at [`CRYSTAL_CHANCE`]. A
-/// list without shard or crystal rows, or no element, keeps none.
-pub fn with_element(entries: &[DropEntry], element: u8) -> Vec<DropEntry> {
-    let had = entries.iter().any(|e| is_shard_or_crystal(e.item_id));
-    let mut out: Vec<DropEntry> = entries
+/// Whether a kill drops shards and crystals at all: the same cut as kill EXP
+/// (`crate::battle::exp::base_kill_exp`), judged for the highest-level
+/// player sharing the kill, so a monster too weak to give EXP gives no
+/// crystals either. Any further rule (a Grand Company gate, say) goes here.
+pub fn crystals_allowed(top_player_level: i16, mob_level: i16) -> bool {
+    crate::battle::exp::base_kill_exp(top_player_level, mob_level, 1) > 0
+}
+
+/// `entries` without its shard and crystal rows (clusters stay).
+pub fn without_shards_and_crystals(entries: &[DropEntry]) -> Vec<DropEntry> {
+    entries
         .iter()
         .filter(|e| !is_shard_or_crystal(e.item_id))
         .copied()
-        .collect();
-    if had && (1..=6).contains(&element) {
-        let k = u32::from(element) - 1;
-        out.push(DropEntry {
+        .collect()
+}
+
+/// Roll a kill's shards and crystal of `element` (none for element 0).
+/// `roll(n)` returns a number in `0..n`.
+pub fn roll_crystals(
+    element: u8,
+    mob_level: i16,
+    g: &Gameplay,
+    mut roll: impl FnMut(u32) -> u32,
+) -> Vec<Drop> {
+    let mut out = Vec::new();
+    if !(1..=6).contains(&element) {
+        return out;
+    }
+    let k = u32::from(element) - 1;
+    if roll(100) < g.shard_chance_percent {
+        let max = u32::from(g.shard_count_max.max(1));
+        out.push(Drop::Item {
             item_id: FIRE_SHARD + k,
-            quantity_min: 1,
-            quantity_max: 3,
-            chance: SHARD_CHANCE,
-            rarity: 0,
-            hq_chance: 0,
+            quantity: (1 + roll(max)) as i32,
+            quality: 1,
         });
-        out.push(DropEntry {
+    }
+    if mob_level >= g.crystal_min_level && roll(100) < g.crystal_chance_percent {
+        out.push(Drop::Item {
             item_id: FIRE_CRYSTAL + k,
-            quantity_min: 1,
-            quantity_max: 1,
-            chance: CRYSTAL_CHANCE,
-            rarity: 0,
-            hq_chance: 0,
+            quantity: 1,
+            quality: 1,
         });
     }
     out
@@ -347,8 +363,7 @@ mod tests {
     }
 
     /// #516: an ice elemental drops ice; a beast drops by the weather, and
-    /// with no weather element by its region; lists that never had crystals
-    /// get none.
+    /// with no weather element by its region.
     #[test]
     fn crystals_follow_the_monster_then_weather_then_region() {
         assert_eq!(crystal_element(2, 8013, 104), 2); // ice elemental in a heat wave
@@ -356,6 +371,40 @@ mod tests {
         assert_eq!(crystal_element(0, 8001, 102), 2); // clear Coerthas
         assert_eq!(crystal_element(0, 1, 104), 1); // the default sky, Thanalan
         assert_eq!(crystal_element(0, 8003, 999), 0);
+    }
+
+    /// #516: shards on nearly every kill, crystals from higher-level
+    /// monsters only, nothing from a monster too weak for EXP.
+    #[test]
+    fn shards_every_kill_crystals_from_higher_levels() {
+        let g = Gameplay::RETAIL;
+        let ice = |lvl, seq: &[u32]| roll_crystals(2, lvl, &g, rolls(seq));
+        let shard = |q| Drop::Item {
+            item_id: 1_000_004,
+            quantity: q,
+            quality: 1,
+        };
+        let crystal = Drop::Item {
+            item_id: 1_000_010,
+            quantity: 1,
+            quality: 1,
+        };
+        // a level-10 monster: shards (count roll 2 -> 3), never a crystal
+        assert_eq!(ice(10, &[0, 2, 0]), vec![shard(3)]);
+        // at the crystal level: shards and a crystal on low rolls
+        assert_eq!(
+            ice(g.crystal_min_level, &[0, 0, 0]),
+            vec![shard(1), crystal]
+        );
+        // high rolls: nothing
+        assert_eq!(ice(g.crystal_min_level, &[99, 99]), vec![]);
+        // no element, nothing
+        assert!(roll_crystals(0, 40, &g, rolls(&[0])).is_empty());
+
+        // the EXP cut: dlvl -20 gives no EXP, so no crystals
+        assert!(crystals_allowed(40, 30));
+        assert!(!crystals_allowed(40, 20));
+        assert!(crystals_allowed(1, 50));
 
         let mixed = [
             ORE,
@@ -368,25 +417,19 @@ mod tests {
                 hq_chance: 0,
             },
             DropEntry {
-                item_id: 1_000_006, // earth shard
+                item_id: 1_000_015, // fire cluster
                 quantity_min: 1,
-                quantity_max: 3,
+                quantity_max: 1,
                 chance: 500,
                 rarity: 0,
                 hq_chance: 0,
             },
         ];
-        let ice = with_element(&mixed, 2);
-        let ids: Vec<u32> = ice.iter().map(|e| e.item_id).collect();
-        assert_eq!(ids, vec![ORE.item_id, 1_000_004, 1_000_010]);
-        assert_eq!(ice[2].chance, CRYSTAL_CHANCE);
-        assert_eq!(ice[1].chance, SHARD_CHANCE);
-        // no element: the elemental rows go, the rest stays
-        assert_eq!(with_element(&mixed, 0), vec![ORE]);
-        // a list that never dropped crystals doesn't start
-        assert_eq!(with_element(&[ORE], 2), vec![ORE]);
-        // clusters are not touched
-        assert!(!is_shard_or_crystal(1_000_015));
+        let kept: Vec<u32> = without_shards_and_crystals(&mixed)
+            .iter()
+            .map(|e| e.item_id)
+            .collect();
+        assert_eq!(kept, vec![ORE.item_id, 1_000_015]);
     }
 
     #[test]

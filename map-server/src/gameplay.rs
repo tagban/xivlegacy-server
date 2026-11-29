@@ -82,6 +82,10 @@ impl Default for EconomySection {
 pub struct DropsSection {
     pub drop_rate_percent: i64,
     pub rare_drop_percent: i64,
+    pub shard_chance_percent: i64,
+    pub shard_count_max: i64,
+    pub crystal_chance_percent: i64,
+    pub crystal_min_level: i64,
 }
 
 impl Default for DropsSection {
@@ -89,6 +93,10 @@ impl Default for DropsSection {
         Self {
             drop_rate_percent: DROP_RATE.retail,
             rare_drop_percent: RARE_DROP.retail,
+            shard_chance_percent: SHARD_CHANCE.retail,
+            shard_count_max: SHARD_COUNT_MAX.retail,
+            crystal_chance_percent: CRYSTAL_CHANCE.retail,
+            crystal_min_level: CRYSTAL_MIN_LEVEL.retail,
         }
     }
 }
@@ -246,6 +254,50 @@ pub const RARE_DROP: Bounded<i64> = Bounded {
     breaks: "past 100x even a 1-in-10,000 rare drop is certain, so higher means nothing",
 };
 
+/// The chance (percent) a kill drops shards of the monster's element
+/// (`crate::drops::roll_crystals`). No 1.23b number survives; 1.0 and 2.0
+/// players describe shards on nearly every kill, so the default is 90.
+pub const SHARD_CHANCE: Bounded<i64> = Bounded {
+    name: "drops.shard_chance_percent",
+    retail: 90,
+    safe: 25..=100,
+    hard: 0..=100,
+    risky: "below 25% crafters run short of shards, which no vendor sells",
+    breaks: "a chance is a percent: 0-100",
+};
+
+/// The most shards one kill drops (at least 1).
+pub const SHARD_COUNT_MAX: Bounded<i64> = Bounded {
+    name: "drops.shard_count_max",
+    retail: 3,
+    safe: 1..=10,
+    hard: 1..=99,
+    risky: "above 10 shards stop mattering",
+    breaks: "one drop is one stack of at most 99",
+};
+
+/// The chance (percent) a kill of a monster of `crystal_min_level` or more
+/// also drops one crystal. A guess: lower than shards, as the next tier.
+pub const CRYSTAL_CHANCE: Bounded<i64> = Bounded {
+    name: "drops.crystal_chance_percent",
+    retail: 30,
+    safe: 5..=100,
+    hard: 0..=100,
+    risky: "below 5% crystal recipes stall, and no vendor sells crystals",
+    breaks: "a chance is a percent: 0-100",
+};
+
+/// The lowest monster level that drops crystals. 26, the item level of the
+/// crystals in 2.0 (shards are level 1).
+pub const CRYSTAL_MIN_LEVEL: Bounded<i64> = Bounded {
+    name: "drops.crystal_min_level",
+    retail: 26,
+    safe: 1..=50,
+    hard: 1..=99,
+    risky: "above 50 no 1.23b monster drops crystals",
+    breaks: "monster levels stop at 99",
+};
+
 /// The gameplay settings in force.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Gameplay {
@@ -267,6 +319,14 @@ pub struct Gameplay {
     pub drop_rate_percent: u32,
     /// Percent, 0..=10000.
     pub rare_drop_percent: u32,
+    /// Percent, 0..=100.
+    pub shard_chance_percent: u32,
+    /// 1..=99.
+    pub shard_count_max: u8,
+    /// Percent, 0..=100.
+    pub crystal_chance_percent: u32,
+    /// 1..=99.
+    pub crystal_min_level: i16,
     /// Leve allowances a character can stockpile, 1..=999.
     pub leve_allowance_cap: u16,
     /// Leve allowances granted each period, 0..=999.
@@ -287,6 +347,10 @@ impl Gameplay {
         gil_drop_percent: 100,
         drop_rate_percent: 100,
         rare_drop_percent: 100,
+        shard_chance_percent: 90,
+        shard_count_max: 3,
+        crystal_chance_percent: 30,
+        crystal_min_level: 26,
         leve_allowance_cap: 99,
         leve_allowance_refill_amount: 4,
         leve_allowance_refill_hours: 12,
@@ -309,6 +373,10 @@ impl Gameplay {
             gil_drop_percent: GIL_DROP.apply(e.gil_drop_percent) as u32,
             drop_rate_percent: DROP_RATE.apply(d.drop_rate_percent) as u32,
             rare_drop_percent: RARE_DROP.apply(d.rare_drop_percent) as u32,
+            shard_chance_percent: SHARD_CHANCE.apply(d.shard_chance_percent) as u32,
+            shard_count_max: SHARD_COUNT_MAX.apply(d.shard_count_max) as u8,
+            crystal_chance_percent: CRYSTAL_CHANCE.apply(d.crystal_chance_percent) as u32,
+            crystal_min_level: CRYSTAL_MIN_LEVEL.apply(d.crystal_min_level) as i16,
             leve_allowance_cap: LEVE_ALLOWANCE_CAP.apply(l.allowance_cap) as u16,
             leve_allowance_refill_amount: LEVE_ALLOWANCE_REFILL.apply(l.allowance_refill_amount)
                 as u16,
@@ -389,6 +457,10 @@ pub fn install(g: Gameplay) {
         gil_drop_percent = g.gil_drop_percent,
         drop_rate_percent = g.drop_rate_percent,
         rare_drop_percent = g.rare_drop_percent,
+        shard_chance_percent = g.shard_chance_percent,
+        shard_count_max = g.shard_count_max,
+        crystal_chance_percent = g.crystal_chance_percent,
+        crystal_min_level = g.crystal_min_level,
         leve_allowance_cap = g.leve_allowance_cap,
         leve_allowance_refill_amount = g.leve_allowance_refill_amount,
         leve_allowance_refill_hours = g.leve_allowance_refill_hours,
@@ -453,6 +525,10 @@ mod tests {
             drops: DropsSection {
                 drop_rate_percent: 99_999,
                 rare_drop_percent: -3,
+                shard_chance_percent: 500,
+                shard_count_max: 0,
+                crystal_chance_percent: -5,
+                crystal_min_level: 200,
             },
             leves: LevesSection {
                 allowance_cap: 0,
@@ -471,6 +547,10 @@ mod tests {
         assert_eq!(g.gil_drop_percent, 10_000);
         assert_eq!(g.drop_rate_percent, 10_000);
         assert_eq!(g.rare_drop_percent, 0);
+        assert_eq!(g.shard_chance_percent, 100);
+        assert_eq!(g.shard_count_max, 1);
+        assert_eq!(g.crystal_chance_percent, 0);
+        assert_eq!(g.crystal_min_level, 99);
         assert_eq!(g.leve_allowance_cap, 1);
         assert_eq!(g.leve_allowance_refill_amount, 999);
         assert_eq!(g.leve_allowance_refill_hours, 1);
