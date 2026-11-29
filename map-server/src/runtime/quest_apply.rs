@@ -3440,6 +3440,10 @@ pub(crate) async fn apply_do_zone_change(
         if use_wipe_reload_recipe {
             snap.reload_in_flight = true;
         }
+        // Every recipe, the cross-region immediate one included: hold
+        // old-zone position reports off the warped character until the
+        // client's RX 0x0007 (#503).
+        snap.warp_position_pending = true;
         world.upsert_session(snap).await;
     }
 
