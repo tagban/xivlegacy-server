@@ -402,13 +402,30 @@ function meetPathCompanion(player, quest)
 	player:EndEvent();
 end
 
+-- pEN answers with the typed name, or a negative number when the box was
+-- left empty. The companion still carries the "???" placeholder from the
+-- selection, so an empty answer asks again (#518); nil only if the client
+-- never gives a name (a dropped session), after a few tries.
+NAME_PROMPT_TRIES = 10;
+
+function askPathCompanionName(player, quest)
+	for i = 1, NAME_PROMPT_TRIES do
+		local name = callClientFunction(player, "delegateEvent", player, quest, "pEN", player:GetSNpcPersonality());
+		if (type(name) == "string" and name ~= "") then
+			return name;
+		end
+		if (name == nil) then
+			return nil;
+		end
+	end
+	return nil;
+end
+
 -- Name the companion (pEN), hear them answer (pE055), the closing scene
 -- with their new name (pE060), and the reward.
 function namePathCompanion(player, quest)
-	-- pEN answers with the typed name, or a negative number when the box
-	-- was left empty; then the companion keeps the name they have.
-	local name = callClientFunction(player, "delegateEvent", player, quest, "pEN", player:GetSNpcPersonality());
-	if (type(name) == "string" and name ~= "") then
+	local name = askPathCompanionName(player, quest);
+	if (name ~= nil) then
 		player:SetSNpc(name, SNPC_START - 1 + player:GetSNpcSkin(), player:GetSNpcPersonality());
 	else
 		name = player:GetSNpcNickname();
