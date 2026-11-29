@@ -415,6 +415,35 @@ mod tests {
         assert!(lifts >= 7, "lift spawns not found");
     }
 
+    /// #489: no two spawns in one zone and private area share a unique id,
+    /// or a lookup by unique id picks either actor. Spawns with no unique id
+    /// are not looked up and may repeat.
+    #[test]
+    fn no_two_spawns_in_one_area_share_a_unique_id() {
+        let spawns: Vec<Vec<String>> =
+            include_str!("../../../common/sql/data/server_spawn_locations.sql")
+                .lines()
+                .filter(|l| l.starts_with('('))
+                .map(|l| {
+                    l.trim_start_matches('(')
+                        .split(", ")
+                        .map(|f| f.trim_matches('\'').to_string())
+                        .collect()
+                })
+                .collect();
+        assert!(spawns.len() > 1000, "spawn rows not found");
+        let mut seen = std::collections::HashMap::new();
+        for s in spawns.iter().filter(|s| !s[2].is_empty()) {
+            let key = (s[2].clone(), s[3].clone(), s[4].clone(), s[5].clone());
+            if let Some(first) = seen.insert(key, s[0].clone()) {
+                panic!(
+                    "spawns {first} and {} share unique id {} in zone {} {} {}",
+                    s[0], s[2], s[3], s[4], s[5]
+                );
+            }
+        }
+    }
+
     /// Quest script names are lowercased by the catalog before path
     /// construction, but six scripts are stored capitalized on disk
     /// (DftSea et al.).

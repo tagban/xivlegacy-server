@@ -4,7 +4,7 @@ DELETE FROM `server_spawn_locations`;
 INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `actorState`, `animationId`, `customDisplayName`) VALUES
 (1, 2104001, 'wharf_rat', 1, '', 0, -84.628, 54.497, -3.52, 2.491, 0, 0, NULL),
 (2, 2105701, 'sewer_mole', 1, '', 0, -148.265, 25.623, -130.56, 0.93, 0, 0, NULL),
-(3, 2105701, 'sewer_mole', 1, '', 0, -143.877, 32.978, -104.431, -2.156, 0, 0, NULL),
+(3, 2105701, 'sewer_mole2', 1, '', 0, -143.877, 32.978, -104.431, -2.156, 0, 0, NULL),
 (4, 1500001, 'piralnaut', 133, '', 0, -460.18, 40.0, 179.68, 0.82, 0, 1040, NULL),
 (5, 1000078, 'ashakkal', 133, '', 0, -439.55, 40.0, 182.26, -0.31, 0, 0, NULL),
 (6, 1000137, 'baderon', 133, '', 0, -428.06, 40.2, 185.96, -1.37, 0, 1060, NULL),
