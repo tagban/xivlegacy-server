@@ -6946,10 +6946,31 @@ pub(crate) async fn broadcast_quest_enpc_update(
         );
         return;
     };
-    let (npc_actor_id, conditions) = {
+    let (npc_actor_id, conditions, npc_xz) = {
         let c = npc_handle.character.read().await;
-        (c.base.actor_id, c.base.event_conditions.clone())
+        (
+            c.base.actor_id,
+            c.base.event_conditions.clone(),
+            (c.base.position_x, c.base.position_z),
+        )
     };
+    // Not on the client yet: the stream sends it with this state (#71).
+    if world
+        .enpc_update_must_wait(
+            session_id,
+            npc_actor_id,
+            player_xz(&player_handle).await,
+            npc_xz,
+        )
+        .await
+    {
+        tracing::debug!(
+            player = player_id,
+            npc_actor = format!("0x{:08X}", npc_actor_id),
+            "quest ENPC broadcast held — actor not spawned on the client",
+        );
+        return;
+    }
 
     let subpackets = crate::packets::send::build_actor_event_status_packets(
         npc_actor_id,
