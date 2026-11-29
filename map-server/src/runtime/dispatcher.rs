@@ -5138,10 +5138,29 @@ pub(crate) async fn die_if_defender_fell(
         .await;
     }
 
-    // Monster drops: the monster's list, rolled once, each thing to a
-    // random player sharing the kill.
-    let drop_list_id = handle.character.read().await.chara.drop_list_id;
-    award_drops(drop_list_id, &sharers, registry, world, db_arc, lua).await;
+    // Monster drops: the monster's list, rolled once, and its element's
+    // shards and crystals (#516), each thing to a random player sharing
+    // the kill.
+    let (drop_list_id, monster_element) = {
+        let c = handle.character.read().await;
+        (c.chara.drop_list_id, c.chara.crystal_element)
+    };
+    let mut top_level = 0i16;
+    for h in &sharers {
+        top_level = top_level.max(h.character.read().await.chara.level);
+    }
+    let element = if crate::drops::crystals_allowed(top_level, mob_level) {
+        let region_id = u32::from(zone.read().await.core.region_id);
+        crate::drops::crystal_element(
+            monster_element,
+            world.zone_weather(handle.zone_id),
+            region_id,
+        )
+    } else {
+        0
+    };
+    let got = roll_kill_drops(drop_list_id, element, mob_level);
+    award_drops(got, &sharers, registry, world, db_arc, lua).await;
 
     let Some(lua) = lua else {
         return;
@@ -5366,28 +5385,38 @@ pub(crate) async fn check_content_battle_complete(
     }
 }
 
-/// Roll a fallen monster's drop list (`crate::drops`) and hand each item
-/// or gil to a random player of `sharers`, telling them all who got what.
-/// The client already prints "You obtain N gil." to whoever gets gil, so
-/// that player gets no extra gil line; item lines go to everyone.
+/// A fallen monster's drops: its drop list (`crate::drops`) rolled once,
+/// less the list's own shard and crystal rows, and the shards and crystal
+/// of `element` (#516; 0 drops none).
+fn roll_kill_drops(drop_list_id: u32, element: u8, mob_level: i16) -> Vec<crate::drops::Drop> {
+    let g = crate::gameplay::current();
+    let entries = if drop_list_id == 0 {
+        Vec::new()
+    } else {
+        crate::drops::without_shards_and_crystals(&crate::drops::list(drop_list_id))
+    };
+    let mut got = crate::drops::roll(&entries, &g, |n| rand::random_range(0..n.max(1)));
+    got.extend(crate::drops::roll_crystals(element, mob_level, &g, |n| {
+        rand::random_range(0..n.max(1))
+    }));
+    got
+}
+
+/// Hand each of a kill's drops to a random player of `sharers`, telling
+/// them all who got what. The client already prints "You obtain N gil." to
+/// whoever gets gil, so that player gets no extra gil line; item lines go
+/// to everyone.
 async fn award_drops(
-    drop_list_id: u32,
+    got: Vec<crate::drops::Drop>,
     sharers: &[crate::runtime::actor_registry::ActorHandle],
     registry: &ActorRegistry,
     world: &WorldManager,
     db: &Arc<crate::database::Database>,
     lua: Option<&Arc<crate::lua::LuaEngine>>,
 ) {
-    if drop_list_id == 0 || sharers.is_empty() {
+    if sharers.is_empty() {
         return;
     }
-    let entries = crate::drops::list(drop_list_id);
-    if entries.is_empty() {
-        return;
-    }
-    let got = crate::drops::roll(&entries, &crate::gameplay::current(), |n| {
-        rand::random_range(0..n.max(1))
-    });
     for drop in got {
         let who = &sharers[rand::random_range(0..sharers.len())];
         let is_gil = matches!(drop, crate::drops::Drop::Gil(_));

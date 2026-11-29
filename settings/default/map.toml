@@ -75,6 +75,17 @@ drop_rate_percent = 100
 # items get likelier without flooding common materials. Retail 100; safe
 # 0-500, hard 0-10000.
 rare_drop_percent = 100
+# Every monster drops shards of its element (its own, else the weather's,
+# else the region's) on most kills: the chance, percent (default 90; safe
+# 25-100, hard 0-100), and the most per kill, 1 to this (default 3; safe
+# 1-10, hard 1-99).
+shard_chance_percent = 90
+shard_count_max = 3
+# Monsters of crystal_min_level and up also drop a crystal at this chance,
+# percent (default 30; safe 5-100, hard 0-100; level default 26, safe 1-50,
+# hard 1-99). A monster too weak to give EXP drops neither.
+crystal_chance_percent = 30
+crystal_min_level = 26
 
 [leves]
 # Leve allowances: taking a regional (battlecraft or fieldcraft), faction or
