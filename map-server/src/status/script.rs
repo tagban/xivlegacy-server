@@ -222,6 +222,31 @@ fn stub_meta(lua: &Lua) -> mlua::Result<Table> {
     Ok(meta)
 }
 
+// A test that counts rolls (Paralysis's quarter) seeds them itself so a run
+// repeats: each hook state on this thread then takes the next of a fixed
+// series instead of the clock.
+#[cfg(test)]
+thread_local! {
+    static TEST_SEED: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Fixed status-script rolls on this thread until the guard drops.
+#[cfg(test)]
+pub(crate) fn fixed_rolls(seed: u64) -> FixedRolls {
+    TEST_SEED.with(|t| t.set(Some((seed, 0))));
+    FixedRolls
+}
+
+#[cfg(test)]
+pub(crate) struct FixedRolls;
+
+#[cfg(test)]
+impl Drop for FixedRolls {
+    fn drop(&mut self) {
+        TEST_SEED.with(|t| t.set(None));
+    }
+}
+
 fn new_lua(script_root: &Path) -> Result<Lua> {
     let lua = Lua::new();
     let root = script_root.display().to_string();
@@ -249,6 +274,14 @@ fn new_lua(script_root: &Path) -> Result<Lua> {
         .map_or(0, |d| d.as_nanos() as u64);
     let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let seed = (nanos ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15)) as i64;
+    #[cfg(test)]
+    let (seed, n) = TEST_SEED.with(|t| match t.get() {
+        Some((s, k)) => {
+            t.set(Some((s, k + 1)));
+            (s as i64, k)
+        }
+        None => (seed, n),
+    });
     let math: Table = lua.globals().get("math")?;
     math.get::<mlua::Function>("randomseed")?
         .call::<()>((seed, n as i64))?;
