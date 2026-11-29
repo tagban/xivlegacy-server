@@ -560,6 +560,15 @@ pub(crate) const ZONE_IN_BUNDLE_RADIUS: f32 = 50.0;
 /// radius plus a margin so an actor near the edge doesn't flicker.
 pub(crate) const MONSTER_DESPAWN_RADIUS: f32 = 130.0;
 
+/// A town NPC the client has is removed from it (0x00CB, this client
+/// only) once it is this far from the player: the streaming radius plus
+/// a margin so one at the edge doesn't flicker. Without it a walk through
+/// Ul'dah, whose two seamless zones hold over 400 NPCs, left the client
+/// holding every NPC it had passed (about 200 by the Gold Court), and a
+/// cutscene started there found no room for its cast: Man308's pE01
+/// faded to black and never played (#494).
+pub(crate) const POPULACE_DESPAWN_RADIUS: f32 = 110.0;
+
 /// Quest cast a player's quests are done with leaves their client once
 /// they are this far from it, so it doesn't vanish mid-scene or under
 /// their nose. Within it the NPC stays until they walk off.
@@ -1968,6 +1977,14 @@ impl WorldManager {
                     .core
                     .actors_around_point(position.x, position.z, INSTANCE_STREAM_RADIUS)
             {
+                // `actors_around_point` returns whole grid cells (up to
+                // ~1.5x the radius); keep the exact radius so the actor
+                // stays inside POPULACE_DESPAWN_RADIUS and isn't streamed
+                // in and removed again every update.
+                let (dx, dz) = (a.position.x - position.x, a.position.z - position.z);
+                if dx * dx + dz * dz > INSTANCE_STREAM_RADIUS * INSTANCE_STREAM_RADIUS {
+                    continue;
+                }
                 if !matches!(
                     a.kind,
                     crate::zone::area::ActorKind::Npc
@@ -1978,6 +1995,34 @@ impl WorldManager {
                 }
                 out.push((a.actor_id, a.kind, partner_name.clone()));
             }
+        }
+        out
+    }
+
+    /// The partner-zone NPCs of `held` (the client's actor list) that are
+    /// now past [`POPULACE_DESPAWN_RADIUS`] from `position`, to remove
+    /// from the client like the player's own zone's far NPCs.
+    async fn partner_zone_far_populace(
+        &self,
+        region_id: u32,
+        zone_id: u32,
+        position: Vector3,
+        held: &std::collections::HashSet<u32>,
+    ) -> Vec<u32> {
+        let mut out = Vec::new();
+        for partner_zone_id in self.seamless_partner_zones(region_id, zone_id).await {
+            let Some(partner_arc) = self.zone(partner_zone_id).await else {
+                continue;
+            };
+            let partner = partner_arc.read().await;
+            out.extend(held.iter().copied().filter(|id| {
+                (id & CONTENT_ACTOR_BAND_BIT) == 0
+                    && partner.core.find_actor(*id).is_some_and(|a| {
+                        let (dx, dz) = (a.position.x - position.x, a.position.z - position.z);
+                        matches!(a.kind, crate::zone::area::ActorKind::Npc)
+                            && dx * dx + dz * dz > POPULACE_DESPAWN_RADIUS * POPULACE_DESPAWN_RADIUS
+                    })
+            }));
         }
         out
     }
@@ -4680,11 +4725,10 @@ impl WorldManager {
     /// past [`MONSTER_DESPAWN_RADIUS`] (pmeteor sends RemoveActor on the
     /// diff). Quest cast (`crate::quest_cast`) comes in when the player's
     /// quest step names them and goes again, once the player is
-    /// [`QUEST_CAST_LEAVE_RADIUS`] away, when it no longer does. Other
-    /// populace and quest NPCs stay add-only, which avoids fighting
-    /// the warp-time mass-delete keep-list and quest `SetENpc` broadcasts
-    /// that assume an NPC stays in the client's table — their count is
-    /// small at 1.x zone scale.
+    /// [`QUEST_CAST_LEAVE_RADIUS`] away, when it no longer does. Town
+    /// NPCs, the partner zones' too, are removed past
+    /// [`POPULACE_DESPAWN_RADIUS`]: a client holding about 190 actors
+    /// had no room left for a cutscene's cast (#494).
     ///
     /// Private-area instances get their full population at zone-in (no
     /// radius scan) and are skipped here. Content instances DO stream:
@@ -4883,11 +4927,12 @@ impl WorldManager {
                     (None, _) => true,
                 })
                 .collect();
-            // Open-world monsters the client has that are now far away,
-            // and quest cast this player's quests are done with. Other
-            // populace and quest NPCs stay add-only (quest ENPC broadcasts
-            // and the warp keep-list assume they remain in the client's
-            // table), and content actors live and die with their instance.
+            // Open-world monsters and town NPCs the client has that are now
+            // far away, and quest cast this player's quests are done with.
+            // A quest ENPC update for an NPC that has gone waits until it
+            // streams back in (`enpc_update_must_wait`, #522), and the
+            // stream-in re-applies the quest's state. Content actors live
+            // and die with their instance.
             let player_pos = z.core.find_actor(actor_id).map(|a| a.position);
             let far: Vec<u32> = match player_pos {
                 Some(p) => session
@@ -4903,12 +4948,14 @@ impl WorldManager {
                                 crate::zone::area::ActorKind::BattleNpc => {
                                     d2 > MONSTER_DESPAWN_RADIUS * MONSTER_DESPAWN_RADIUS
                                 }
-                                // Quest cast whose quest is done with them,
+                                // Town NPCs past the populace radius, and
+                                // quest cast whose quest is done with them
                                 // once the player is away: not under their
                                 // nose, nor mid-scene with them.
                                 crate::zone::area::ActorKind::Npc => {
-                                    d2 > QUEST_CAST_LEAVE_RADIUS * QUEST_CAST_LEAVE_RADIUS
-                                        && cast_hidden(*id)
+                                    d2 > POPULACE_DESPAWN_RADIUS * POPULACE_DESPAWN_RADIUS
+                                        || (d2 > QUEST_CAST_LEAVE_RADIUS * QUEST_CAST_LEAVE_RADIUS
+                                            && cast_hidden(*id))
                                 }
                                 _ => false,
                             }
@@ -4927,6 +4974,23 @@ impl WorldManager {
                 gone_players,
             )
         };
+        // Town NPCs of the seamless partner zones (the other half of
+        // Ul'dah, Limsa or Gridania) go the same way once they are far.
+        if !in_content_instance && let Some(pos) = player_position {
+            for id in self
+                .partner_zone_far_populace(
+                    region_id,
+                    session.current_zone_id,
+                    pos,
+                    &session.actor_instance_list,
+                )
+                .await
+            {
+                if !far_ids.contains(&id) {
+                    far_ids.push(id);
+                }
+            }
+        }
         self.sync_known_players(registry, &client, session_id, &new_players, &gone_players)
             .await;
         for id in session.actor_instance_list.iter() {
@@ -4951,7 +5015,7 @@ impl WorldManager {
                 actor = format!("0x{actor_id:08X}"),
                 session = session_id,
                 removed = far_ids.len(),
-                "send_instance_update: removed out-of-range monsters",
+                "send_instance_update: removed out-of-range actors",
             );
         }
 

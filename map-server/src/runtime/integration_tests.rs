@@ -19779,9 +19779,12 @@ async fn send_message_runtime_applier_emits_0x0003_to_self() {
 }
 
 /// Open-world monsters the client has are removed (0x00CB to this client)
-/// once they are past MONSTER_DESPAWN_RADIUS; populace stays add-only.
+/// once they are past MONSTER_DESPAWN_RADIUS, and town NPCs past
+/// POPULACE_DESPAWN_RADIUS; an NPC just outside the streaming radius stays
+/// (#494: a client holding every NPC it had passed had no room left for a
+/// cutscene's cast).
 #[tokio::test]
-async fn send_instance_update_removes_far_monsters_only() {
+async fn send_instance_update_removes_far_monsters_and_npcs() {
     use crate::actor::Character;
     use crate::data::{ClientHandle, Session as MapSession};
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
@@ -19794,6 +19797,7 @@ async fn send_instance_update_removes_far_monsters_only() {
 
     const MOB: u32 = 0x44B2_0001;
     const NPC: u32 = 0x44B0_0005;
+    const NEAR_NPC: u32 = 0x44B0_0006;
     let world = Arc::new(WorldManager::new());
     let registry = Arc::new(ActorRegistry::new());
     let zone = Zone::new(
@@ -19818,7 +19822,11 @@ async fn send_instance_update_removes_far_monsters_only() {
     registry
         .insert(ActorHandle::new(1, ActorKindTag::Player, 150, 1, player))
         .await;
-    for (id, tag) in [(MOB, ActorKindTag::BattleNpc), (NPC, ActorKindTag::Npc)] {
+    for (id, tag) in [
+        (MOB, ActorKindTag::BattleNpc),
+        (NPC, ActorKindTag::Npc),
+        (NEAR_NPC, ActorKindTag::Npc),
+    ] {
         let mut c = Character::new(id);
         c.base.zone_id = 150;
         registry.insert(ActorHandle::new(id, tag, 150, 0, c)).await;
@@ -19827,9 +19835,10 @@ async fn send_instance_update_removes_far_monsters_only() {
     world.register_client(1, ClientHandle::new(1, tx)).await;
     let mut session = MapSession::new(1);
     session.current_zone_id = 150;
-    // The client already has both (they were streamed in earlier).
+    // The client already has all three (they were streamed in earlier).
     session.actor_instance_list.insert(MOB);
     session.actor_instance_list.insert(NPC);
+    session.actor_instance_list.insert(NEAR_NPC);
     world.upsert_session(session).await;
     {
         let mut z = zone_arc.write().await;
@@ -19838,6 +19847,7 @@ async fn send_instance_update_removes_far_monsters_only() {
             (1, ActorKind::Player, 0.0),
             (MOB, ActorKind::BattleNpc, 200.0),
             (NPC, ActorKind::Npc, 200.0),
+            (NEAR_NPC, ActorKind::Npc, 105.0),
         ] {
             z.core.add_actor(
                 StoredActor {
@@ -19868,12 +19878,18 @@ async fn send_instance_update_removes_far_monsters_only() {
             }
         }
     }
-    assert_eq!(removed, vec![MOB], "only the far monster is removed");
+    removed.sort_unstable();
+    assert_eq!(
+        removed,
+        vec![NPC, MOB],
+        "the far monster and NPC are removed"
+    );
     let s = world.session(1).await.unwrap();
     assert!(!s.actor_instance_list.contains(&MOB));
+    assert!(!s.actor_instance_list.contains(&NPC));
     assert!(
-        s.actor_instance_list.contains(&NPC),
-        "populace stays add-only"
+        s.actor_instance_list.contains(&NEAR_NPC),
+        "an NPC inside the despawn margin stays"
     );
 }
 
