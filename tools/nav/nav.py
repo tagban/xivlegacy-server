@@ -68,6 +68,19 @@ def load_table():
     return json.loads((HERE / "zones.json").read_text())
 
 
+def in_closed(d, x, z):
+    """whether (x, z) is inside a `closed` entry: a circle (x, z, r), or a stretch of wall from
+    (x, z) to (x2, z2), r yalms either side of it"""
+    if "x2" not in d:
+        return (x - d["x"]) ** 2 + (z - d["z"]) ** 2 <= d["r"] ** 2
+    ax, az, bx, bz = d["x"], d["z"], d["x2"], d["z2"]
+    dx, dz = bx - ax, bz - az
+    ln = dx * dx + dz * dz
+    t = 0.0 if ln == 0 else max(0.0, min(1.0, ((x - ax) * dx + (z - az) * dz) / ln))
+    px, pz = ax + t * dx, az + t * dz
+    return (x - px) ** 2 + (z - pz) ** 2 <= d["r"] ** 2
+
+
 def load_walked():
     """zone -> [(x, y, z)]: spots our test characters stood on where the layouts have no floor"""
     out = {}
@@ -229,7 +242,7 @@ class World:
                             fl = floors.setdefault((i, j), [])
                             if not any(abs(f - y) < 1.0 for f in fl):
                                 fl.append(y)
-        # opened doors: no walls in the circle; closed spots: no floor
+        # opened doors: no walls in the circle; closed spots and stretches: no floor
         for d in self.doors:
             for (i, j) in list(walls):
                 x, z = x0 + (i + 0.5) * G, z0 + (j + 0.5) * G
@@ -239,7 +252,7 @@ class World:
         levels = {}
         for c, fl in floors.items():
             x, z = x0 + (c[0] + 0.5) * G, z0 + (c[1] + 0.5) * G
-            if any((x - d["x"]) ** 2 + (z - d["z"]) ** 2 <= d["r"] ** 2 for d in self.closed):
+            if any(in_closed(d, x, z) for d in self.closed):
                 continue
             fl.sort()
             merged = []

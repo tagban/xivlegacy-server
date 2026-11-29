@@ -64,7 +64,12 @@ and some walkways are missing (Limsa's Procession of Terns). So:
   our own logs; Limsa and Lower La Noscea, the Central Shroud road to Gridania's White Wolf Gate,
   the ways out of Gridania's aetheryte plaza, where Return lands a character, and the way down to the Fane: in Ul'dah, trails along walls opened false ways, so add a stretch only where a route needs it).
   Right where a character stood, walls don't block.
-- `zones.json` `closed`: spots walks always stuck at (Ul'dah market counters); `doors`: gates that
+- `zones.json` `closed`: spots walks always stuck at (Ul'dah market counters), each a circle
+  (`x`, `z`, `r`) or, with `x2` and `z2`, a stretch of wall from (`x`, `z`) to (`x2`, `z2`), `r`
+  yalms either side (the open gate leaf and the palisade by Gridania's White Wolf Gate stairs).
+  Measure a wall's ends in game first: walk into it from both sides and note where the server
+  has the character stop. Holding W into a slanted wall slides along it, so push straight at it;
+  `doors`: gates that
   are open in game (the Gate of Nald: the town copy is opened by its DoorServer, see
   map-server/src/town_gates.rs).
 - go.py remembers where walks stuck, per zone, in `$XIVNAV_CACHE/learned/<zone>.json`, and plans

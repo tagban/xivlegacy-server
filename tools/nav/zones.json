@@ -146,6 +146,34 @@
       "z": 236.5,
       "r": 1.5,
       "note": "walks stick here every time; not in the collision as read"
+    },
+    {
+      "name": "Gridania: south leaf of the gate west of the White Wolf Gate stairs, standing open",
+      "zones": [155, 206, 150],
+      "x": -85.5,
+      "z": -1221.8,
+      "x2": -81.2,
+      "z2": -1222.4,
+      "r": 0.6,
+      "note": "a stretch, not a circle: the open gate leaf, east of the palisade, which the collision has only the hinge end of (#520). Walks from the pocket south of it to the road north walked into it. Measured in game 2026-11-29: pushes south from z -1221 stop at z -1221.05 (x -84.75) to -1222.1 (x -81.8); pushes north stop at z -1222.3 (x -85.1) to -1223.45 (x -81.5); x -80.4 passes"
+    },
+    {
+      "name": "Gridania: palisade south of that gate",
+      "zones": [155, 206, 150],
+      "x": -86.1,
+      "z": -1221.8,
+      "x2": -86.2,
+      "z2": -1228.2,
+      "r": 0.6,
+      "note": "a stretch: the collision has the planks as a thin line at x -86, but the pillars stand proud of it, and plans hugged them (#520). Measured in game 2026-11-29: pushes west stop at x -85.1 to -85.9 for z -1223 to -1227; the south end meets the rock"
+    },
+    {
+      "name": "Gridania: the palisade's corner by that gate's hinge",
+      "zones": [155, 206, 150],
+      "x": -86.2,
+      "z": -1221.6,
+      "r": 1.0,
+      "note": "walks through the gate cut this corner and caught on it (#520); the way through the gate north of it is about 8 yalms wide"
     }
   ],
   "zone_lines": []
