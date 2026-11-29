@@ -2454,6 +2454,58 @@ mod tests {
         );
     }
 
+    /// Drive the REAL `man206.lua` `onNpcLS` (from=6, Path companion
+    /// pearl): the line must name the companion by the nickname the
+    /// player gave in Man200, not the fixed Baderon display id the hook
+    /// used to send.
+    #[test]
+    fn real_man206_on_npc_ls_names_the_companion() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let script_path = root.join("quests/man/man206.lua");
+        assert!(script_path.exists());
+        let engine = LuaEngine::new(root);
+
+        let mut snapshot = sample_snapshot();
+        snapshot.snpc_nickname = "Wyn".to_string();
+        snapshot.snpc_skin = 2;
+        let quest_handle = userdata::LuaQuestHandle {
+            player_id: 42,
+            quest_id: 110_014,
+            has_quest: true,
+            sequence: 5, // SEQ_005
+            flags: 0,
+            counters: [0; 4],
+            npc_ls_from: 6,
+            npc_ls_msg_step: 1,
+            queue: CommandQueue::new(),
+        };
+        let result = engine.call_quest_hook(
+            &script_path,
+            "onNpcLS",
+            snapshot,
+            quest_handle,
+            vec![QuestHookArg::Int(6), QuestHookArg::Int(1)],
+        );
+        assert!(
+            result.error.is_none(),
+            "onNpcLS errored: {:?}",
+            result.error
+        );
+        assert!(
+            result.commands.iter().any(|c| matches!(
+                c,
+                LuaCommand::SendGameMessageLocalizedDisplayName {
+                    text_id: 332,
+                    display_id: 0,
+                    sender_name: Some(name),
+                    ..
+                } if name == "Wyn"
+            )),
+            "expected msg 330+skin from the companion \"Wyn\"; got {:?}",
+            result.commands,
+        );
+    }
+
     /// Garlemald-Server #46 — drive the REAL `man0l1.lua` journal
     /// getters. Pins the marker beat-map (`getJournalMapMarkerList`) and
     /// the counter-derived journal info (`getJournalInformation`) against

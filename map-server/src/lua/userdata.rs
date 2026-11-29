@@ -1828,13 +1828,21 @@ impl UserData for LuaPlayer {
             "SendGameMessageLocalizedDisplayName",
             |_,
              this,
-             (text_owner, msg_id, message_type, sender_display_name_id, varargs): (
+             (text_owner, msg_id, message_type, sender, varargs): (
                 mlua::Value,
                 u32,
                 u8,
-                Option<u32>,
+                mlua::Value,
                 mlua::Variadic<mlua::Value>,
             )| {
+                // The sender is a display-name id, or a name string for
+                // a speaker with no fixed name (the Path companion).
+                let (display_id, sender_name) = match &sender {
+                    mlua::Value::Integer(i) => (*i as u32, None),
+                    mlua::Value::Number(n) => (*n as u32, None),
+                    mlua::Value::String(s) => (0, Some(s.to_string_lossy().to_string())),
+                    _ => (0, None),
+                };
                 // Resolve the text-sheet owner. The script passes the
                 // `quest` userdata; derive the quest's static actor id
                 // (0xA0F00000 | questId). Fall back to WorldMaster for any
@@ -1875,7 +1883,8 @@ impl UserData for LuaPlayer {
                         text_owner_actor_id,
                         text_id: msg_id as u16,
                         log_type: message_type,
-                        display_id: sender_display_name_id.unwrap_or(0),
+                        display_id,
+                        sender_name,
                         params,
                     },
                 );
