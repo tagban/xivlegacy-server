@@ -535,11 +535,21 @@ impl GameTicker {
             let mut battle_outbox = BattleOutbox::new();
 
             // Drive status effects + AI while holding the character write lock.
-            let owner_view = {
+            let mut owner_view = {
                 let mut chara = handle.character.write().await;
                 tick_status(&mut chara, now_ms, &mut status_outbox);
                 build_owner_view(&chara, handle.actor_id, zone_id)
             };
+            // The target's body size, for edge-to-edge reach (#506).
+            // Read after our own lock is released.
+            if let Some(target_id) = owner_view.current_target_actor_id
+                && target_id != handle.actor_id
+                && let Some(target) = self.registry.get(target_id).await
+            {
+                owner_view.target_body_radius = crate::battle::body_size::body_radius(
+                    target.character.read().await.chara.model_id,
+                );
+            }
 
             // AIContainer::update needs an ActorArena — the zone itself.
             // The movement intent (#28 S2.2) is taken in the same lock
@@ -1669,6 +1679,9 @@ pub(crate) fn build_owner_view(
         target_is_locked: false,
         attack_delay_ms: chara.get_attack_delay_ms(),
         attack_range: chara.get_attack_range(),
+        body_radius: crate::battle::body_size::body_radius(chara.chara.model_id),
+        // Filled in by the ticker from the target's own model.
+        target_body_radius: 0.0,
         tp: chara.chara.tp,
     }
 }

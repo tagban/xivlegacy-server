@@ -266,6 +266,12 @@ pub struct ControllerOwnerView {
     /// (default 3.0). Drives both the melee stop ring (#28 S2.2) and the
     /// swing range gate (#28 S2.3).
     pub attack_range: f32,
+    /// The owner's own body radius (`battle::body_size`, 0 for players).
+    pub body_radius: f32,
+    /// Body radius of `current_target_actor_id` (0 when none). In 1.0
+    /// reach ran edge to edge (#506), so a melee swing lands when the gap
+    /// between the two bodies is within `attack_range`.
+    pub target_body_radius: f32,
     /// Current TP (0..3000). A monster readies a TP move at 1000.
     pub tp: u16,
 }
@@ -608,7 +614,15 @@ impl Controller {
         {
             let dx = target.position.x - owner.actor.position.x;
             let dz = target.position.z - owner.actor.position.z;
-            let dist = (dx * dx + dz * dz).sqrt();
+            let center_dist = (dx * dx + dz * dz).sqrt();
+            // Reach runs from body edge to body edge (#506): a big
+            // monster stops short with its front at the player, not its
+            // center, and its moves reach from its edge.
+            let dist = crate::battle::body_size::edge_gap(
+                center_dist,
+                owner.body_radius,
+                owner.target_body_radius,
+            );
 
             // TP move: at 1000 TP, a random move from the monster's
             // list that reaches the target. Rides ahead of the cast and
@@ -643,7 +657,7 @@ impl Controller {
             if dist > stop + CHASE_SLACK && !owner.has_prevent_movement {
                 // Destination = the stop-ring point on the owner→target
                 // line, so the step integrator can never overshoot.
-                let t = (dist - stop) / dist;
+                let t = (dist - stop) / center_dist;
                 return ControllerDecision::MoveTo {
                     position: Vector3::new(
                         owner.actor.position.x + dx * t,
@@ -919,6 +933,8 @@ mod tests {
             target_is_locked: false,
             attack_delay_ms: 2500,
             attack_range: 3.0,
+            body_radius: 0.0,
+            target_body_radius: 0.0,
             tp: 0,
         }
     }
@@ -1106,6 +1122,29 @@ mod tests {
         assert!(matches!(
             c.tick(200, v, &arena),
             ControllerDecision::MoveTo { .. }
+        ));
+    }
+
+    /// #506: a big monster stops with its edge, not its center, at the
+    /// ring: a Goobbue (1.5 yalm body) chasing a player 9 yalms off stops
+    /// 2.8 + 1.5 = 4.3 from the player's center.
+    #[test]
+    fn big_monster_stop_ring_counts_its_body() {
+        let mut c = BattleNpcController::new_for(1);
+        let arena = arena_with(&[view(1, 0.0, 0.0, 2, true), view(10, 9.0, 0.0, 1, true)]);
+        let mut v = owner_view(true, true, Some(10), Some(10));
+        v.body_radius = 1.5;
+        match c.tick(100, v, &arena) {
+            ControllerDecision::MoveTo { position } => {
+                assert!((position.x - 4.7).abs() < 1e-3, "got x={}", position.x);
+            }
+            other => panic!("expected MoveTo, got {other:?}"),
+        }
+        // Already at 4.0 from the player: in reach, no step.
+        let arena = arena_with(&[view(1, 0.0, 0.0, 2, true), view(10, 4.0, 0.0, 1, true)]);
+        assert!(matches!(
+            c.tick(200, v, &arena),
+            ControllerDecision::FaceTarget { .. }
         ));
     }
 

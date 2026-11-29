@@ -438,6 +438,17 @@ impl AIContainer {
             .as_ref()
             .is_none_or(|c| c.auto_attack_enabled);
         let attack_range = owner_view.attack_range;
+        // Reach runs edge to edge (#506): both bodies' radii count, so a
+        // player against a Goobbue's belly swings. The target radius is
+        // the current target's, the one this swing is at.
+        let reach_from_center = |target_actor_id: u32| {
+            let target_radius = if owner_view.current_target_actor_id == Some(target_actor_id) {
+                owner_view.target_body_radius
+            } else {
+                0.0
+            };
+            attack_range + owner_view.body_radius + target_radius
+        };
         let owner_pos = owner_view.actor.position;
         while let Some(top) = self.states.last_mut() {
             let kind = top.kind;
@@ -468,8 +479,8 @@ impl AIContainer {
                             let dz = t.position.z - owner_pos.z;
                             dx * dx + dz * dz
                         });
-                        let in_range =
-                            distance_sq.is_some_and(|d2| d2 <= attack_range * attack_range);
+                        let reach = reach_from_center(target_actor_id);
+                        let in_range = distance_sq.is_some_and(|d2| d2 <= reach * reach);
                         if owner_view.has_prevent_attack {
                             // Asleep, stunned or petrified: the swing
                             // window passes without an attack.
@@ -491,6 +502,7 @@ impl AIContainer {
                                 target_in_arena = target_view.is_some(),
                                 distance = distance_sq.map(f32::sqrt),
                                 attack_range,
+                                reach,
                                 "battle: swing ready but skipped",
                             );
                             // Out-of-range specifically (target resolved,
@@ -771,6 +783,8 @@ mod tests {
             target_is_locked: false,
             attack_delay_ms: 2500,
             attack_range: 3.0,
+            body_radius: 0.0,
+            target_body_radius: 0.0,
             tp: 0,
         }
     }
@@ -975,6 +989,34 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, BattleEvent::ResolveAutoAttack { .. })),
             "in-range ready swing must resolve",
+        );
+    }
+
+    /// #506: reach runs to the target's edge. 3.93 yalms from a Goobbue's
+    /// center (1.5 yalm body) is a swing; from a point-sized target it
+    /// is not.
+    #[test]
+    fn swing_reaches_a_big_targets_edge() {
+        use crate::battle::controller::BattleNpcController;
+        let arena: HashMap<u32, ActorView> =
+            [(1, arena_view(1, 0.0, 2)), (2, arena_view(2, 3.928, 1))]
+                .into_iter()
+                .collect();
+        let swings = |target_body_radius: f32| {
+            let mut ai = AIContainer::new(1, Some(BattleNpcController::new_for(1)), None);
+            ai.internal_engage(2, 0, 2000);
+            let mut v = engaged_owner_view(2);
+            v.target_body_radius = target_body_radius;
+            let mut ob = BattleOutbox::new();
+            ai.update(2_000, v, &arena, &mut ob);
+            ob.events
+                .iter()
+                .any(|e| matches!(e, BattleEvent::ResolveAutoAttack { .. }))
+        };
+        assert!(swings(1.5), "touching a Goobbue must swing");
+        assert!(
+            !swings(0.0),
+            "3.93 yalms from a small target is out of reach"
         );
     }
 

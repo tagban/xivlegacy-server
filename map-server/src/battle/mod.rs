@@ -26,6 +26,7 @@
 
 pub mod ai_container;
 pub mod ally_ai;
+pub mod body_size;
 pub mod command;
 pub mod controller;
 pub mod effects;
@@ -113,6 +114,8 @@ mod integration_tests {
             target_is_locked: false,
             attack_delay_ms: 2500,
             attack_range: 3.0,
+            body_radius: 0.0,
+            target_body_radius: 0.0,
             tp: 0,
         }
     }

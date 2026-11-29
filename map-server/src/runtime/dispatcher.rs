@@ -707,14 +707,26 @@ async fn resolve_auto_attack(
     // reads the target from the zone grid, which can lag behind; a
     // monster once landed 46 swings from 32 yalms while the client still
     // drew it at its spawn.
-    {
-        let (reach, apos) = {
+    let (center_distance, edge_distance) = {
+        let (reach, apos, a_radius) = {
             let a = attacker_handle.character.read().await;
-            (a.get_attack_range(), a.base.position())
+            (
+                a.get_attack_range(),
+                a.base.position(),
+                crate::battle::body_size::body_radius(a.chara.model_id),
+            )
         };
-        let dpos = defender_handle.character.read().await.base.position();
+        let (dpos, d_radius) = {
+            let d = defender_handle.character.read().await;
+            (
+                d.base.position(),
+                crate::battle::body_size::body_radius(d.chara.model_id),
+            )
+        };
         let (dx, dz) = (dpos.x - apos.x, dpos.z - apos.z);
-        let dist = (dx * dx + dz * dz).sqrt();
+        // Edge to edge, like the swing gate (#506).
+        let center = (dx * dx + dz * dz).sqrt();
+        let dist = crate::battle::body_size::edge_gap(center, a_radius, d_radius);
         if dist > reach + AUTO_ATTACK_REACH_SLACK {
             tracing::debug!(
                 attacker = format!("0x{attacker_actor_id:08X}"),
@@ -727,7 +739,8 @@ async fn resolve_auto_attack(
             );
             return;
         }
-    }
+        (center, dist)
+    };
     // Cover: a melee swing at a Covered actor lands on their paladin.
     let ranged = attacker_handle
         .character
@@ -1007,6 +1020,8 @@ async fn resolve_auto_attack(
             damage = landed,
             defender_hp = format!("{def_hp}/{def_max}"),
             attacker_tp = attacker_tp_after,
+            center_distance,
+            edge_distance,
             "battle: auto-attack resolved",
         );
     }
