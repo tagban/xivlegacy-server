@@ -2061,6 +2061,42 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Man200's name box: an empty answer (a negative number) asks again
+    /// instead of keeping the "???" placeholder (#518); a dropped session
+    /// (nil) stops asking.
+    #[test]
+    fn man200_empty_companion_name_asks_again() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua");
+        let lua = mlua::Lua::new();
+        lua.load(
+            "function require(name) end\n\
+             answers = {}; asked = 0\n\
+             function callClientFunction(player, fn, p, q, event, ...)\n\
+                 asked = asked + 1\n\
+                 return answers[asked]\n\
+             end\n\
+             player = { GetSNpcPersonality = function(self) return 1 end }",
+        )
+        .exec()
+        .unwrap();
+        lua.load(std::fs::read_to_string(format!("{root}/quests/man/man200.lua")).unwrap())
+            .exec()
+            .unwrap();
+        let ask = |answers: &str| -> (Option<String>, i64) {
+            lua.load(format!("answers = {{{answers}}}; asked = 0"))
+                .exec()
+                .unwrap();
+            let name: Option<String> = lua
+                .load("return askPathCompanionName(player, nil)")
+                .eval()
+                .unwrap();
+            (name, lua.globals().get("asked").unwrap())
+        };
+        assert_eq!(ask("\"Wyn\""), (Some("Wyn".to_string()), 1));
+        assert_eq!(ask("-1, \"\", \"Wyn\""), (Some("Wyn".to_string()), 3));
+        assert_eq!(ask("-1, nil"), (None, 2));
+    }
+
     /// Man200 SEQ 25: the real script must send Tataru's Path of the
     /// Twelve linkpearl call (NpcLs 6) when the sequence starts, since no
     /// tick ever drives its onTimeUpdate (#468), and must not send it again
