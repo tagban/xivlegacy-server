@@ -31,6 +31,10 @@ MRKR_HATHWAB	= 11090302;
 -- Quest Misc
 AIRSHIP_PASS_ITEMID	= 11000209;
 
+-- Where the pass flies you: Limsa Lominsa's arrivals counter (zone, x, y, z,
+-- rotation), the landing PopulaceFlyingShip uses.
+LIMSA_LANDING		= {133, -442.0, 21.0, 179.0, 1.57};
+
 function onStart(player, quest)	
 	player:SendGameMessage(GetWorldMaster(), 25117, 0x20, AIRSHIP_PASS_ITEMID); -- You obtain a Airship Pass (ULD-LMS).
 	quest:StartSequence(SEQ_000);
@@ -47,10 +51,11 @@ function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_000) then
 		quest:SetENpc(STANGYTH, QFLAG_TALK);
         quest:SetENpc(MOMODI);
-	elseif (sequence == SEQ_001) then	
+	elseif (sequence == SEQ_001) then
+		-- Stangyth is left to his counter: a quest that names him without a
+		-- marker runs alongside his booking menu and drops its answer.
 		quest:SetENpc(HASTHWAB, QFLAG_REWARD);
-		quest:SetENpc(STANGYTH);
-	end	
+	end
 end
 
 function onTalk(player, quest, npc, eventName)
@@ -70,8 +75,14 @@ function onTalk(player, quest, npc, eventName)
 	-- Quest Progress
 	if (seq == SEQ_000) then
         if (npcClassId == STANGYTH) then
+			-- He takes the pass ("Your vessel will arrive shortly") and you
+			-- fly to Limsa, as a bought ticket does.
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_005");
 			quest:StartSequence(SEQ_001);
+			player:EndEvent();
+			GetWorldManager():DoZoneChange(player, LIMSA_LANDING[1], nil, 0, SPAWN_LOADING1,
+				LIMSA_LANDING[2], LIMSA_LANDING[3], LIMSA_LANDING[4], LIMSA_LANDING[5]);
+			return;
 		elseif (npcClassId == MOMODI) then
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_000");
 		end
@@ -83,8 +94,6 @@ function onTalk(player, quest, npc, eventName)
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(8031121, 1, 1); -- Cotton Tabard
 			player:CompleteQuest(quest);
-		elseif (npcClassId == STANGYTH) then
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent_005_01");
 		end
 	end
 	
