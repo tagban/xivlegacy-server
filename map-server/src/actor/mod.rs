@@ -387,6 +387,9 @@ pub struct CharaState {
     /// A battle NPC's drop list (`crate::drops::list_id`: its group's, else
     /// its class's); 0 for every other actor.
     pub drop_list_id: u32,
+    /// A battle NPC's own element for its shards and crystals (0: the
+    /// weather's or region's at the kill; `crate::drops::crystal_element`).
+    pub crystal_element: u8,
     pub spawn_x: f32,
     pub spawn_y: f32,
     pub spawn_z: f32,
@@ -474,6 +477,7 @@ impl Default for CharaState {
             new_main_state: 0,
             bnpc_id: 0,
             drop_list_id: 0,
+            crystal_element: 0,
             spawn_x: 0.0,
             spawn_y: 0.0,
             spawn_z: 0.0,

@@ -594,6 +594,7 @@ mod tests {
             private_area_level: 0,
             zone_id: 166,
             genus_id: 58,
+            element: 0,
             actor_class_id: 2_201_407,
             current_job: 0,
             combat_skill: 0,

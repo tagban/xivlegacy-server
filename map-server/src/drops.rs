@@ -92,6 +92,100 @@ pub fn roll(entries: &[DropEntry], g: &Gameplay, mut roll: impl FnMut(u32) -> u3
     out
 }
 
+// ---------------------------------------------------------------------------
+// Crystals by element (#516)
+// ---------------------------------------------------------------------------
+//
+// Elements number as the crystal items run: 1 fire, 2 ice, 3 wind, 4 earth,
+// 5 lightning, 6 water; 0 none. A monster that drops shards and crystals at
+// all (its list has shard or crystal rows) drops those of its own element: its
+// family's (`server_battlenpc_genus.element`: elementals, bombs...), else the
+// weather in its zone at the time, else its region's.
+
+/// The Fire Shard; the six shards run 1000003-1000008 in element order.
+pub const FIRE_SHARD: u32 = 1_000_003;
+/// The Fire Crystal; the six crystals run 1000009-1000014 in element order.
+pub const FIRE_CRYSTAL: u32 = 1_000_009;
+/// Chance (per 10000) of the element's shards, 1-3 of them.
+pub const SHARD_CHANCE: u32 = 3_000;
+/// Chance (per 10000) of one crystal of the element.
+pub const CRYSTAL_CHANCE: u32 = 1_500;
+
+/// An elemental shard or crystal (not a cluster).
+pub fn is_shard_or_crystal(item_id: u32) -> bool {
+    (FIRE_SHARD..FIRE_CRYSTAL + 6).contains(&item_id)
+}
+
+/// The element a weather carries, by the 1.x weather ids (8001 clear ...
+/// 8017 gloomy, as Meteor's `Weather` enum numbers them); 0 for clear,
+/// cloudy, foggy and the event skies.
+pub fn weather_element(weather: u16) -> u8 {
+    match weather {
+        8013 | 8014 => 1, // hot spells, heat waves
+        8015 | 8016 => 2, // snow, blizzards
+        8005 | 8006 => 3, // wind, gales
+        8011 | 8012 => 4, // dust, sandstorms
+        8009 | 8010 => 5, // thunder, thunderstorms
+        8007 | 8008 => 6, // rain, showers
+        _ => 0,
+    }
+}
+
+/// A region's own element, for a monster of no element under a sky of none.
+pub fn region_element(region_id: u32) -> u8 {
+    match region_id {
+        101 => 6,       // La Noscea: water
+        102 => 2,       // Coerthas: ice
+        103 | 106 => 4, // the Black Shroud: earth
+        104 | 107 => 1, // Thanalan: fire
+        105 => 5,       // Mor Dhona: lightning
+        _ => 0,
+    }
+}
+
+/// The element a fallen monster's shards and crystals take.
+pub fn crystal_element(monster: u8, weather: u16, region_id: u32) -> u8 {
+    if (1..=6).contains(&monster) {
+        return monster;
+    }
+    match weather_element(weather) {
+        0 => region_element(region_id),
+        e => e,
+    }
+}
+
+/// `entries` with its shard and crystal rows swapped for `element`'s: the
+/// shards at [`SHARD_CHANCE`] (1-3) and a crystal at [`CRYSTAL_CHANCE`]. A
+/// list without shard or crystal rows, or no element, keeps none.
+pub fn with_element(entries: &[DropEntry], element: u8) -> Vec<DropEntry> {
+    let had = entries.iter().any(|e| is_shard_or_crystal(e.item_id));
+    let mut out: Vec<DropEntry> = entries
+        .iter()
+        .filter(|e| !is_shard_or_crystal(e.item_id))
+        .copied()
+        .collect();
+    if had && (1..=6).contains(&element) {
+        let k = u32::from(element) - 1;
+        out.push(DropEntry {
+            item_id: FIRE_SHARD + k,
+            quantity_min: 1,
+            quantity_max: 3,
+            chance: SHARD_CHANCE,
+            rarity: 0,
+            hq_chance: 0,
+        });
+        out.push(DropEntry {
+            item_id: FIRE_CRYSTAL + k,
+            quantity_min: 1,
+            quantity_max: 1,
+            chance: CRYSTAL_CHANCE,
+            rarity: 0,
+            hq_chance: 0,
+        });
+    }
+    out
+}
+
 /// The list a monster uses: its group's, else the one named by its class.
 pub fn list_id(group_drop_list_id: u32, actor_class_id: u32) -> u32 {
     if group_drop_list_id != 0 {
@@ -250,6 +344,49 @@ mod tests {
         };
         // the drop rate doesn't touch gil rows; the gil rate does
         assert_eq!(roll(&[gil], &g, rolls(&[0, 5])), vec![Drop::Gil(45)]);
+    }
+
+    /// #516: an ice elemental drops ice; a beast drops by the weather, and
+    /// with no weather element by its region; lists that never had crystals
+    /// get none.
+    #[test]
+    fn crystals_follow_the_monster_then_weather_then_region() {
+        assert_eq!(crystal_element(2, 8013, 104), 2); // ice elemental in a heat wave
+        assert_eq!(crystal_element(0, 8016, 104), 2); // blizzard in Thanalan
+        assert_eq!(crystal_element(0, 8001, 102), 2); // clear Coerthas
+        assert_eq!(crystal_element(0, 1, 104), 1); // the default sky, Thanalan
+        assert_eq!(crystal_element(0, 8003, 999), 0);
+
+        let mixed = [
+            ORE,
+            DropEntry {
+                item_id: 1_000_009, // fire crystal
+                quantity_min: 1,
+                quantity_max: 1,
+                chance: 500,
+                rarity: 0,
+                hq_chance: 0,
+            },
+            DropEntry {
+                item_id: 1_000_006, // earth shard
+                quantity_min: 1,
+                quantity_max: 3,
+                chance: 500,
+                rarity: 0,
+                hq_chance: 0,
+            },
+        ];
+        let ice = with_element(&mixed, 2);
+        let ids: Vec<u32> = ice.iter().map(|e| e.item_id).collect();
+        assert_eq!(ids, vec![ORE.item_id, 1_000_004, 1_000_010]);
+        assert_eq!(ice[2].chance, CRYSTAL_CHANCE);
+        assert_eq!(ice[1].chance, SHARD_CHANCE);
+        // no element: the elemental rows go, the rest stays
+        assert_eq!(with_element(&mixed, 0), vec![ORE]);
+        // a list that never dropped crystals doesn't start
+        assert_eq!(with_element(&[ORE], 2), vec![ORE]);
+        // clusters are not touched
+        assert!(!is_shard_or_crystal(1_000_015));
     }
 
     #[test]

@@ -5140,8 +5140,26 @@ pub(crate) async fn die_if_defender_fell(
 
     // Monster drops: the monster's list, rolled once, each thing to a
     // random player sharing the kill.
-    let drop_list_id = handle.character.read().await.chara.drop_list_id;
-    award_drops(drop_list_id, &sharers, registry, world, db_arc, lua).await;
+    let (drop_list_id, monster_element) = {
+        let c = handle.character.read().await;
+        (c.chara.drop_list_id, c.chara.crystal_element)
+    };
+    let region_id = u32::from(zone.read().await.core.region_id);
+    let element = crate::drops::crystal_element(
+        monster_element,
+        world.zone_weather(handle.zone_id),
+        region_id,
+    );
+    award_drops(
+        drop_list_id,
+        element,
+        &sharers,
+        registry,
+        world,
+        db_arc,
+        lua,
+    )
+    .await;
 
     let Some(lua) = lua else {
         return;
@@ -5372,6 +5390,7 @@ pub(crate) async fn check_content_battle_complete(
 /// that player gets no extra gil line; item lines go to everyone.
 async fn award_drops(
     drop_list_id: u32,
+    element: u8,
     sharers: &[crate::runtime::actor_registry::ActorHandle],
     registry: &ActorRegistry,
     world: &WorldManager,
@@ -5381,7 +5400,7 @@ async fn award_drops(
     if drop_list_id == 0 || sharers.is_empty() {
         return;
     }
-    let entries = crate::drops::list(drop_list_id);
+    let entries = crate::drops::with_element(&crate::drops::list(drop_list_id), element);
     if entries.is_empty() {
         return;
     }

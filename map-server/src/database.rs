@@ -237,6 +237,9 @@ pub struct BattleNpcSpawn {
     pub detection: u32,
     pub kindred_id: u8,
     pub kindred_name: String,
+    /// `genus.element`: the family's element (1 fire ... 6 water, 0 none),
+    /// which its shards and crystals take (`crate::drops`, #516).
+    pub element: u8,
 }
 
 /// One move in a monster's skill list and the level it unlocks at.
@@ -973,7 +976,7 @@ impl Database {
                         bpo.genusId, bpo.actorClassId, bpo.currentJob,
                         bpo.combatSkill, bpo.combatDelay, bpo.aggroType,
                         bge.speed, bge.detection, bge.kindredId, bge.kindredName,
-                        bpo.skillListId, bpo.spellListId
+                        bpo.skillListId, bpo.spellListId, bge.element
                       FROM server_battlenpc_spawn_locations bsl
                       INNER JOIN server_battlenpc_groups bgr ON bsl.groupId = bgr.groupId
                       INNER JOIN server_battlenpc_pools  bpo ON bgr.poolId  = bpo.poolId
@@ -1017,6 +1020,7 @@ impl Database {
                             kindred_name: r.get::<_, String>(30).unwrap_or_default(),
                             skill_list_id: r.get(31)?,
                             spell_list_id: r.get(32)?,
+                            element: r.get::<_, u8>(33).unwrap_or(0),
                         })
                     })
                     .optional()?;
