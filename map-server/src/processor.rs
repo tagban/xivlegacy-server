@@ -9731,17 +9731,22 @@ impl PacketProcessor {
             self.draw_weapon_for_attack(handle, target_id).await;
         }
         let target_state = if target_id == actor_id {
-            Some((my_x, my_y, my_z))
+            Some((my_x, my_y, my_z, 0.0))
         } else {
             match self.registry.get(target_id).await {
                 Some(t) => {
                     let c = t.character.read().await;
-                    Some((c.base.position_x, c.base.position_y, c.base.position_z))
+                    Some((
+                        c.base.position_x,
+                        c.base.position_y,
+                        c.base.position_z,
+                        crate::battle::body_size::body_radius(c.chara.model_id),
+                    ))
                 }
                 None => None,
             }
         };
-        let Some((t_x, t_y, t_z)) = target_state else {
+        let Some((t_x, t_y, t_z, t_radius)) = target_state else {
             self.send_command_error_result(session_id, actor_id, command.id, 32511)
                 .await;
             self.end_command_event(handle).await;
@@ -9753,6 +9758,14 @@ impl PacketProcessor {
         // `Player.CanUse` runs the ordered checklist (Player.cs:2809-2877).
         let now_unix = common::utils::unix_timestamp() as u32;
         let dist_xz = ((t_x - my_x).powi(2) + (t_z - my_z).powi(2)).sqrt();
+        // Range runs to the target's edge, as in 1.0 (#506): a weaponskill
+        // reaches a Goobbue from where a swing does.
+        let my_radius = if target_id == actor_id {
+            0.0
+        } else {
+            crate::battle::body_size::body_radius(handle.character.read().await.chara.model_id)
+        };
+        let gap_xz = crate::battle::body_size::edge_gap(dist_xz, my_radius, t_radius);
         let half_height = command.range_height as f32 / 2.0;
         // Your own Sleep, Stun, Silence or Pacification (pmeteor's
         // `TryInterrupt` PREVENT_* checks) refuse the command up front.
@@ -9786,7 +9799,7 @@ impl PacketProcessor {
             Some(32556) // "Unable to execute <command>. Conditions for use are not met."
         } else if command.requirements & BATTLE_REQUIRES_SHIELD != 0 && !has_shield {
             Some(32557) // "Unable to execute <command>. No shield equipped."
-        } else if dist_xz > command.range {
+        } else if gap_xz > command.range {
             Some(32539) // "The target is too far away."
         } else if dist_xz < command.min_range {
             Some(32538) // "The target is too close."
