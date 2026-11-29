@@ -83,6 +83,10 @@ pub enum LuaCommand {
         text_id: u16,
         log_type: u8,
         display_id: u32,
+        /// Set when the script passed a name string instead of a
+        /// display id (the Path companion the player named): sent as
+        /// the 0x015C-0x0160 custom-sender family instead.
+        sender_name: Option<String>,
         params: Vec<common::luaparam::LuaParam>,
     },
     EndEvent {

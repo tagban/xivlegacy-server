@@ -386,7 +386,9 @@ function onNpcLS(player, quest, from, msgStep)
 		end	
 				
 		-- Quick way to handle all msgs nicely.
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep] + player:GetSNpcSkin(), MESSAGE_TYPE_NPC_LINKSHELL, 1000015);
+		-- The speaker is the Path companion, shown by the name the player
+		-- gave them in Man200 (not a fixed display-name id).
+		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep] + player:GetSNpcSkin(), MESSAGE_TYPE_NPC_LINKSHELL, player:GetSNpcNickname());
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else

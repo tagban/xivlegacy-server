@@ -2259,6 +2259,7 @@ impl PacketProcessor {
                 text_id,
                 log_type,
                 display_id,
+                sender_name,
                 params,
             } => {
                 crate::runtime::quest_apply::apply_send_game_message_localized_display_name(
@@ -2267,6 +2268,7 @@ impl PacketProcessor {
                     text_id,
                     log_type,
                     display_id,
+                    sender_name.as_deref(),
                     &params,
                     &self.registry,
                     &self.world,

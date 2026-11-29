@@ -442,6 +442,7 @@ pub async fn apply_runtime_lua_command(
             text_id,
             log_type,
             display_id,
+            sender_name,
             params,
         } => {
             apply_send_game_message_localized_display_name(
@@ -450,6 +451,7 @@ pub async fn apply_runtime_lua_command(
                 text_id,
                 log_type,
                 display_id,
+                sender_name.as_deref(),
                 &params,
                 registry,
                 world,
@@ -7184,6 +7186,7 @@ pub(crate) async fn apply_send_game_message_localized_display_name(
     text_id: u16,
     log_type: u8,
     display_id: u32,
+    sender_name: Option<&str>,
     params: &[common::luaparam::LuaParam],
     registry: &ActorRegistry,
     world: &WorldManager,
@@ -7198,23 +7201,36 @@ pub(crate) async fn apply_send_game_message_localized_display_name(
     let Some(client) = world.client(session_id).await else {
         return;
     };
-    let mut sub = crate::packets::send::misc::build_text_sheet_dispid_auto(
-        crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-        display_id,
-        text_owner_actor_id,
-        text_id,
-        log_type,
-        params,
-    );
+    // A name string (the Path companion) rides the custom-sender
+    // family; a display id rides the DispId family.
+    let mut sub = match sender_name {
+        Some(name) => crate::packets::send::misc::build_text_sheet_custom_sender_auto(
+            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+            name,
+            text_owner_actor_id,
+            text_id,
+            log_type,
+            params,
+        ),
+        None => crate::packets::send::misc::build_text_sheet_dispid_auto(
+            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+            display_id,
+            text_owner_actor_id,
+            text_id,
+            log_type,
+            params,
+        ),
+    };
     sub.set_target_id(session_id);
     client.send_bytes(sub.to_bytes()).await;
     tracing::debug!(
         player = player_id,
         text_id,
         display_id,
+        sender_name,
         owner = format!("0x{text_owner_actor_id:08X}"),
         log = format!("0x{log_type:02X}"),
-        "SendGameMessageLocalizedDisplayName emitted (0x0161 DispId family)",
+        "SendGameMessageLocalizedDisplayName emitted (DispId or custom-sender family)",
     );
 }
 

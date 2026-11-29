@@ -687,6 +687,69 @@ fn build_text_sheet_dispid_n(
     SubPacket::new(opcode, receiver_actor_id, data)
 }
 
+// ---------------------------------------------------------------------------
+// 0x015C-0x0160 Text Sheet Message (Custom Sender)
+// ---------------------------------------------------------------------------
+//
+// Same family as the DispId sender, but the sender is a free-form name
+// string instead of a display-name id. Needed when the speaker has no
+// fixed name, e.g. the Path companion the player named in Man200.
+// Layout from Meteor `GameMessagePacket.BuildPacket(..., string sender,
+// ...)`, with the name in a fixed 0x20 slot (Meteor's own `Seek(0x30)`
+// fix-up = params start 0x28 + 8 confirms the slot is fixed):
+//   +0x00  u32 text owner actor id (text-sheet host)
+//   +0x04  u16 text id
+//   +0x06  u8  log flag, u8 pad
+//   +0x08  sender name, ASCII, fixed 0x20 slot, zero-padded
+//   +0x28  LuaParams
+//
+// Tiers (SubPacket total size, LuaParams bytes that fit), following
+// Meteor: 0x015C (48b) no params; 0x015D (58b) <= 8 plus the `u32 = 8`
+// marker at +0x30; 0x015E (68b) <= 16; 0x015F (78b) <= 32; 0x0160 (98b).
+
+/// Picks the smallest 0x015C-0x0160 tier that fits `lua_params`.
+pub fn build_text_sheet_custom_sender_auto(
+    receiver_actor_id: u32,
+    sender_name: &str,
+    text_owner_actor_id: u32,
+    text_id: u16,
+    log_flag: u8,
+    lua_params: &[LuaParam],
+) -> SubPacket {
+    let mut params_buf = Vec::<u8>::new();
+    if !lua_params.is_empty() {
+        luaparam::write_lua_params(&mut params_buf, lua_params).unwrap();
+    }
+    let p_len = params_buf.len();
+    let (opcode, packet_size) = if p_len == 0 {
+        (OP_TEXT_SHEET_CUSTOM_SENDER_X48, 0x48)
+    } else if p_len <= 0x8 {
+        (OP_TEXT_SHEET_CUSTOM_SENDER_X58, 0x58)
+    } else if p_len <= 0x10 {
+        (OP_TEXT_SHEET_CUSTOM_SENDER_X68, 0x68)
+    } else if p_len <= 0x20 {
+        (OP_TEXT_SHEET_CUSTOM_SENDER_X78, 0x78)
+    } else {
+        (OP_TEXT_SHEET_CUSTOM_SENDER_X98, 0x98)
+    };
+    let mut data = body(packet_size);
+    data[0..4].copy_from_slice(&text_owner_actor_id.to_le_bytes());
+    data[4..6].copy_from_slice(&text_id.to_le_bytes());
+    data[6] = log_flag;
+    // Keep one zero byte so the client always sees a terminated name.
+    let name = sender_name.as_bytes();
+    let n = name.len().min(0x1F);
+    data[0x08..0x08 + n].copy_from_slice(&name[..n]);
+    let m = p_len.min(data.len() - 0x28);
+    data[0x28..0x28 + m].copy_from_slice(&params_buf[..m]);
+    // Small-params tier: the same `u32 = 8` params-region marker the
+    // other families need, right after the 8-byte params region.
+    if opcode == OP_TEXT_SHEET_CUSTOM_SENDER_X58 {
+        data[0x30..0x34].copy_from_slice(&8u32.to_le_bytes());
+    }
+    SubPacket::new(opcode, receiver_actor_id, data)
+}
+
 /// 0x0003 SendMessagePacket — one chat-log line in the receiving
 /// client. Wire layout from Meteor `SendMessagePacket.cs`
 /// (PACKET_SIZE 0x248 → 0x228 body):
@@ -959,5 +1022,46 @@ mod tests {
             matches!(parsed.first(), Some(LuaParam::Int32(11_000_125))),
             "item-id param must decode back to 11000125; got {parsed:?}",
         );
+    }
+
+    /// Custom-sender family (0x015C-0x0160): the name sits in a fixed
+    /// 0x20 slot at +0x08 and params start at +0x28 (issue: Path
+    /// companion pearl lines showed "Baderon").
+    #[test]
+    fn custom_sender_layout_and_tiers() {
+        let p = build_text_sheet_custom_sender_auto(
+            WORLD_MASTER_ACTOR_ID,
+            "Wyn",
+            0xA0F0_0000 | 110_018,
+            341,
+            0x20,
+            &[],
+        );
+        assert_eq!(p.game_message.opcode, OP_TEXT_SHEET_CUSTOM_SENDER_X48);
+        assert_eq!(p.data.len(), 0x48 - 0x20);
+        assert_eq!(&p.data[0..4], &(0xA0F0_0000u32 | 110_018).to_le_bytes());
+        assert_eq!(&p.data[4..6], &341u16.to_le_bytes());
+        assert_eq!(p.data[6], 0x20);
+        assert_eq!(&p.data[8..11], b"Wyn");
+        assert!(p.data[11..0x28].iter().all(|&b| b == 0));
+
+        // Over-long names are cut so a terminator always remains.
+        let long = "A".repeat(40);
+        let pl = build_text_sheet_custom_sender_auto(1, &long, 2, 3, 0x20, &[]);
+        assert_eq!(pl.data[0x08 + 0x1E], b'A');
+        assert_eq!(pl.data[0x08 + 0x1F], 0);
+
+        // One small param: 0x015D with the u32 = 8 marker at +0x30.
+        let p1 = build_text_sheet_custom_sender_auto(1, "Wyn", 2, 3, 0x20, &[LuaParam::Int32(7)]);
+        assert_eq!(p1.game_message.opcode, OP_TEXT_SHEET_CUSTOM_SENDER_X58);
+        assert_eq!(p1.data.len(), 0x58 - 0x20);
+        assert_eq!(&p1.data[0x30..0x34], &8u32.to_le_bytes());
+
+        let many = vec![LuaParam::Int32(1); 4];
+        let pm = build_text_sheet_custom_sender_auto(1, "Wyn", 2, 3, 0x20, &many);
+        assert_eq!(pm.game_message.opcode, OP_TEXT_SHEET_CUSTOM_SENDER_X78);
+        let huge = vec![LuaParam::Int32(1); 8];
+        let ph = build_text_sheet_custom_sender_auto(1, "Wyn", 2, 3, 0x20, &huge);
+        assert_eq!(ph.game_message.opcode, OP_TEXT_SHEET_CUSTOM_SENDER_X98);
     }
 }
