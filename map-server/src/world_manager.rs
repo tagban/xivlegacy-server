@@ -517,6 +517,22 @@ pub fn build_retainer_spawn_bundle(
 /// [`MONSTER_DESPAWN_RADIUS`], so their number on the client stays bounded.
 pub(crate) const INSTANCE_STREAM_RADIUS: f32 = 100.0;
 
+/// Whether a quest ENPC update (0x0136 SetEventStatus + 0x00E3 quest
+/// graphic) for `npc` must wait: the client has not been sent the actor
+/// (`listed` false) and it is beyond the streaming radius, so it can't
+/// have spawned it. The 1.23b client crashes on those packets for an actor
+/// it doesn't have (launcher #71: the Paglth'an approach trigger, 430
+/// yalms off, right on the 171 -> 174 seam). When the actor streams in,
+/// `send_instance_update` sends it with the quest override applied.
+pub(crate) fn enpc_update_must_wait(
+    listed: bool,
+    player_xz: (f32, f32),
+    npc_xz: (f32, f32),
+) -> bool {
+    let (dx, dz) = (npc_xz.0 - player_xz.0, npc_xz.1 - player_xz.1);
+    !listed && (dx * dx + dz * dz).sqrt() > INSTANCE_STREAM_RADIUS
+}
+
 /// What `send_instance_update` gathers under the zone lock: actors to spawn,
 /// actors gone out of range, the player's position and region, the zone
 /// name, and players who came into or left range.
@@ -1960,6 +1976,24 @@ impl WorldManager {
 
     pub async fn upsert_session(&self, session: Session) {
         self.sessions.write().await.insert(session.id, session);
+    }
+
+    /// [`enpc_update_must_wait`] for this session: whether its client has
+    /// been sent `npc_actor_id`.
+    pub(crate) async fn enpc_update_must_wait(
+        &self,
+        session_id: u32,
+        npc_actor_id: u32,
+        player_xz: (f32, f32),
+        npc_xz: (f32, f32),
+    ) -> bool {
+        let listed = self
+            .sessions
+            .read()
+            .await
+            .get(&session_id)
+            .is_some_and(|s| s.actor_instance_list.contains(&npc_actor_id));
+        enpc_update_must_wait(listed, player_xz, npc_xz)
     }
 
     /// Whether this session's zone-in bundle is parked behind the 0x00E2
@@ -5539,5 +5573,27 @@ mod uldah_gate_tests {
             inside(-52.5, -18.0, v[12], v[13], v[14], v[15]),
             "in between merges"
         );
+    }
+}
+
+#[cfg(test)]
+mod enpc_update_wait_tests {
+    use super::enpc_update_must_wait;
+
+    /// Launcher #71: the Paglth'an approach trigger, 430 yalms off and never
+    /// sent, must wait for the stream; anything the client has, or that is
+    /// within the stream radius, is updated as before.
+    #[test]
+    fn far_unsent_actor_waits_for_the_stream() {
+        let player = (1437.9, 520.4);
+        let paglthan = (1141.0, 830.0);
+        assert!(enpc_update_must_wait(false, player, paglthan));
+        assert!(!enpc_update_must_wait(true, player, paglthan));
+        assert!(!enpc_update_must_wait(
+            false,
+            player,
+            (1437.9 + 60.0, 520.4)
+        ));
+        assert!(!enpc_update_must_wait(true, player, (1437.9 + 60.0, 520.4)));
     }
 }
