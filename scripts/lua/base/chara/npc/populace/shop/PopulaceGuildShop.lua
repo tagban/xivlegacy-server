@@ -19,6 +19,7 @@ guildExplain(npcId, player)                         -- Guild Mark tutorial dialo
 
 require ("global")
 require ("shop")
+require ("shopgoods")
 
 function init(npc)
     return false, false, 0, 0;  
@@ -97,11 +98,32 @@ function processGuildShop(player, choice, currency)
         while (true) do     
             buyResult, quantity = callClientFunction(player, "selectShopBuy", player);
             
-            if (buyResult == 0) then
+            if (buyResult == 0 or buyResult == nil) then
                 callClientFunction(player, "closeShopBuy", player);                 
                 break;
             else 
-              player:SendMessage(0x20, "", string.format("Player purchased %s item(s) at index %s in shopPack %s.", quantity, buyResult, choice));
+                exchangeGuildMarks(player, choice, buyResult, quantity, currency);
             end
         end     
+end
+
+-- Shards and crystals (shop pack 144: 1000003-1000020) live in the currency
+-- bag; materia goes to the normal bag.
+function guildGoodsPackage(itemId)
+    if (itemId >= 1000003 and itemId <= 1000020) then
+        return INVENTORY_CURRENCY;
+    end
+    return INVENTORY_NORMAL;
+end
+
+-- Trades marks for row `row` (1-based, as selectShopBuy returns it) of a
+-- guild exchange pack: shopGoods keys run pack*1000 + row.
+function exchangeGuildMarks(player, shopPack, row, quantity, currency)
+    local goods = shopGoods[shopPack * 1000 + row];
+    quantity = quantity or 1;
+    if (goods == nil or goods.item == 0) then
+        player:SendMessage(0x20, "", "[ERROR] No shop data for slot " .. (shopPack * 1000 + row));
+        return;
+    end
+    purchaseItem(player, guildGoodsPackage(goods.item), goods.item, quantity, 1, goods.price * quantity, currency);
 end

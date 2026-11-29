@@ -6952,6 +6952,88 @@ mod shop_purchase_tests {
     use super::*;
     use crate::lua::command::{CommandQueue, LuaCommand};
 
+    /// The guild-mark exchange trades marks for the row picked: shop pack
+    /// 144's crystals land in the currency bag, materia in the normal bag
+    /// (#515).
+    #[test]
+    fn guild_exchange_trades_marks_for_the_row() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        let player = LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 9,
+                inventory: vec![(1_000_103, 5_000)],
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        };
+        lua.globals().set("player", player).unwrap();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua");
+        lua.load(
+            "INVENTORY_NORMAL = 0; INVENTORY_CURRENCY = 99; MESSAGE_TYPE_SYSTEM = 0x20;\n\
+             INV_ERROR_SUCCESS = 0; INV_ERROR_FULL = 1;\n\
+             INV_ERROR_ALREADY_HAS_UNIQUE = 2; INV_ERROR_SYSTEM_ERROR = 3;\n\
+             function GetWorldMaster() return nil end\n\
+             function require(name) end",
+        )
+        .exec()
+        .unwrap();
+        for file in [
+            "shop.lua",
+            "shopgoods.lua",
+            "base/chara/npc/populace/shop/PopulaceGuildShop.lua",
+        ] {
+            lua.load(std::fs::read_to_string(format!("{root}/{file}")).unwrap())
+                .exec()
+                .unwrap();
+        }
+        // two Ice Crystals (pack 144, row 8) at 60 marks each
+        lua.load("exchangeGuildMarks(player, 144, 8, 2, 1000103)")
+            .exec()
+            .unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem {
+                    item_package: 99,
+                    item_id: 1_000_010,
+                    quantity: 2,
+                    ..
+                }
+            )),
+            "no crystals in the currency bag: {cmds:?}"
+        );
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::RemoveItem {
+                    catalog_id: 1_000_103,
+                    quantity: 120,
+                    ..
+                }
+            )),
+            "marks weren't taken: {cmds:?}"
+        );
+        // the first materia row goes to the normal bag
+        lua.load("exchangeGuildMarks(player, 120, 1, 1, 1000103)")
+            .exec()
+            .unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem {
+                    item_package: 0,
+                    item_id: 10_100_001,
+                    quantity: 1,
+                    ..
+                }
+            )),
+            "no materia in the normal bag: {cmds:?}"
+        );
+    }
+
     /// `purchaseItem` charges what `ShopBuyPrice` (the host's
     /// `[economy] shop_price_percent`) says for gil goods, and leaves seal
     /// prices alone.
