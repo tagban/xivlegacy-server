@@ -2605,10 +2605,13 @@ async fn battle_behavior_monster_statuses_every_band() {
                     .mods
                     .set(Modifier::RawHitRate, 100.0);
             }
+            // Paralysis's rolls are Lua's own, seeded from the clock: fix
+            // them so a run repeats (a clock-seeded L25 band once drew
+            // 36/80 WS fails, about 4 sigma over the 20 a quarter gives).
+            let rolls = crate::status::script::fixed_rolls(0x5EED_0000 + level as u64);
             give_status(&env, &sc, PLAYER, PARALYSIS, 60, 0.0).await;
             let para = player_hit_share(&env, &sc, 200).await;
-            // 80 tries (about 20 fail): a 40-try sample fell under its
-            // floor about once in 250 runs.
+            // 80 tries (about 20 fail).
             let mut ws_fails = 0;
             for _ in 0..80 {
                 reset_enemy(&sc).await;
@@ -2618,6 +2621,7 @@ async fn battle_behavior_monster_statuses_every_band() {
                 }
             }
             clear_status(&sc, PLAYER, PARALYSIS).await;
+            drop(rolls);
             let clean = player_hit_share(&env, &sc, 50).await;
             {
                 let h = sc.registry.get(PLAYER).await.unwrap();
