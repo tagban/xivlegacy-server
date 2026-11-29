@@ -128,6 +128,7 @@ function onPush(player, quest, npc)
     elseif (classId == CUTSCENE_PUSH_TRIGGER) then
         callClientFunction(player, "delegateEvent", player, quest, "processEvent_020"); 
         callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 500, 1, 1);
+        player:AddExp(500, player.charaWork.parameterSave.state_mainSkill[0], 0);
         player:CompleteQuest(quest);
     end
     player:EndEvent();

@@ -56,6 +56,7 @@ function onTalk(player, quest, npc, eventName)
 
 	allSaintsExchange(player, quest, runner.city, function()
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", S.SPL0I2_EXP, 1, 1);
+		player:AddExp(S.SPL0I2_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:CompleteQuest(quest);
 	end);
 	quest:UpdateENPCs();

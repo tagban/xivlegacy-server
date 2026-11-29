@@ -113,6 +113,7 @@ function onTalk(player, quest, npc)
             if (sequence == SEQ_010) then
                 callClientFunction(player, "delegateEvent", player, quest, "processEvent_020"); 
                 callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 500, 1, 1);
+                player:AddExp(500, player.charaWork.parameterSave.state_mainSkill[0], 0);
                 player:CompleteQuest(quest); 
                 -- Log out in Mizzenmast Inn w/ item.
                 player:SendGameMessage(player, GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070); 

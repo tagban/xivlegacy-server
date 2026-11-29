@@ -183,6 +183,7 @@ function onTalk(player, quest, npc)
                 --TO-DO: Get the scaled EXP for this sqrwa figured out
                 --TO-DO: Also confirm reward was issued before flagging quest as complete
                 callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 1000, 1, 1, 9);
+                player:AddExp(1000, player.charaWork.parameterSave.state_mainSkill[0], 0);
                 GetWorldManager():WarpToPublicArea(player);
                 player:CompleteQuest(quest);
         end
