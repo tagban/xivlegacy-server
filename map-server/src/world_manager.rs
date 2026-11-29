@@ -655,10 +655,22 @@ pub(crate) fn build_content_group_trio(
 /// ECHO_EXIT before its sequence) silent, and puts the quest form +
 /// journal marker on an ENPC the moment it spawns (Baderon streaming in
 /// from the seamless partner zone, Isaudorel at login). (#46.)
+///
+/// Quest offers count too: an offer's giver or walk-in trigger (Man308's
+/// Gold Court push) gets its enable from the offer broadcast at zone-in,
+/// which the client drops for an actor it hasn't spawned yet. Without the
+/// offer here, a trigger that streamed in later (or came in a 175 login
+/// bundle as a 209 partner actor) arrived at its class default, push off,
+/// and never fired until a relog near it (#521). A taken quest's own
+/// state wins over an offer on the same NPC, as in `refresh_quest_offers`.
 fn quest_enpc_overrides(
     character: &crate::actor::Character,
 ) -> HashMap<u32, crate::actor::quest::QuestEnpc> {
-    let mut map = HashMap::new();
+    let mut map: HashMap<u32, crate::actor::quest::QuestEnpc> = character
+        .quest_offers
+        .iter()
+        .map(|(class_id, (_, enpc))| (*class_id, *enpc))
+        .collect();
     for quest in character.quest_journal.slots.iter().flatten() {
         for (class_id, enpc) in &quest.state.current {
             map.insert(*class_id, *enpc);
@@ -5406,6 +5418,25 @@ mod tests {
 
         assert!(!wm.zone(1).await.unwrap().read().await.core.contains(100));
         assert!(wm.zone(2).await.unwrap().read().await.core.contains(100));
+    }
+}
+
+#[cfg(test)]
+mod quest_enpc_override_tests {
+    use super::quest_enpc_overrides;
+    use crate::actor::quest::QuestEnpc;
+
+    /// An offered quest's walk-in trigger (Man308's Gold Court) keeps its
+    /// push enable when it spawns or streams in later (#521).
+    #[test]
+    fn offers_reach_spawned_triggers() {
+        let mut c = crate::actor::Character::new(1);
+        let gold_court = QuestEnpc::new(1090363, 3, true, false, false, true);
+        c.quest_offers.insert(1090363, (110017, gold_court));
+        let map = quest_enpc_overrides(&c);
+        let enpc = map.get(&1090363).expect("offer trigger in the overrides");
+        assert!(enpc.is_push_enabled);
+        assert_eq!(enpc.quest_flag_type, 3);
     }
 }
 
