@@ -815,12 +815,15 @@ impl PacketProcessor {
         let Some(s) = self.world.session(session_id).await else {
             return;
         };
-        if s.active_content_script.is_some() || s.reload_in_flight || s.current_zone_id == 0 {
+        // Mid-warp (#503): the warp saved its destination already, and the
+        // in-memory position may still hold an old-zone report.
+        let mid_warp = s.reload_in_flight || s.warp_position_pending;
+        if s.active_content_script.is_some() || mid_warp || s.current_zone_id == 0 {
             tracing::debug!(
                 player = handle.actor_id,
                 zone = s.current_zone_id,
                 in_content = s.active_content_script.is_some(),
-                mid_warp = s.reload_in_flight,
+                mid_warp,
                 "leave: position not saved"
             );
             return;
@@ -10962,6 +10965,7 @@ impl PacketProcessor {
         let (deferred_warp, parked_kick) =
             if let Some(mut snap) = self.world.session(session_id).await {
                 snap.reload_in_flight = false;
+                snap.warp_position_pending = false;
                 snap.defer_warps_until_zone_in_ack = false;
                 let deferred = snap.deferred_login_warp.take();
                 // #46 escort R1 — release the content-director kick parked by
@@ -11166,7 +11170,9 @@ impl PacketProcessor {
         // reads it / point `send_instance_update`'s partner-zone scan
         // at the origin (the 34-phantom-NPC stream, #46 round 4).
         if let Some(session) = self.world.session(session_id).await
-            && (session.pending_zone_in.is_some() || session.reload_in_flight)
+            && (session.pending_zone_in.is_some()
+                || session.reload_in_flight
+                || session.warp_position_pending)
         {
             return Ok(());
         }

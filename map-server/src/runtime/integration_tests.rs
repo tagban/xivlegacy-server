@@ -19087,6 +19087,182 @@ async fn reload_latch_holds_stale_position_updates_until_zone_in_ack() {
     );
 }
 
+/// #503 — a cross-REGION warp (the Roost airship 155 → Ul'dah 209) sends
+/// its bundle at once and sets neither `pending_zone_in` nor
+/// `reload_in_flight`. A 0x00CA the client sent from the old zone landed
+/// after the warp and overwrote the destination; a crash right then made
+/// `leave` save zone 209 with the Roost coordinates (a void login). The
+/// warp must hold position reports off until the client's RX 0x0007.
+#[tokio::test]
+async fn cross_region_warp_holds_stale_position_until_zone_in_ack() {
+    use crate::actor::Character;
+    use crate::data::{ClientHandle, Session as MapSession};
+    use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
+    use crate::zone::area::{ActorKind, StoredActor};
+    use crate::zone::outbox::AreaOutbox;
+    use crate::zone::zone::Zone;
+    use common::Vector3;
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    const PLAYER_ID: u32 = 1;
+    const OLD_ZONE: u32 = 155; // the Roost's zone (Black Shroud region)
+    const NEW_ZONE: u32 = 209; // Ul'dah (Thanalan region)
+    const ROOST_POS: (f32, f32, f32) = (56.3, -7.0, -1205.05);
+    const LANDING_POS: (f32, f32, f32) = (-114.0, 271.2, 160.0);
+    const WALKED_POS: (f32, f32, f32) = (-118.0, 271.2, 150.0);
+
+    fn position_report(x: f32, y: f32, z: f32) -> Vec<u8> {
+        let mut v = Vec::with_capacity(26);
+        v.extend_from_slice(&0u64.to_le_bytes());
+        v.extend_from_slice(&x.to_le_bytes());
+        v.extend_from_slice(&y.to_le_bytes());
+        v.extend_from_slice(&z.to_le_bytes());
+        v.extend_from_slice(&0f32.to_le_bytes());
+        v.extend_from_slice(&0u16.to_le_bytes());
+        v
+    }
+
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    for (zone_id, name, region) in [
+        (OLD_ZONE, "fst0Field03", 102u16),
+        (NEW_ZONE, "wil0Town01", 104u16),
+    ] {
+        let zone = Zone::new(
+            zone_id,
+            name.to_string(),
+            region,
+            String::new(),
+            0,
+            0,
+            0,
+            false,
+            false,
+            false,
+            false,
+            false,
+            None,
+        );
+        world.register_zone(zone).await;
+    }
+    let mut player = Character::new(PLAYER_ID);
+    player.base.zone_id = OLD_ZONE;
+    registry
+        .insert(ActorHandle::new(
+            PLAYER_ID,
+            ActorKindTag::Player,
+            OLD_ZONE,
+            PLAYER_ID,
+            player,
+        ))
+        .await;
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(256);
+    world
+        .register_client(PLAYER_ID, ClientHandle::new(PLAYER_ID, tx))
+        .await;
+    let mut session = MapSession::new(PLAYER_ID);
+    session.current_zone_id = OLD_ZONE;
+    world.upsert_session(session).await;
+    {
+        let zone_arc = world.zone(OLD_ZONE).await.unwrap();
+        let mut z = zone_arc.write().await;
+        let mut out = AreaOutbox::new();
+        z.core.add_actor(
+            StoredActor {
+                actor_id: PLAYER_ID,
+                kind: ActorKind::Player,
+                position: Vector3::new(ROOST_POS.0, ROOST_POS.1, ROOST_POS.2),
+                grid: (0, 0),
+                is_alive: true,
+            },
+            &mut out,
+        );
+    }
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: None,
+        cmd: None,
+    };
+
+    crate::runtime::quest_apply::apply_do_zone_change(
+        PLAYER_ID,
+        NEW_ZONE,
+        None,
+        0,
+        15,
+        LANDING_POS.0,
+        LANDING_POS.1,
+        LANDING_POS.2,
+        0.0,
+        &registry,
+        &db,
+        &world,
+        None,
+    )
+    .await;
+    let s = world.session(PLAYER_ID).await.unwrap();
+    assert!(
+        !s.reload_in_flight && s.pending_zone_in.is_none(),
+        "a cross-region warp takes the immediate bundle path (neither older latch)",
+    );
+    assert!(
+        s.warp_position_pending,
+        "the warp must latch warp_position_pending"
+    );
+    while rx.try_recv().is_ok() {}
+
+    let pos_of = || async {
+        let handle = registry.get(PLAYER_ID).await.unwrap();
+        let c = handle.character.read().await;
+        let p = c.base.position();
+        (p.x, p.y, p.z)
+    };
+
+    // A Roost report sent before the client saw the warp.
+    processor
+        .handle_update_position(
+            PLAYER_ID,
+            &position_report(ROOST_POS.0, ROOST_POS.1, ROOST_POS.2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        pos_of().await,
+        LANDING_POS,
+        "an old-zone report after a cross-region warp must not move the character",
+    );
+
+    // RX 0x0007 clears the latch; reports land again.
+    processor.handle_zone_in_complete(PLAYER_ID).await;
+    assert!(
+        !world
+            .session(PLAYER_ID)
+            .await
+            .unwrap()
+            .warp_position_pending
+    );
+    processor
+        .handle_update_position(
+            PLAYER_ID,
+            &position_report(WALKED_POS.0, WALKED_POS.1, WALKED_POS.2),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        pos_of().await,
+        WALKED_POS,
+        "reports land after the zone-in ack"
+    );
+}
+
 /// Garlemald-Server #46 live test round 2 — `send_instance_update` must
 /// also ENABLE the streamed actor's event conditions (SetEventStatus
 /// 0x0136), not just register them, or the 1.x client treats the NPC as

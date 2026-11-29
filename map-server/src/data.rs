@@ -205,6 +205,15 @@ pub struct Session {
     /// latch because `handle_session_begin` upserts a fresh default
     /// `Session`. (Garlemald-Server #46, round 4.)
     pub reload_in_flight: bool,
+    /// `true` from every `apply_do_zone_change` until the client's
+    /// `RX 0x0007`. The cross-region warp sends its bundle at once and
+    /// sets neither `pending_zone_in` nor `reload_in_flight`, so a
+    /// 0x00CA the client sent from the old zone could land after the
+    /// warp and overwrite the destination; a crash right then made
+    /// `leave` save the new zone with the old coordinates, a void login
+    /// (#503). Only position handling reads it: reports are dropped and
+    /// `leave` keeps the destination the warp already saved.
+    pub warp_position_pending: bool,
     /// `true` from `handle_session_begin` until the client's FIRST
     /// `RX 0x0007` of the login. While set, `apply_do_zone_change`
     /// parks any warp on `deferred_login_warp` instead of applying it:
