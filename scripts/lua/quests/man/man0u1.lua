@@ -877,7 +877,7 @@ function onPush(player, quest, npc)
 			quest:StartSequence(SEQ_095);
 			player:EndEvent();
 			quest:UpdateENPCs();
-			GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -218.0, 229.5, 306.0, 0.0);
+			GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -211.0, 229.5, 299.0, 1.6);
 			return;
 		end
 	elseif (sequence == SEQ_100 or sequence == SEQ_105) then
