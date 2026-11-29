@@ -277,6 +277,7 @@ function onTalk(player, quest, npc, eventName)
 		if (npcClassId == ENPC_TITININ) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent070");			
             callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 200, 2)
+            player:AddExp(200, player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:CompleteQuest(quest);
 		elseif (npcClassId == ENPC_GAGARUNA) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent060_2");
