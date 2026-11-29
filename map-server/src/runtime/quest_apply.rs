@@ -7017,10 +7017,15 @@ pub(crate) async fn apply_send_game_message(
     // owner made quest-sheet ids (man0l1's 320/321 on static actor
     // 0xA0F1ADB2) resolve as garbage and crashed the client at the
     // Hob handoff — 8-for-8 across the packet logs.
+    // The packet's header SOURCE is a different thing: the 1.23b client
+    // dispatches game messages by it, so it must be an actor that always
+    // exists client-side (pmeteor sends WorldMaster). With the text owner
+    // there, quest-sheet lines (owner = the quest's static actor
+    // 0xA0F00000 | id) were dropped silently: no chat line at all.
     let text_id_u16 = text_id.min(u16::MAX as u32) as u16;
     let mut sub = if params.is_empty() {
         crate::packets::send::build_game_message_actor1(
-            text_owner_id,
+            crate::packets::send::WORLD_MASTER_ACTOR_ID,
             actor_id,
             text_owner_id,
             text_id_u16,
@@ -7044,7 +7049,7 @@ pub(crate) async fn apply_send_game_message(
             })
             .collect();
         crate::packets::send::build_game_message_actor1_with_params(
-            text_owner_id,
+            crate::packets::send::WORLD_MASTER_ACTOR_ID,
             actor_id,
             text_owner_id,
             text_id_u16,
