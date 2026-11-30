@@ -114,6 +114,126 @@
       "z": 323.0,
       "r": 3.0,
       "note": "guild_min DoorStandard (5900001); open in the client, a wall in the collision; walked Jajanzo -> Pahja Zhwan (-110.8, 322.8) through it (2026-11-30)"
+    },
+    {
+      "name": "Nanawa door 2717",
+      "zones": [176],
+      "x": -64.0,
+      "z": -1328.0,
+      "r": 4.0,
+      "note": "isgrp_002717 bound open by the nanawa_door_2717 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2718",
+      "zones": [176],
+      "x": -80.0,
+      "z": -1344.0,
+      "r": 4.0,
+      "note": "isgrp_002718 bound open by the nanawa_door_2718 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2719",
+      "zones": [176],
+      "x": -96.0,
+      "z": -1328.0,
+      "r": 4.0,
+      "note": "isgrp_002719 bound open by the nanawa_door_2719 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2720",
+      "zones": [176],
+      "x": 64.0,
+      "z": -1264.0,
+      "r": 4.0,
+      "note": "isgrp_002720 bound open by the nanawa_door_2720 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2721",
+      "zones": [176],
+      "x": 110.7,
+      "z": -1167.1,
+      "r": 4.0,
+      "note": "isgrp_002721 bound open by the nanawa_door_2721 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2722",
+      "zones": [176],
+      "x": 128.0,
+      "z": -1232.0,
+      "r": 4.0,
+      "note": "isgrp_002722 bound open by the nanawa_door_2722 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2723",
+      "zones": [176],
+      "x": 112.0,
+      "z": -1280.0,
+      "r": 4.0,
+      "note": "isgrp_002723 bound open by the nanawa_door_2723 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2724",
+      "zones": [176],
+      "x": 112.0,
+      "z": -1312.0,
+      "r": 4.0,
+      "note": "isgrp_002724 bound open by the nanawa_door_2724 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2725",
+      "zones": [176],
+      "x": 96.0,
+      "z": -1328.0,
+      "r": 4.0,
+      "note": "isgrp_002725 bound open by the nanawa_door_2725 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2726",
+      "zones": [176],
+      "x": 128.0,
+      "z": -1328.0,
+      "r": 4.0,
+      "note": "isgrp_002726 bound open by the nanawa_door_2726 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2727",
+      "zones": [176],
+      "x": 256.0,
+      "z": -1232.0,
+      "r": 4.0,
+      "note": "isgrp_002727 bound open by the nanawa_door_2727 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2728",
+      "zones": [176],
+      "x": 272.0,
+      "z": -1248.0,
+      "r": 4.0,
+      "note": "isgrp_002728 bound open by the nanawa_door_2728 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2729",
+      "zones": [176],
+      "x": 304.0,
+      "z": -1312.0,
+      "r": 4.0,
+      "note": "isgrp_002729 bound open by the nanawa_door_2729 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2730",
+      "zones": [176],
+      "x": 288.0,
+      "z": -1328.0,
+      "r": 4.0,
+      "note": "isgrp_002730 bound open by the nanawa_door_2730 DoorServer (#544)"
+    },
+    {
+      "name": "Nanawa door 2731",
+      "zones": [176],
+      "x": 320.0,
+      "z": -1328.0,
+      "r": 4.0,
+      "note": "isgrp_002731 bound open by the nanawa_door_2731 DoorServer (#544)"
     }
   ],
   "closed": [
