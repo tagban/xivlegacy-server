@@ -1,4 +1,4 @@
--- server_spawn_locations: game data, 2084 rows. Reloaded whole when this file changes.
+-- server_spawn_locations: game data, 2096 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_spawn_locations`;
 INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `actorState`, `animationId`, `customDisplayName`) VALUES
@@ -2089,4 +2089,16 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31921, 5900015, 'nanawa_door_2728', 176, '', 0, 272.0, 167.0, -1248.0, 0.0, 0, 0, NULL),
 (31922, 5900015, 'nanawa_door_2729', 176, '', 0, 304.0, 167.0, -1312.0, 0.0, 0, 0, NULL),
 (31923, 5900015, 'nanawa_door_2730', 176, '', 0, 288.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
-(31924, 5900015, 'nanawa_door_2731', 176, '', 0, 320.0, 167.0, -1328.0, 0.0, 0, 0, NULL);
+(31924, 5900015, 'nanawa_door_2731', 176, '', 0, 320.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
+(31925, 5900015, 'copperbell_door_1822', 178, '', 0, -208.0, 92.0, -176.0, 0.0, 0, 0, NULL),
+(31926, 5900015, 'copperbell_door_2645', 178, '', 0, -352.1, 111.8, 17.2, 0.0, 0, 0, NULL),
+(31927, 5900015, 'copperbell_door_2652', 178, '', 0, -592.0, 111.0, -192.0, 0.0, 0, 0, NULL),
+(31928, 5900015, 'copperbell_door_2653', 178, '', 0, -608.0, 111.0, -176.0, 0.0, 0, 0, NULL),
+(31929, 5900015, 'copperbell_door_2654', 178, '', 0, -593.1, 111.6, -81.0, 0.0, 0, 0, NULL),
+(31930, 5900015, 'copperbell_door_2655', 178, '', 0, -512.0, 111.0, -112.0, 0.0, 0, 0, NULL),
+(31931, 5900015, 'copperbell_door_2656', 178, '', 0, -352.0, 111.0, -112.0, 0.0, 0, 0, NULL),
+(31932, 5900015, 'copperbell_door_2657', 178, '', 0, -448.0, 111.0, -16.0, 0.0, 0, 0, NULL),
+(31933, 5900015, 'copperbell_door_2658', 178, '', 0, -336.0, 111.0, -32.0, 0.0, 0, 0, NULL),
+(31934, 5900015, 'copperbell_door_2659', 178, '', 0, -576.0, 111.0, 80.0, 0.0, 0, 0, NULL),
+(31935, 5900015, 'copperbell_door_2660', 178, '', 0, -624.0, 111.0, 160.0, 0.0, 0, 0, NULL),
+(31936, 5900015, 'copperbell_door_2661', 178, '', 0, -448.0, 107.0, 144.0, 0.0, 0, 0, NULL);
