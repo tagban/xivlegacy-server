@@ -39,6 +39,7 @@
     "wil_w0_fld01": {"offset": [0.0, 0.0, 0.0], "checked": "field layouts are in server coordinates; walked Ul'dah -> Camp Black Brush across it (2026-11-24)"},
     "wil_w0_fld02": {"offset": [0.0, 0.0, 0.0], "checked": "29/35 spawns of zone 171 on its floor at (0, 0, 0); walked across the seams to 174 and back (2026-11-28)"},
     "wil_w0_fld03": {"offset": [0.0, 0.0, 0.0], "checked": "45/50 spawns of zone 172 on its floor at (0, 0, 0); walked across the seam from 170 and back (2026-11-28)"},
+    "wil_w0_dun02": {"offset": [128.0, 168.0, -1376.0], "checked": "offset from the dungeon fill-in (map texture fit, dy checked in the client); walked from the 170 entrance (109, -1125) to the iron coblyns at (90, -1229) on it (2026-11-30)"},
     "wil_w0_fld04": {"offset": [0.0, 0.0, 0.0], "checked": "6/10 spawns of zone 173 on its floor at (0, 0, 0); walked across the seam from 170 and back (2026-11-28)"},
     "wil_w0_fld05": {"offset": [0.0, 0.0, 0.0], "checked": "15/18 spawns of zone 174 on its floor at (0, 0, 0), the 3 misses aetherytes 1 yalm up; walked from the 171 seam to Man308's approach and back (2026-11-28)"},
     "wil_w0_ind01": {
@@ -94,7 +95,8 @@
     "264": {"name": "Transmission Tower", "layouts": ["lak_l0_fld01"]},
     "266": {"name": "Mor Dhona", "layouts": ["lak_l0_fld01"]},
     "267": {"name": "Rivenroad", "layouts": ["roc_r1_fld02"]},
-    "268": {"name": "Rivenroad", "layouts": ["roc_r1_fld03"]}
+    "268": {"name": "Rivenroad", "layouts": ["roc_r1_fld03"]},
+    "176": {"name": "Nanawa Mines", "layouts": ["wil_w0_dun02"]}
   },
   "doors": [
     {
@@ -104,6 +106,14 @@
       "z": -2.3,
       "r": 5.0,
       "note": "town copy opened by the uldah_gate_of_nald DoorServer; the field copy blocks only from outside (map-server town_gates.rs)"
+    },
+    {
+      "name": "Miners' Guild door",
+      "zones": [209, 175, 170],
+      "x": -91.0,
+      "z": 323.0,
+      "r": 3.0,
+      "note": "guild_min DoorStandard (5900001); open in the client, a wall in the collision; walked Jajanzo -> Pahja Zhwan (-110.8, 322.8) through it (2026-11-30)"
     }
   ],
   "closed": [
