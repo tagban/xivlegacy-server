@@ -280,6 +280,17 @@ fn clamp_damage(v: f64) -> u16 {
     v.clamp(0.0, 9999.0) as u16
 }
 
+/// The attacker's `DamageDealtPercent` as a factor on its damage (a battle
+/// NPC pool's `combatDmgMult`, #538): -75 deals a quarter, +50 half again.
+pub fn damage_dealt_scale(attacker: &CombatView<'_>) -> f64 {
+    (1.0 + attacker.get_mod(Modifier::DamageDealtPercent) / 100.0).max(0.0)
+}
+
+/// `combatDmgMult` as the `DamageDealtPercent` modifier value.
+pub fn damage_dealt_percent(combat_dmg_mult: f64) -> f64 {
+    ((combat_dmg_mult - 1.0) * 100.0).max(-100.0)
+}
+
 pub fn calculate_physical_damage_taken(
     attacker: &CombatView<'_>,
     defender: &CombatView<'_>,
@@ -290,7 +301,7 @@ pub fn calculate_physical_damage_taken(
     let mitigation = calculate_dlvl_modifier(dlvl) * defender.get_mod(Modifier::Defense);
     let pre = (action.amount as f64 - mitigation).max(0.0);
     action.amount = clamp_damage(pre);
-    action.amount = clamp_damage(action.amount as f64 * dmg_down);
+    action.amount = clamp_damage(action.amount as f64 * dmg_down * damage_dealt_scale(attacker));
 }
 
 pub fn calculate_spell_damage_taken(
@@ -310,7 +321,7 @@ pub fn calculate_spell_damage_taken(
             + resistance);
     let pre = (action.amount as f64 - mitigation).max(0.0);
     action.amount = clamp_damage(pre);
-    action.amount = clamp_damage(action.amount as f64 * dmg_down);
+    action.amount = clamp_damage(action.amount as f64 * dmg_down * damage_dealt_scale(attacker));
 }
 
 pub fn calculate_block_damage(defender: &CombatView<'_>, action: &mut CommandResult) {
@@ -1221,6 +1232,30 @@ mod tests {
         assert_eq!(action.amount, 477);
         // Silence unused warning.
         let _ = &mut atk_mods;
+    }
+
+    /// A pool's `combatDmgMult` scales the hit after mitigation, for
+    /// melee and spells alike (#538).
+    #[test]
+    fn damage_dealt_percent_scales_hits_and_spells() {
+        assert_eq!(damage_dealt_percent(0.25), -75.0);
+        assert_eq!(damage_dealt_percent(1.5), 50.0);
+        assert_eq!(damage_dealt_percent(0.0), -100.0);
+        let def_mods = zero_mods();
+        let def = stub_view(10, 2000, &def_mods, 2);
+        for (mult, want) in [(1.0, 400), (0.25, 100), (1.5, 600), (0.0, 0)] {
+            let mut atk_mods = zero_mods();
+            atk_mods.set(Modifier::DamageDealtPercent, damage_dealt_percent(mult));
+            let atk = stub_view(10, 2000, &atk_mods, 1);
+            let mut hit = CommandResult::for_target(2, 0, 0);
+            hit.amount = 400;
+            calculate_physical_damage_taken(&atk, &def, &mut hit);
+            assert_eq!(hit.amount, want, "melee at x{mult}");
+            let mut spell = CommandResult::for_target(2, 0, 0);
+            spell.amount = 400;
+            calculate_spell_damage_taken(&atk, &def, &mut spell);
+            assert_eq!(spell.amount, want, "spell at x{mult}");
+        }
     }
 
     #[test]

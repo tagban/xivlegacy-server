@@ -225,6 +225,9 @@ pub struct BattleNpcSpawn {
     pub current_job: u32,
     pub combat_skill: u32,
     pub combat_delay: u32,
+    /// `pool.combatDmgMult`: scales the damage this monster deals (#538).
+    /// `None` (spawns built in code, not from a pool row) means 1.0.
+    pub combat_dmg_mult: Option<f64>,
     /// `pool.skillListId`: the family's monster move list (0 = none).
     pub skill_list_id: u32,
     /// `pool.spellListId`: a caster's spell list (0 = none); same table.
@@ -976,7 +979,8 @@ impl Database {
                         bpo.genusId, bpo.actorClassId, bpo.currentJob,
                         bpo.combatSkill, bpo.combatDelay, bpo.aggroType,
                         bge.speed, bge.detection, bge.kindredId, bge.kindredName,
-                        bpo.skillListId, bpo.spellListId, bge.element
+                        bpo.skillListId, bpo.spellListId, bge.element,
+                        bpo.combatDmgMult
                       FROM server_battlenpc_spawn_locations bsl
                       INNER JOIN server_battlenpc_groups bgr ON bsl.groupId = bgr.groupId
                       INNER JOIN server_battlenpc_pools  bpo ON bgr.poolId  = bpo.poolId
@@ -1021,6 +1025,7 @@ impl Database {
                             skill_list_id: r.get(31)?,
                             spell_list_id: r.get(32)?,
                             element: r.get::<_, u8>(33).unwrap_or(0),
+                            combat_dmg_mult: r.get::<_, Option<f64>>(34)?,
                         })
                     })
                     .optional()?;
@@ -7155,6 +7160,28 @@ mod battle_npc_spawn_tests {
                 .flatten()
                 .all(|e| e.chance <= 10_000 && e.hq_chance <= 10_000 && e.quantity_min >= 1)
         );
+    }
+
+    /// `combatDmgMult` comes back with the spawn (#538): the Pgl306
+    /// thaumaturge pool is tuned to 0.3, Ifrit's to 1.5, Yda's stays 1.0.
+    #[tokio::test]
+    async fn load_battle_npc_spawn_reads_combat_dmg_mult() {
+        let path = tempdb("dmg_mult");
+        let db = Database::open(&path).await.expect("open db");
+        let mult = |id| {
+            let db = &db;
+            async move {
+                db.load_battle_npc_spawn(id)
+                    .await
+                    .expect("query")
+                    .expect("spawn row")
+                    .combat_dmg_mult
+            }
+        };
+        assert_eq!(mult(4044).await, Some(0.3));
+        assert_eq!(mult(3500).await, Some(1.5));
+        assert_eq!(mult(6).await, Some(1.0));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]
