@@ -1982,7 +1982,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31087, 1091180, 'gld300_flower_field_trigger', 154, '', 0, 1497.5, -0.09, 1321.5, 0.0, 0, 0, NULL),
 (31088, 1091181, 'gld306_erralig_chamber_trigger', 209, '', 0, -288.0, 206.1, 213.0, 0.0, 0, 0, NULL),
 (31089, 1091182, 'min300_flower_field_trigger', 154, '', 0, 1496.0, 0.0, 1323.0, 0.0, 0, 0, NULL),
-(31090, 1091183, 'min300_lapidaries_trigger', 209, '', 0, -133.0, 201.6, 252.0, 0.0, 0, 0, NULL),
+(31090, 1091183, 'min300_lapidaries_trigger', 209, '', 0, -128.5, 201.5, 262.0, 0.0, 0, 0, NULL),
 (31091, 1091184, 'min306_sildih_mirage_trigger', 170, '', 0, 147.0, 152.11, 521.0, 0.0, 0, 0, NULL),
 (31092, 1091185, 'min306_ferry_docks_trigger', 172, '', 0, -2204.0, 14.0, -424.0, 0.0, 0, 0, NULL),
 (31060, 1000905, 'chuchumu', 209, '', 0, 50.0, 194.2, 249.0, 0.0, 0, 0, NULL),
