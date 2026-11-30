@@ -34,8 +34,8 @@ Arc300's thunder mage (2180131, thaumaturge spells).
 Places: the Mirage entrance at the top of its stairs, with Hurrey's and the
 handmaiden's circles on the same landing, beside the door (a floor below
 it, at y 182.65, is under the city and can't be walked to); the plateau
-east of the Silver Bazaar, whose circle sits at its foot (the top is a
-ledge you can't walk onto from the south). Walked in the client. The
+east of the Silver Bazaar, whose circle sits on the ground below it (the
+shelf at its foot has cliffs all round). Walked in the client. The
 journal markers (11006201-07) are unprobed.
 
 ]]
@@ -67,14 +67,16 @@ REWARD_GIL	= 36000;
 REWARD_EXP	= 3600;
 
 -- The fight, in the hollow at the plateau's foot (the top is a ledge the
--- client can't stand on; heights from tools/terrain), and where a win or a
--- loss sets you down: south of the plateau circle, so stepping back in
--- plays the next scene (or retries the fight).
+-- client can't stand on; heights from tools/terrain). The hollow is a shelf
+-- with cliffs all round, so the circle and the spot a win or a loss sets
+-- you down are on the ground below it, which you walk to from the Silver
+-- Bazaar or the Central Thanalan seam; the set-down is 19 yalms from the
+-- circle, so stepping back in plays the next scene (or retries the fight).
 FIGHT		= {172, -1172.0, 117.4, 504.0, 3.14};
-FIGHT_OUT	= {172, -1170.0, 117.06, 500.0, 3.14};
+FIGHT_OUT	= {172, -1196.4, 61.8, 448.7, 0.9};
 -- Where the after-warp scenes set you down.
 ENTRANCE_AFTER	= {175, -151.0, 185.65, 126.0, 3.14};
-PLATEAU_AFTER	= {172, -1170.0, 117.06, 500.0, 3.14}; -- the plateau's foot, as FIGHT_OUT
+PLATEAU_AFTER	= {172, -1196.4, 61.8, 448.7, 0.9}; -- below the plateau, as FIGHT_OUT
 MIRAGE_AFTER	= {175, -172.0, 190.0, 113.0, 0.0};
 
 TALKS_GAGARUNA = {
