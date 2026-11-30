@@ -784,6 +784,29 @@ mod seamless_data_tests {
         }
     }
 
+    /// Lower La Noscea (128) and Eastern La Noscea (130) meet along two
+    /// 64-yalm tile edges at the same height: x 896 from z -384 to -320,
+    /// and z -320 from x 896 to 960 (128 to the west and south). Without
+    /// them a player walking east stayed in 128 and nothing in 130 fired,
+    /// such as the Cassiopeia Hollow entrance (#553).
+    #[test]
+    fn lower_and_eastern_la_noscea_are_seamed() {
+        for (x, z, zone) in [
+            (880.0, -380.0, 128),
+            (912.0, -380.0, 130),
+            (880.0, -350.0, 128),
+            (912.0, -350.0, 130),
+            (880.0, -324.0, 128),
+            (912.0, -324.0, 130),
+            (900.0, -305.0, 128),
+            (900.0, -335.0, 130),
+            (955.0, -305.0, 128),
+            (955.0, -335.0, 130),
+        ] {
+            assert_eq!(seam_zone(x, z), Some(zone), "at ({x}, {z})");
+        }
+    }
+
     /// Southern Thanalan (174) borders Eastern Thanalan (171), not Central
     /// Thanalan: they meet along z 512, from x 1400 to 1545, where a ledge
     /// road (y 288-291) runs down into the canyon (#500).
