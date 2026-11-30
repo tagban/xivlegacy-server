@@ -31,11 +31,12 @@ empty class, so the fight is ours (journal: defeat the thaumaturge; a loss
 lets you challenge her again). The thaumaturge uses the caster class of
 Arc300's thunder mage (2180131, thaumaturge spells).
 
-Places: the Mirage entrance at the top of its stairs, with Hurrey and the
-handmaiden on the floor below it; the plateau east of the Silver Bazaar,
-whose circle sits at its foot (the top is a ledge you can't walk onto from
-the south). Walked in the client. The journal markers (11006201-07) are
-unprobed.
+Places: the Mirage entrance at the top of its stairs, with Hurrey's and the
+handmaiden's circles on the same landing, beside the door (a floor below
+it, at y 182.65, is under the city and can't be walked to); the plateau
+east of the Silver Bazaar, whose circle sits at its foot (the top is a
+ledge you can't walk onto from the south). Walked in the client. The
+journal markers (11006201-07) are unprobed.
 
 ]]
 
