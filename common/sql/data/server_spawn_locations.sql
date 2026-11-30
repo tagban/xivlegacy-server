@@ -1799,7 +1799,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (29304, 1090654, 'pgl306_mirage_entrance_trigger', 175, '', 0, -151.0, 185.65, 129.0, 0.0, 0, 0, NULL),
 (29305, 1090655, 'pgl306_hurrey_trigger', 175, '', 0, -146.6, 185.45, 123.5, 0.0, 0, 0, NULL),
 (29306, 1090656, 'pgl306_handmaiden_trigger', 175, '', 0, -149.5, 185.45, 120.5, 0.0, 0, 0, NULL),
-(29307, 1090657, 'pgl306_plateau_trigger', 172, '', 0, -1167.0, 116.5, 494.0, 0.0, 0, 0, NULL),
+(29307, 1090657, 'pgl306_plateau_trigger', 172, '', 0, -1205.0, 63.5, 466.0, 0.0, 0, 0, NULL),
 (29308, 1000372, 'cnj306_ingram_fane', 206, '', 0, -359.5, 6.25, -1706.0, -2.37, 0, 0, NULL),
 (29309, 1090658, 'cnj306_emerald_moss_trigger', 152, '', 0, -1040.0, 20.53, -1752.0, 0.0, 0, 0, NULL),
 (29368, 1000409, 'etc1g4_nicoliaux', 206, '', 0, -32.95, 7.91, -1247.6, 0.0, 0, 0, NULL),
