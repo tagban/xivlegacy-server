@@ -336,6 +336,22 @@
   ],
   "closed": [
     {
+      "name": "Ul'dah south-east gate (isgrp 2833)",
+      "zones": [209, 175, 170],
+      "x": 46.2,
+      "z": 182.5,
+      "r": 4.0,
+      "note": "town gate group sgrp_bg_t1_gate_e1 in wil_w0_twn01, drawn shut with collision and no seam behind it; the way south is the Gate of Thal passage at x 98 (seam row 7)"
+    },
+    {
+      "name": "Ul'dah south-east gate (isgrp 2832)",
+      "zones": [209, 175, 170],
+      "x": 66.3,
+      "z": 203.5,
+      "r": 4.0,
+      "note": "outer half of the same gate_e1 pair"
+    },
+    {
       "name": "Kopuru Fupuru's counter",
       "zones": [209, 175, 170],
       "x": -114.5,
