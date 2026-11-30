@@ -71,7 +71,11 @@ MRKR_BARDO			= 11073508;
 
 -- Places: the fight, and where a win or a loss sets you down (outside the
 -- trigger circle).
-FIGHT				= {150, 270.0, 4.03, -380.0, 0.0};
+-- The retail spot of the scarred tree is unknown. It first stood in the
+-- sunken channel near (264, -390), which has no walking route in or out
+-- (#549), so the tree, Bardo, Yayatu and this fight sit on the nearest
+-- ground tools/nav reaches from Camp Bentbranch: the channel's west rim.
+FIGHT				= {150, 197.0, 16.45, -401.0, 0.0};
 
 -- Rewards
 REWARD_EXP			= 500;
