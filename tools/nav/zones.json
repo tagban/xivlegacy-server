@@ -40,6 +40,7 @@
     "wil_w0_fld02": {"offset": [0.0, 0.0, 0.0], "checked": "29/35 spawns of zone 171 on its floor at (0, 0, 0); walked across the seams to 174 and back (2026-11-28)"},
     "wil_w0_fld03": {"offset": [0.0, 0.0, 0.0], "checked": "45/50 spawns of zone 172 on its floor at (0, 0, 0); walked across the seam from 170 and back (2026-11-28)"},
     "wil_w0_dun02": {"offset": [128.0, 168.0, -1376.0], "checked": "offset from the dungeon fill-in (map texture fit, dy checked in the client); walked from the 170 entrance (109, -1125) to the iron coblyns at (90, -1229) on it (2026-11-30)"},
+    "wil_w0_dun04": {"offset": [-448.0, 112.0, -96.0], "checked": "offset from the dungeon fill-in; walked from the 172 entrance to the dapper cadavers (-402, -201) (2026-11-30)"},
     "wil_w0_fld04": {"offset": [0.0, 0.0, 0.0], "checked": "6/10 spawns of zone 173 on its floor at (0, 0, 0); walked across the seam from 170 and back (2026-11-28)"},
     "wil_w0_fld05": {"offset": [0.0, 0.0, 0.0], "checked": "15/18 spawns of zone 174 on its floor at (0, 0, 0), the 3 misses aetherytes 1 yalm up; walked from the 171 seam to Man308's approach and back (2026-11-28)"},
     "wil_w0_ind01": {
@@ -96,7 +97,8 @@
     "266": {"name": "Mor Dhona", "layouts": ["lak_l0_fld01"]},
     "267": {"name": "Rivenroad", "layouts": ["roc_r1_fld02"]},
     "268": {"name": "Rivenroad", "layouts": ["roc_r1_fld03"]},
-    "176": {"name": "Nanawa Mines", "layouts": ["wil_w0_dun02"]}
+    "176": {"name": "Nanawa Mines", "layouts": ["wil_w0_dun02"]},
+    "178": {"name": "Copperbell Mines", "layouts": ["wil_w0_dun04"]}
   },
   "doors": [
     {
@@ -234,6 +236,102 @@
       "z": -1328.0,
       "r": 4.0,
       "note": "isgrp_002731 bound open by the nanawa_door_2731 DoorServer (#544)"
+    },
+    {
+      "name": "Copperbell door 1822",
+      "zones": [178],
+      "x": -208.0,
+      "z": -176.0,
+      "r": 4.0,
+      "note": "isgrp_001822 bound open by the copperbell_door_1822 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2645",
+      "zones": [178],
+      "x": -352.1,
+      "z": 17.2,
+      "r": 4.0,
+      "note": "isgrp_002645 bound open by the copperbell_door_2645 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2652",
+      "zones": [178],
+      "x": -592.0,
+      "z": -192.0,
+      "r": 4.0,
+      "note": "isgrp_002652 bound open by the copperbell_door_2652 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2653",
+      "zones": [178],
+      "x": -608.0,
+      "z": -176.0,
+      "r": 4.0,
+      "note": "isgrp_002653 bound open by the copperbell_door_2653 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2654",
+      "zones": [178],
+      "x": -593.1,
+      "z": -81.0,
+      "r": 4.0,
+      "note": "isgrp_002654 bound open by the copperbell_door_2654 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2655",
+      "zones": [178],
+      "x": -512.0,
+      "z": -112.0,
+      "r": 4.0,
+      "note": "isgrp_002655 bound open by the copperbell_door_2655 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2656",
+      "zones": [178],
+      "x": -352.0,
+      "z": -112.0,
+      "r": 4.0,
+      "note": "isgrp_002656 bound open by the copperbell_door_2656 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2657",
+      "zones": [178],
+      "x": -448.0,
+      "z": -16.0,
+      "r": 4.0,
+      "note": "isgrp_002657 bound open by the copperbell_door_2657 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2658",
+      "zones": [178],
+      "x": -336.0,
+      "z": -32.0,
+      "r": 4.0,
+      "note": "isgrp_002658 bound open by the copperbell_door_2658 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2659",
+      "zones": [178],
+      "x": -576.0,
+      "z": 80.0,
+      "r": 4.0,
+      "note": "isgrp_002659 bound open by the copperbell_door_2659 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2660",
+      "zones": [178],
+      "x": -624.0,
+      "z": 160.0,
+      "r": 4.0,
+      "note": "isgrp_002660 bound open by the copperbell_door_2660 DoorServer (#550)"
+    },
+    {
+      "name": "Copperbell door 2661",
+      "zones": [178],
+      "x": -448.0,
+      "z": 144.0,
+      "r": 4.0,
+      "note": "isgrp_002661 bound open by the copperbell_door_2661 DoorServer (#550)"
     }
   ],
   "closed": [

@@ -5694,32 +5694,28 @@ mod enpc_update_wait_tests {
 }
 
 #[cfg(test)]
-mod nanawa_door_tests {
+mod mine_door_tests {
     use common::luaparam::LuaParam;
     use std::sync::Arc;
 
-    /// Nanawa Mines (zone 176, layout 412 wil_w0_dun02) has 15 door groups
-    /// that the client draws shut, with collision, until a DoorServer binds
-    /// to them. The one west of the aetheryte cut off the western mine,
-    /// Etc1u0's cursed eyes and Brd0j2's trigger (#544). Every door gets an
-    /// open DoorServer row whose init names its own isgrp number.
-    #[test]
-    fn every_nanawa_door_spawns_bound_open() {
+    /// Every `<prefix><isgrp>` DoorServer row in `zone` binds `layout` and
+    /// its own isgrp open; returns the isgrp numbers, sorted.
+    fn bound_open_doors(zone: &str, zone_name: &str, prefix: &str, layout: i32) -> Vec<i32> {
         let sql = include_str!("../../common/sql/data/server_spawn_locations.sql");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
         let lua = Arc::new(crate::lua::LuaEngine::new(root));
         let mut groups = Vec::new();
-        for row in sql.lines().filter(|l| l.contains("'nanawa_door_")) {
+        for row in sql.lines().filter(|l| l.contains(&format!("'{prefix}"))) {
             let f: Vec<&str> = row.trim_start_matches('(').split(", ").collect();
             assert_eq!(f[1], crate::dungeon_gates::DOOR_CLASS.to_string(), "{row}");
-            assert_eq!(f[3], "176", "{row}");
+            assert_eq!(f[3], zone, "{row}");
             let unique = f[2].trim_matches('\'');
-            let group: i32 = unique.trim_start_matches("nanawa_door_").parse().unwrap();
+            let group: i32 = unique.trim_start_matches(prefix).parse().unwrap();
             let tail = lua
-                .call_unique_npc_init("wil0Dungeon02", "DoorServer", unique)
+                .call_unique_npc_init(zone_name, "DoorServer", unique)
                 .expect("unique init");
             assert!(
-                matches!(tail.get(4), Some(LuaParam::Int32(412))),
+                matches!(tail.get(4), Some(LuaParam::Int32(l)) if *l == layout),
                 "{tail:?}"
             );
             assert!(
@@ -5730,6 +5726,26 @@ mod nanawa_door_tests {
             groups.push(group);
         }
         groups.sort();
+        groups
+    }
+
+    /// Nanawa Mines (zone 176, layout 412 wil_w0_dun02) has 15 door groups
+    /// that the client draws shut, with collision, until a DoorServer binds
+    /// to them. The one west of the aetheryte cut off the western mine,
+    /// Etc1u0's cursed eyes and Brd0j2's trigger (#544).
+    #[test]
+    fn every_nanawa_door_spawns_bound_open() {
+        let groups = bound_open_doors("176", "wil0Dungeon02", "nanawa_door_", 412);
         assert_eq!(groups, (2717..=2731).collect::<Vec<_>>());
+    }
+
+    /// Copperbell Mines (zone 178, layout 414 wil_w0_dun04): same gap; door
+    /// 2655 stood across the way to Etc1u2's dapper cadavers (#550).
+    #[test]
+    fn every_copperbell_door_spawns_bound_open() {
+        let groups = bound_open_doors("178", "wil0Dungeon04", "copperbell_door_", 414);
+        let mut want = vec![1822, 2645];
+        want.extend(2652..=2661);
+        assert_eq!(groups, want);
     }
 }
