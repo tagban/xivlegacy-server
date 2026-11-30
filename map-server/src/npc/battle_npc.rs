@@ -336,6 +336,17 @@ impl BattleNpc {
         // Stat rows from the genus / pool / spawn mod tables (elemental
         // resistances, #333).
         self.merge_modifier_layers();
+        // The pool's damage multiplier (#538): quest pools tuned down to
+        // fit a solo fight (0.15-0.7), bosses and notorious monsters up
+        // (1.1-1.6). Applied after mitigation to every hit and spell.
+        if let Some(mult) = spawn.combat_dmg_mult
+            && (mult - 1.0).abs() > f64::EPSILON
+        {
+            self.npc.character.chara.mods.set(
+                crate::actor::modifier::Modifier::DamageDealtPercent,
+                crate::battle::utils::damage_dealt_percent(mult),
+            );
+        }
         // Level-scaled fallback combat stats. The genus/pool mod seed
         // tables carry no general stat rows, so without these every BNpc melee swing read all
         // zeros and clamped to 1 damage (Garlemald-Server #28). Only stats
@@ -520,6 +531,34 @@ mod tests {
     }
 
     #[test]
+    fn spawn_pool_damage_multiplier_becomes_a_modifier() {
+        use crate::actor::modifier::Modifier;
+        for (mult, want) in [
+            (Some(0.25), -75.0),
+            (Some(1.5), 50.0),
+            (Some(1.0), 0.0),
+            (None, 0.0),
+        ] {
+            let mut bnpc =
+                BattleNpc::new(7, &class(), "dodo_7", 100, 0.0, 0.0, 0.0, 0.0, 0, 0, None);
+            let spawn = crate::database::BattleNpcSpawn {
+                combat_dmg_mult: mult,
+                ..Default::default()
+            };
+            bnpc.apply_spawn_metadata(&spawn, 7, bnpc.actor_id(), None);
+            assert_eq!(
+                bnpc.npc
+                    .character
+                    .chara
+                    .mods
+                    .get(Modifier::DamageDealtPercent),
+                want,
+                "pool x{mult:?}"
+            );
+        }
+    }
+
+    #[test]
     fn merge_modifier_layers_stacks_with_spawn_winning() {
         use crate::actor::modifier::Modifier;
         let mut bnpc = BattleNpc::new(7, &class(), "dodo_7", 100, 0.0, 0.0, 0.0, 0.0, 0, 0, None);
@@ -599,6 +638,7 @@ mod tests {
             current_job: 0,
             combat_skill: 0,
             combat_delay: 0,
+            combat_dmg_mult: None,
             skill_list_id: 0,
             spell_list_id: 0,
             aggro_type,

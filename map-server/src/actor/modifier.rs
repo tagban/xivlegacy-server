@@ -202,6 +202,10 @@ pub enum Modifier {
     EarthWard = 205,
     LightningWard = 206,
     WaterWard = 207,
+    /// Percent added to (or, negative, taken off) every hit and spell this
+    /// actor lands, after the defender's mitigation: a battle NPC pool's
+    /// `combatDmgMult` 0.25 is -75, 1.5 is +50 (#538). Server-only.
+    DamageDealtPercent = 208,
 }
 
 impl Modifier {
@@ -328,6 +332,7 @@ impl Modifier {
             205 => Self::EarthWard,
             206 => Self::LightningWard,
             207 => Self::WaterWard,
+            208 => Self::DamageDealtPercent,
             _ => return None,
         })
     }
