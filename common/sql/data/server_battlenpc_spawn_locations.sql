@@ -664,7 +664,7 @@ INSERT INTO `server_battlenpc_spawn_locations` (`bnpcId`, `customDisplayName`, `
 (3919, 'gcu701_captain', 30308, 1487.4, 248.1, 259.5, -2.3),
 (3920, 'gcu701_captain', 30308, 1505.0, 248.0, 262.0, 1.2),
 (3921, 'gcu701_high_divinator', 30309, 1516.0, 249.5, 261.5, 0.1),
-(3922, 'thm200_death_marked_billygoat', 30310, -1150.5, 54.3, -340.0, 1.2),
+(3922, 'thm200_death_marked_billygoat', 30310, -1150.5, 61.9, -340.0, 1.2),
 (3923, 'pgl200_coliseum_veteran', 30311, -205.4, 192.0, 150.9, 0.0),
 (3924, 'gla200_ala_mhigan_challenger', 30312, -205.4, 192.0, 150.9, 0.0),
 (3925, 'exc200_tower_lemming', 30313, -787.5, 45.4, -687.1, 0.0),
