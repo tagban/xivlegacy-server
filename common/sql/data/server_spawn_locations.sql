@@ -1,4 +1,4 @@
--- server_spawn_locations: game data, 2069 rows. Reloaded whole when this file changes.
+-- server_spawn_locations: game data, 2084 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_spawn_locations`;
 INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `actorState`, `animationId`, `customDisplayName`) VALUES
@@ -2074,4 +2074,19 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31904, 1090202, 'man0g1_gate_trig_n150', 150, '', 0, -194.73, 3.5, -1021.33, -1.642, 0, 0, NULL),
 (31905, 5900015, 'uldah_gate_of_nald', 175, '', 0, -52.5, 192.0, -2.3, 0.0, 0, 0, NULL),
 (31906, 1500003, 'faezbroes', 133, '', 0, -447.0, 21.0, 178.0, 1.57, 0, 0, NULL),
-(31907, 1500207, 'wineburg', 133, '', 0, -446.0, 21.0, 175.0, 1.57, 0, 0, NULL);
+(31907, 1500207, 'wineburg', 133, '', 0, -446.0, 21.0, 175.0, 1.57, 0, 0, NULL),
+(31910, 5900015, 'nanawa_door_2717', 176, '', 0, -64.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
+(31911, 5900015, 'nanawa_door_2718', 176, '', 0, -80.0, 167.0, -1344.0, 0.0, 0, 0, NULL),
+(31912, 5900015, 'nanawa_door_2719', 176, '', 0, -96.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
+(31913, 5900015, 'nanawa_door_2720', 176, '', 0, 64.0, 167.0, -1264.0, 0.0, 0, 0, NULL),
+(31914, 5900015, 'nanawa_door_2721', 176, '', 0, 110.7, 167.5, -1167.1, 0.0, 0, 0, NULL),
+(31915, 5900015, 'nanawa_door_2722', 176, '', 0, 128.0, 167.0, -1232.0, 0.0, 0, 0, NULL),
+(31916, 5900015, 'nanawa_door_2723', 176, '', 0, 112.0, 167.0, -1280.0, 0.0, 0, 0, NULL),
+(31917, 5900015, 'nanawa_door_2724', 176, '', 0, 112.0, 167.0, -1312.0, 0.0, 0, 0, NULL),
+(31918, 5900015, 'nanawa_door_2725', 176, '', 0, 96.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
+(31919, 5900015, 'nanawa_door_2726', 176, '', 0, 128.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
+(31920, 5900015, 'nanawa_door_2727', 176, '', 0, 256.0, 167.0, -1232.0, 0.0, 0, 0, NULL),
+(31921, 5900015, 'nanawa_door_2728', 176, '', 0, 272.0, 167.0, -1248.0, 0.0, 0, 0, NULL),
+(31922, 5900015, 'nanawa_door_2729', 176, '', 0, 304.0, 167.0, -1312.0, 0.0, 0, 0, NULL),
+(31923, 5900015, 'nanawa_door_2730', 176, '', 0, 288.0, 167.0, -1328.0, 0.0, 0, 0, NULL),
+(31924, 5900015, 'nanawa_door_2731', 176, '', 0, 320.0, 167.0, -1328.0, 0.0, 0, 0, NULL);
