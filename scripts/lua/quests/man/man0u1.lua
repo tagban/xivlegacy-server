@@ -86,6 +86,7 @@ ARENA_TRIGGER               = 1090283; -- pushWithCircle at the arena gate (Sler
 
 -- SEQ_045..058 — Amajina & Sons Mineral Concern (public + scene PA)
 LINETTE                     = 1000861;
+LINETTE_PUBLIC_SPAWN        = "linette"; -- her public Concern spawn (the PA copy is man0u1_linette_scene)
 SHILGEN                     = 1000637;
 TYAGO_MOUI                  = 1001203;
 NORTMOEN                    = 1600042;
@@ -398,6 +399,19 @@ function onTalk(player, quest, npc)
     local sequence = quest:getSequence();
     local classId = npc:GetActorClassId();
 	local data = quest:GetData();
+
+	-- Back into the guild instance (#534). SEQ_050..058 run only inside
+	-- PA 209/5, and the only way in was Linette's SEQ_045 cutscene: a
+	-- player who logged out, disconnected or warped away mid-instance
+	-- came back to the public Concern, where F'lhaminn, the miners and
+	-- Corguevais don't exist. The public Linette now sends them back in;
+	-- the instance's own Linette keeps her lines.
+	if ((sequence == SEQ_050 or sequence == SEQ_057 or sequence == SEQ_058)
+		and classId == LINETTE and npc:GetUniqueId() == LINETTE_PUBLIC_SPAWN) then
+		player:EndEvent();
+		GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -97.0, 195.6, 308.0, -0.5);
+		return;
+	end
 
     if (sequence == SEQ_000) then
         if (seq000_onTalk(player, quest, npc, classId) == true) then
