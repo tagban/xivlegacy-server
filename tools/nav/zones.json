@@ -118,6 +118,14 @@
       "note": "guild_min DoorStandard (5900001); open in the client, a wall in the collision; walked Jajanzo -> Pahja Zhwan (-110.8, 322.8) through it (2026-11-30)"
     },
     {
+      "name": "Weavers' Guild door (Sunsilk Tapestries)",
+      "zones": [209, 175, 170],
+      "x": 40.0,
+      "z": 248.0,
+      "r": 3.0,
+      "note": "guild_wvr DoorStandard (5900001, spawn 286); open in the client, a wall in the collision: plans from Deaustie (41, 255) found no way out"
+    },
+    {
       "name": "Nanawa door 2717",
       "zones": [176],
       "x": -64.0,
