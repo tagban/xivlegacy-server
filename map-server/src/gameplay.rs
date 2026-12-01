@@ -8,7 +8,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Host-chosen gameplay settings: `[progression]`, `[storage]`, `[economy]`,
-//! `[drops]` and `[leves]` in `settings/map.toml`.
+//! `[drops]`, `[leves]` and `[monster_damage]` in `settings/map.toml`.
 //!
 //! Every default is the 1.23b retail value. Each setting has a
 //! [`Bounded`] spec with its safe and hard range; [`install`] checks the
@@ -120,6 +120,75 @@ impl Default for LevesSection {
         }
     }
 }
+
+/// `[monster_damage]` as written in the settings file: how hard each type of
+/// monster hits, on top of its pool's damage multiplier (#538). Monsters are
+/// typed by that multiplier: quest foes are tuned below 1.0 for a solo fight,
+/// ordinary monsters sit at 1.0, bosses and notorious monsters above it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MonsterDamageSection {
+    pub quest_floor_percent: i64,
+    pub quest_percent: i64,
+    pub normal_percent: i64,
+    pub boss_percent: i64,
+}
+
+impl Default for MonsterDamageSection {
+    fn default() -> Self {
+        Self {
+            quest_floor_percent: QUEST_DAMAGE_FLOOR_DEFAULT,
+            quest_percent: QUEST_DAMAGE.retail,
+            normal_percent: NORMAL_DAMAGE.retail,
+            boss_percent: BOSS_DAMAGE.retail,
+        }
+    }
+}
+
+/// The server's default floor (owner's pick, 2026-11-30): the 0.15-0.2
+/// quest foes did about 0 damage to a level 20 in starter gear.
+pub const QUEST_DAMAGE_FLOOR_DEFAULT: i64 = 35;
+
+/// The lowest damage multiplier a quest-tuned pool keeps.
+pub const QUEST_DAMAGE_FLOOR: Bounded<i64> = Bounded {
+    name: "monster_damage.quest_floor_percent",
+    retail: 0,
+    safe: 0..=100,
+    hard: 0..=100,
+    risky: "",
+    breaks: "a floor above 100% would make quest foes hit harder than \
+             ordinary monsters; use quest_percent for that",
+};
+
+/// Scales quest foes (pools below 1.0), after the floor.
+pub const QUEST_DAMAGE: Bounded<i64> = Bounded {
+    name: "monster_damage.quest_percent",
+    retail: 100,
+    safe: 25..=300,
+    hard: 0..=1000,
+    risky: "far from 100% quest fights are either free or unwinnable solo",
+    breaks: "past 10x every quest foe kills in a hit or two",
+};
+
+/// Scales ordinary monsters (pool multiplier 1.0, or none).
+pub const NORMAL_DAMAGE: Bounded<i64> = Bounded {
+    name: "monster_damage.normal_percent",
+    retail: 100,
+    safe: 25..=300,
+    hard: 0..=1000,
+    risky: "far from 100% field monsters are either harmless or deadly",
+    breaks: "past 10x every monster kills in a hit or two",
+};
+
+/// Scales bosses and notorious monsters (pools above 1.0).
+pub const BOSS_DAMAGE: Bounded<i64> = Bounded {
+    name: "monster_damage.boss_percent",
+    retail: 100,
+    safe: 25..=300,
+    hard: 0..=1000,
+    risky: "far from 100% boss fights are either free or unwinnable",
+    breaks: "past 10x every boss kills in a hit or two",
+};
 
 /// The most leve allowances a character can stockpile.
 pub const LEVE_ALLOWANCE_CAP: Bounded<i64> = Bounded {
@@ -333,6 +402,10 @@ pub struct Gameplay {
     pub leve_allowance_refill_amount: u16,
     /// Real hours per refill period, 1..=720.
     pub leve_allowance_refill_hours: u16,
+    pub quest_damage_floor_percent: u32,
+    pub quest_damage_percent: u32,
+    pub normal_damage_percent: u32,
+    pub boss_damage_percent: u32,
 }
 
 impl Gameplay {
@@ -354,12 +427,24 @@ impl Gameplay {
         leve_allowance_cap: 99,
         leve_allowance_refill_amount: 4,
         leve_allowance_refill_hours: 12,
+        quest_damage_floor_percent: 0,
+        quest_damage_percent: 100,
+        normal_damage_percent: 100,
+        boss_damage_percent: 100,
+    };
+
+    /// What a server runs with no settings file: retail, except the quest
+    /// damage floor ([`QUEST_DAMAGE_FLOOR_DEFAULT`]).
+    pub const DEFAULT: Self = Self {
+        quest_damage_floor_percent: QUEST_DAMAGE_FLOOR_DEFAULT as u32,
+        ..Self::RETAIL
     };
 
     /// The settings file's values checked against their limits (logged).
     pub fn from_config(cfg: &crate::config::Config) -> Self {
         let (p, s, e, d) = (&cfg.progression, &cfg.storage, &cfg.economy, &cfg.drops);
         let l = &cfg.leves;
+        let m = &cfg.monster_damage;
         // `apply` clamps into the hard range, so the casts can't truncate.
         Self {
             level_cap: LEVEL_CAP.apply(p.level_cap) as i16,
@@ -382,6 +467,26 @@ impl Gameplay {
                 as u16,
             leve_allowance_refill_hours: LEVE_ALLOWANCE_HOURS.apply(l.allowance_refill_hours)
                 as u16,
+            quest_damage_floor_percent: QUEST_DAMAGE_FLOOR.apply(m.quest_floor_percent) as u32,
+            quest_damage_percent: QUEST_DAMAGE.apply(m.quest_percent) as u32,
+            normal_damage_percent: NORMAL_DAMAGE.apply(m.normal_percent) as u32,
+            boss_damage_percent: BOSS_DAMAGE.apply(m.boss_percent) as u32,
+        }
+    }
+
+    /// The damage multiplier a monster fights with, from its pool's
+    /// `combatDmgMult` (None = 1.0): quest foes (below 1.0) are raised to
+    /// the floor and scaled by `quest_percent`, ordinary monsters scaled by
+    /// `normal_percent`, bosses and notorious monsters by `boss_percent`.
+    pub fn monster_damage_mult(&self, pool_mult: Option<f64>) -> f64 {
+        let mult = pool_mult.unwrap_or(1.0).max(0.0);
+        let pct = |p: u32| f64::from(p) / 100.0;
+        if (mult - 1.0).abs() <= f64::EPSILON {
+            pct(self.normal_damage_percent)
+        } else if mult < 1.0 {
+            mult.max(pct(self.quest_damage_floor_percent)) * pct(self.quest_damage_percent)
+        } else {
+            mult * pct(self.boss_damage_percent)
         }
     }
 
@@ -433,11 +538,11 @@ impl Gameplay {
 
 impl Default for Gameplay {
     fn default() -> Self {
-        Self::RETAIL
+        Self::DEFAULT
     }
 }
 
-static CURRENT: RwLock<Gameplay> = RwLock::new(Gameplay::RETAIL);
+static CURRENT: RwLock<Gameplay> = RwLock::new(Gameplay::DEFAULT);
 
 /// The gameplay settings in force (retail until [`install`]).
 pub fn current() -> Gameplay {
@@ -464,6 +569,10 @@ pub fn install(g: Gameplay) {
         leve_allowance_cap = g.leve_allowance_cap,
         leve_allowance_refill_amount = g.leve_allowance_refill_amount,
         leve_allowance_refill_hours = g.leve_allowance_refill_hours,
+        quest_damage_floor_percent = g.quest_damage_floor_percent,
+        quest_damage_percent = g.quest_damage_percent,
+        normal_damage_percent = g.normal_damage_percent,
+        boss_damage_percent = g.boss_damage_percent,
         "gameplay settings",
     );
 }
@@ -495,17 +604,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_are_retail() {
+    fn defaults_are_retail_except_the_quest_floor() {
         let g = Gameplay::from_config(&crate::config::Config::default());
-        assert_eq!(g, Gameplay::RETAIL);
+        assert_eq!(g, Gameplay::DEFAULT);
     }
 
     #[test]
-    fn shipped_settings_file_is_retail() {
+    fn shipped_settings_file_is_the_default() {
         let raw = include_str!("../../settings/default/map.toml");
         let cfg: crate::config::Config = toml::from_str(raw).expect("map.toml parses");
         let g = Gameplay::from_config(&cfg);
-        assert_eq!(g, Gameplay::RETAIL);
+        assert_eq!(g, Gameplay::DEFAULT);
     }
 
     #[test]
@@ -535,9 +644,19 @@ mod tests {
                 allowance_refill_amount: 5000,
                 allowance_refill_hours: -12,
             },
+            monster_damage: MonsterDamageSection {
+                quest_floor_percent: 500,
+                quest_percent: -1,
+                normal_percent: 5000,
+                boss_percent: 100,
+            },
             ..Default::default()
         };
         let g = Gameplay::from_config(&cfg);
+        assert_eq!(g.quest_damage_floor_percent, 100);
+        assert_eq!(g.quest_damage_percent, 0);
+        assert_eq!(g.normal_damage_percent, 1000);
+        assert_eq!(g.boss_damage_percent, 100);
         assert_eq!(g.level_cap, 50);
         assert_eq!(g.exp_rate_percent, 0);
         assert_eq!(g.crafting_gathering_exp_rate_percent, 10_000);
@@ -554,6 +673,31 @@ mod tests {
         assert_eq!(g.leve_allowance_cap, 1);
         assert_eq!(g.leve_allowance_refill_amount, 999);
         assert_eq!(g.leve_allowance_refill_hours, 1);
+    }
+
+    #[test]
+    fn monster_damage_by_type() {
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} != {b}");
+        let r = Gameplay::RETAIL;
+        close(r.monster_damage_mult(Some(0.15)), 0.15);
+        close(r.monster_damage_mult(None), 1.0);
+        close(r.monster_damage_mult(Some(1.6)), 1.6);
+        let d = Gameplay::DEFAULT;
+        close(d.monster_damage_mult(Some(0.15)), 0.35);
+        close(d.monster_damage_mult(Some(0.25)), 0.35);
+        close(d.monster_damage_mult(Some(0.5)), 0.5);
+        close(d.monster_damage_mult(Some(0.0)), 0.35);
+        close(d.monster_damage_mult(Some(1.0)), 1.0);
+        close(d.monster_damage_mult(Some(1.3)), 1.3);
+        let g = Gameplay {
+            quest_damage_percent: 200,
+            normal_damage_percent: 50,
+            boss_damage_percent: 150,
+            ..Gameplay::DEFAULT
+        };
+        close(g.monster_damage_mult(Some(0.2)), 0.7);
+        close(g.monster_damage_mult(None), 0.5);
+        close(g.monster_damage_mult(Some(1.2)), 1.8);
     }
 
     #[test]

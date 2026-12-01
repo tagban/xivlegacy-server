@@ -100,6 +100,21 @@ allowance_refill_amount = 4
 # Real hours per period. Retail 12; safe 1-48, hard 1-720.
 allowance_refill_hours = 12
 
+[monster_damage]
+# How hard each type of monster hits. Monsters are typed by their pool's
+# damage multiplier: quest foes are tuned below 1.0 (0.15-0.7) for a solo
+# fight, ordinary monsters sit at 1.0, bosses and notorious monsters above it.
+# Quest foes never hit softer than this percent of an ordinary monster.
+# Retail 0 (the pool's own value); this server's default is 35, since the
+# 0.15-0.2 foes did about 0 damage to a level 20 in starter gear. Safe and
+# hard 0-100.
+quest_floor_percent = 35
+# Then each type is scaled by its own percent. Retail 100; safe 25-300,
+# hard 0-1000.
+quest_percent = 100
+normal_percent = 100
+boss_percent = 100
+
 [anima]
 # Anima, the teleport currency. false: teleports cost nothing and the
 # teleport menu shows full (as before anima was built).
