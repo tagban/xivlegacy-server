@@ -78,10 +78,10 @@ REWARD_GIL	= 36000;
 REWARD_EXP	= 3600;
 
 -- The fight in the cave chamber, and where a win, a loss or an after-warp
--- scene sets you down: 8 yalms south of the Amberscale circle, so stepping
+-- scene sets you down: 9 yalms south of the Amberscale circle, so stepping
 -- back in plays the next scene (or retries the fight).
 FIGHT		= {150, -584.0, -24.88, -448.0, 3.14};
-CAVE_OUT	= {150, -584.0, -24.5, -456.0, 3.14};
+CAVE_OUT	= {150, -584.0, -24.05, -453.0, 3.14}; -- on the cave floor (#571)
 FANE_AFTER	= {206, -356.5, 6.25, -1704.0, -2.37};
 
 TALKS_SOILEINE = {

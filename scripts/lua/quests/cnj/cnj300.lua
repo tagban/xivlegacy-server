@@ -76,13 +76,16 @@ REWARD_GIL	= 30000;
 REWARD_EXP	= 3000;
 
 -- The fight in the cave chamber, and where a win or a loss sets you down:
--- 8 yalms south of the Amberscale circle, so stepping back in plays the
--- next scene (or retries the fight).
+-- 9 yalms south of the Amberscale circle (radius 5), so stepping back in
+-- plays the next scene (or retries the fight). Heights are the cave floor
+-- from the client collision; at z -456 the floor rises to -22.4, so an
+-- older -24.5 there put the player under it (#571).
 FIGHT		= {150, -584.0, -24.88, -448.0, 3.14};
-FIGHT_OUT	= {150, -584.0, -24.5, -456.0, 3.14};
--- Where the after-warp scenes set you down.
-CAVE_AFTER	= {150, -584.0, -25.0, -444.0, 3.14};
-OWL_AFTER	= {145, 2540.0, 174.3, 1312.0, 0.0};
+FIGHT_OUT	= {150, -584.0, -24.05, -453.0, 3.14};
+-- Where the after-warp scenes set you down: on the cave floor inside the
+-- circle (it is quiet by then), and beside Yuhelmeric's tent at Owl's Nest.
+CAVE_AFTER	= {150, -584.0, -24.65, -450.0, 3.14};
+OWL_AFTER	= {145, 2538.0, 174.37, 1315.0, 0.0};
 
 TALKS_SOILEINE = {
 	[SEQ_005] = "processEvent005_2",
