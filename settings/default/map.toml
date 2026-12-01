@@ -115,6 +115,16 @@ quest_percent = 100
 normal_percent = 100
 boss_percent = 100
 
+[guild_marks]
+# How players earn guild marks, which the guild counters take for shards,
+# crystals and materia. 1.23b paid none (patch 1.20 stopped mark income),
+# so retail is 0 for each.
+# Marks a guild counter pays per shard traded in. This server's default is
+# 10, half the counter's 20-mark price, so turning shards of one element into
+# another costs marks. Retail 0 (no trade-in); safe 0-15, hard 0-19 (at 20 a
+# shard bought for 20 marks would sell back for as much).
+shard_trade_in = 10
+
 [anima]
 # Anima, the teleport currency. false: teleports cost nothing and the
 # teleport menu shows full (as before anima was built).

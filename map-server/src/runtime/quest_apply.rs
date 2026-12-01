@@ -5331,10 +5331,14 @@ pub async fn apply_add_item_quality(
     // Shards, crystals and clusters always go to the currency bag, from
     // any caller: a GM `!giveitem`, a synthesis result (Alchemist makes
     // them), a reward. Synthesis takes its crystals from that bag.
-    if crate::inventory::is_crystal(item_id)
+    // Other currency-bag stacks (guild marks, seals) are added there
+    // too; only gil goes through `apply_add_gil` below.
+    let crystal = crate::inventory::is_crystal(item_id)
         && (item_package == crate::inventory::PKG_NORMAL
-            || item_package == crate::inventory::PKG_CURRENCY_CRYSTALS)
-    {
+            || item_package == crate::inventory::PKG_CURRENCY_CRYSTALS);
+    let currency_stack =
+        item_package == crate::inventory::PKG_CURRENCY_CRYSTALS && item_id != crate::drops::GIL;
+    if crystal || currency_stack {
         match db.add_currency_item(actor_id, item_id, quantity).await {
             Ok(total) => {
                 tracing::info!(
@@ -5364,17 +5368,15 @@ pub async fn apply_add_item_quality(
                     item = item_id,
                     delta = quantity,
                     err = %e,
-                    "AddItem: crystal DB persist failed",
+                    "AddItem: currency-bag DB persist failed",
                 );
             }
         }
         return;
     }
-    // Route currency stacks through add_gil so the 1_000_001 gil row
-    // stays the single-stack well-known layout. The gathering path
-    // never lands here (Copper Ore is a NORMAL-bag item), but Lua
-    // scripts that incorrectly call `GetItemPackage(99):AddItem(1000001, 10)`
-    // should still do the right thing.
+    // Gil in the currency bag goes through add_gil so the 1_000_001 gil
+    // row stays the single-stack well-known layout: Lua scripts call
+    // `GetItemPackage(99):AddItem(1000001, 10)`.
     if item_package == crate::inventory::PKG_CURRENCY_CRYSTALS {
         apply_add_gil(actor_id, quantity, registry, world, db).await;
         return;

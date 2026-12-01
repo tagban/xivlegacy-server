@@ -78,6 +78,9 @@ function onEventStarted(player, npc)
                 shopPack = 144;
             end;
             processGuildShop(player, shopPack, shopCurrency);
+            if (shopPack == 144) then
+                tradeInShards(player, shopCurrency);
+            end
         elseif (choice == 121) then -- Exchange marks for Gil.  1 mark = 4 gil
             local markAmount = player:GetItemPackage(INVENTORY_CURRENCY):GetItemQuantity(shopCurrency);
             purchaseItem(player, INVENTORY_CURRENCY, gilCurrency, markAmount*4, 1, markAmount, shopCurrency);
@@ -126,4 +129,72 @@ function exchangeGuildMarks(player, shopPack, row, quantity, currency)
         return;
     end
     purchaseItem(player, guildGoodsPackage(goods.item), goods.item, quantity, 1, goods.price * quantity, currency);
+end
+
+-- Shard trade-in (#568, not in 1.23b): after the crystal list closes, the
+-- counter opens the client's own sell window (ShopBaseClass, which the guild
+-- counter inherits) and pays [guild_marks] shard_trade_in marks per shard.
+-- Off when the setting is 0 (retail).
+--
+-- The window's price confirm (informSellPrice -> setPrice) never shows on
+-- this client, so a pick is the trade: each Return on a shard in the
+-- Crystals tab trades the quantity the window reports (one) at once, and
+-- the window stays open for the next pick. Escape closes it.
+SHARD_FIRST = 1000003; -- Fire Shard; the six shards run 1000003-1000008
+SHARD_LAST = 1000008;
+SELL_TAB_CRYSTALS = 100; -- the sell window's Crystals tab (server bag 99)
+
+function isShard(itemId)
+    return itemId ~= nil and itemId >= SHARD_FIRST and itemId <= SHARD_LAST;
+end
+
+function tradeInShards(player, currency)
+    local perShard = (ShardTradeInMarks ~= nil) and ShardTradeInMarks() or 0;
+    if (perShard <= 0) then
+        return;
+    end
+    player:SendMessage(MESSAGE_TYPE_SYSTEM, "", string.format(
+        "Pick a shard on the Crystals tab to trade it in for %d guild marks. Press Escape when done.", perShard));
+    -- The bag view a script sees is read once when the event starts, so
+    -- count what this visit has traded to keep a stack from paying twice.
+    local traded = {};
+    callClientFunction(player, "openShopSell", player);
+    while (true) do
+        local item, quantity, state, package, slot = callClientFunction(player, "selectShopSell", player);
+        if (item == nil) then
+            break;
+        elseif (state == 1) then
+            local left = 0;
+            local pkg = (package == SELL_TAB_CRYSTALS) and INVENTORY_CURRENCY or INVENTORY_NORMAL;
+            local owned = (slot ~= nil) and player:GetItemPackage(pkg):GetItemAtSlot(slot - 1) or nil;
+            if (owned == nil and pkg == INVENTORY_CURRENCY) then
+                -- A stack new since the visit began (bought from the list
+                -- just now): the event's bag view does not have it yet.
+                player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "Speak to the counter again to trade in shards you just bought.");
+            elseif (owned == nil or not isShard(owned.itemId)) then
+                player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "Only crystal shards can be traded in for guild marks.");
+            else
+                left = player:GetItemPackage(pkg):GetItemQuantity(owned.itemId) - (traded[owned.itemId] or 0);
+                quantity = math.min(math.max(quantity or 1, 1), left);
+            end
+            if (owned ~= nil and isShard(owned.itemId) and quantity > 0) then
+                traded[owned.itemId] = (traded[owned.itemId] or 0) + quantity;
+                local marks = perShard * quantity;
+                player:GetItemPackage(pkg):RemoveItem(owned.itemId, quantity);
+                player:GetItemPackage(INVENTORY_CURRENCY):AddItem(currency, marks);
+                -- A plain line: game message 25071 ("You trade...") does
+                -- not show for this exchange (see monsterpoints.lua).
+                player:SendMessage(MESSAGE_TYPE_SYSTEM, "", string.format(
+                    "You trade %d shard%s for %d guild marks.", quantity, quantity == 1 and "" or "s", marks));
+                if (quantity >= left) then
+                    -- The stack is gone and the client renumbers the bag,
+                    -- which the event's bag view would not follow. End the
+                    -- visit; a new one reads the bag afresh.
+                    player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "That stack is used up. Speak to the counter again to trade more.");
+                    break;
+                end
+            end
+        end
+    end
+    callClientFunction(player, "closeShopSell", player);
 end

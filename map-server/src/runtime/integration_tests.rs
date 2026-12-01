@@ -1230,7 +1230,9 @@ async fn live_add_item_emits_normal_no_wipe_bracket() {
 /// synthesis looks for them, whether the caller names the NORMAL bag
 /// (`!giveitem`, an Alchemist's synthesis result) or the currency bag.
 /// Repeat grants merge into one stack, the NORMAL bag stays empty, and
-/// the client gets a no-wipe currency bracket. Gil keeps its own path.
+/// the client gets a no-wipe currency bracket. Guild marks added to the
+/// currency bag stack there too (#568: they used to turn into gil).
+/// Gil keeps its own path.
 #[tokio::test]
 async fn crystals_land_in_the_currency_bag() {
     use crate::actor::Character;
@@ -1242,6 +1244,7 @@ async fn crystals_land_in_the_currency_bag() {
 
     const WIND_SHARD: u32 = 1_000_005;
     const FIRE_CLUSTER: u32 = 1_000_015;
+    const WEAVERS_MARK: u32 = 1_000_118;
 
     let world = Arc::new(WorldManager::new());
     let registry = Arc::new(ActorRegistry::new());
@@ -1273,6 +1276,8 @@ async fn crystals_land_in_the_currency_bag() {
         (crate::inventory::PKG_NORMAL, WIND_SHARD, 3),
         (crate::inventory::PKG_CURRENCY_CRYSTALS, WIND_SHARD, 4),
         (crate::inventory::PKG_NORMAL, FIRE_CLUSTER, 1),
+        (crate::inventory::PKG_CURRENCY_CRYSTALS, WEAVERS_MARK, 10),
+        (crate::inventory::PKG_CURRENCY_CRYSTALS, WEAVERS_MARK, 10),
     ] {
         crate::runtime::quest_apply::apply_add_item(
             43,
@@ -1307,9 +1312,14 @@ async fn crystals_land_in_the_currency_bag() {
     };
     assert_eq!(qty(WIND_SHARD), vec![7], "two grants merge into one stack");
     assert_eq!(qty(FIRE_CLUSTER), vec![1]);
+    assert_eq!(
+        qty(WEAVERS_MARK),
+        vec![20],
+        "guild marks stack in the currency bag"
+    );
     assert!(
         currency.iter().all(|r| r.item_id != 1_000_001),
-        "a crystal grant must not turn into gil"
+        "a crystal or mark grant must not turn into gil"
     );
 
     // The client heard about it in the currency bag (no-wipe bracket, code 99).
