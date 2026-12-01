@@ -8,7 +8,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 //! Host-chosen gameplay settings: `[progression]`, `[storage]`, `[economy]`,
-//! `[drops]`, `[leves]` and `[monster_damage]` in `settings/map.toml`.
+//! `[drops]`, `[leves]`, `[monster_damage]` and `[guild_marks]` in
+//! `settings/map.toml`.
 //!
 //! Every default is the 1.23b retail value. Each setting has a
 //! [`Bounded`] spec with its safe and hard range; [`install`] checks the
@@ -144,6 +145,40 @@ impl Default for MonsterDamageSection {
         }
     }
 }
+
+/// `[guild_marks]` as written in the settings file: how players earn the
+/// guild marks the guild counters take for shards, crystals and materia
+/// (#568). 1.23b paid none (1.20 stopped mark income), so retail is 0.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GuildMarksSection {
+    pub shard_trade_in: i64,
+}
+
+impl Default for GuildMarksSection {
+    fn default() -> Self {
+        Self {
+            shard_trade_in: SHARD_TRADE_IN_DEFAULT,
+        }
+    }
+}
+
+/// Marks a guild counter pays per shard traded in, by default (owner's
+/// pick, 2026-11-30): half the counter's 20-mark sale price, so trading
+/// shards of one element for another costs marks overall.
+pub const SHARD_TRADE_IN_DEFAULT: i64 = 10;
+
+/// Guild marks paid for each shard traded in at a guild counter.
+pub const SHARD_TRADE_IN: Bounded<i64> = Bounded {
+    name: "guild_marks.shard_trade_in",
+    retail: 0,
+    safe: 0..=15,
+    hard: 0..=19,
+    risky: "above 15 marks a shard trade-in costs almost nothing, so any \
+            element turns into any other for free",
+    breaks: "at 20 or more a shard bought at the counter for 20 marks sells \
+             back for as much, an endless mark source",
+};
 
 /// The server's default floor (owner's pick, 2026-11-30): the 0.15-0.2
 /// quest foes did about 0 damage to a level 20 in starter gear.
@@ -406,6 +441,8 @@ pub struct Gameplay {
     pub quest_damage_percent: u32,
     pub normal_damage_percent: u32,
     pub boss_damage_percent: u32,
+    /// Marks per shard traded in at a guild counter, 0..=19.
+    pub shard_trade_in_marks: u32,
 }
 
 impl Gameplay {
@@ -431,12 +468,15 @@ impl Gameplay {
         quest_damage_percent: 100,
         normal_damage_percent: 100,
         boss_damage_percent: 100,
+        shard_trade_in_marks: 0,
     };
 
     /// What a server runs with no settings file: retail, except the quest
-    /// damage floor ([`QUEST_DAMAGE_FLOOR_DEFAULT`]).
+    /// damage floor ([`QUEST_DAMAGE_FLOOR_DEFAULT`]) and the guild-mark
+    /// income ([`SHARD_TRADE_IN_DEFAULT`]).
     pub const DEFAULT: Self = Self {
         quest_damage_floor_percent: QUEST_DAMAGE_FLOOR_DEFAULT as u32,
+        shard_trade_in_marks: SHARD_TRADE_IN_DEFAULT as u32,
         ..Self::RETAIL
     };
 
@@ -445,6 +485,7 @@ impl Gameplay {
         let (p, s, e, d) = (&cfg.progression, &cfg.storage, &cfg.economy, &cfg.drops);
         let l = &cfg.leves;
         let m = &cfg.monster_damage;
+        let gm = &cfg.guild_marks;
         // `apply` clamps into the hard range, so the casts can't truncate.
         Self {
             level_cap: LEVEL_CAP.apply(p.level_cap) as i16,
@@ -471,6 +512,7 @@ impl Gameplay {
             quest_damage_percent: QUEST_DAMAGE.apply(m.quest_percent) as u32,
             normal_damage_percent: NORMAL_DAMAGE.apply(m.normal_percent) as u32,
             boss_damage_percent: BOSS_DAMAGE.apply(m.boss_percent) as u32,
+            shard_trade_in_marks: SHARD_TRADE_IN.apply(gm.shard_trade_in) as u32,
         }
     }
 
@@ -573,6 +615,7 @@ pub fn install(g: Gameplay) {
         quest_damage_percent = g.quest_damage_percent,
         normal_damage_percent = g.normal_damage_percent,
         boss_damage_percent = g.boss_damage_percent,
+        shard_trade_in_marks = g.shard_trade_in_marks,
         "gameplay settings",
     );
 }
@@ -604,7 +647,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_are_retail_except_the_quest_floor() {
+    fn defaults_are_retail_except_the_quest_floor_and_marks() {
         let g = Gameplay::from_config(&crate::config::Config::default());
         assert_eq!(g, Gameplay::DEFAULT);
     }
@@ -650,6 +693,7 @@ mod tests {
                 normal_percent: 5000,
                 boss_percent: 100,
             },
+            guild_marks: GuildMarksSection { shard_trade_in: 25 },
             ..Default::default()
         };
         let g = Gameplay::from_config(&cfg);
@@ -657,6 +701,7 @@ mod tests {
         assert_eq!(g.quest_damage_percent, 0);
         assert_eq!(g.normal_damage_percent, 1000);
         assert_eq!(g.boss_damage_percent, 100);
+        assert_eq!(g.shard_trade_in_marks, 19);
         assert_eq!(g.level_cap, 50);
         assert_eq!(g.exp_rate_percent, 0);
         assert_eq!(g.crafting_gathering_exp_rate_percent, 10_000);

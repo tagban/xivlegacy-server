@@ -175,6 +175,12 @@ pub fn install_globals(
         })?;
         globals.set("ChocoboPrice", f)?;
     }
+    // ShardTradeInMarks(): guild marks a guild counter pays per shard
+    // ([guild_marks] shard_trade_in; 0 = no trade-in).
+    {
+        let f = lua.create_function(|_, ()| Ok(crate::gameplay::current().shard_trade_in_marks))?;
+        globals.set("ShardTradeInMarks", f)?;
+    }
 
     // GetGuildleveGamedata(id) — returns a plain table of fields.
     {

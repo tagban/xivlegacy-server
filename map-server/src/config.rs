@@ -37,6 +37,7 @@ pub struct Config {
     pub drops: crate::gameplay::DropsSection,
     pub leves: crate::gameplay::LevesSection,
     pub monster_damage: crate::gameplay::MonsterDamageSection,
+    pub guild_marks: crate::gameplay::GuildMarksSection,
     pub anima: AnimaSection,
     pub atomos: crate::atomos::AtomosSection,
 }

@@ -677,6 +677,15 @@ async fn dispatch_npc_event_started(
             tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: item totals failed")
         }
     }
+    // Which item sits in which bag slot, for the shop sell windows: the
+    // client returns the picked slot, and `package:GetItemAtSlot` answers
+    // from this (shop salesmen, the guild counters' shard trade-in).
+    match db.item_slots(snapshot.actor_id).await {
+        Ok(slots) => snapshot.inventory_slots = slots,
+        Err(e) => {
+            tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: item slots failed")
+        }
+    }
     // The party members by the player, for guides that check the whole
     // party before letting it into a dungeon (dungeon.lua's OPEN_RAIDS).
     for m in crate::parties::others(snapshot.actor_id) {
