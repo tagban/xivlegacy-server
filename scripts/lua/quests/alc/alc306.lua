@@ -53,9 +53,10 @@ REWARD_EXP	= 3600;
 MRKR_SICKROOM	= 11042201; -- alc30610
 MRKR_NOGELOIX	= 11042203; -- alc30630
 
--- In front of Damielliot's bed.
 ULDAH_ZONE = 209;
-SICKROOM_SPOT = { -220.97, 229.5, 308.29, -0.54 };
+-- In front of Damielliot on the ward's sunken floor (the sickroom behind
+-- the doors has no floor in the client map, #574).
+SICKROOM_SPOT = { -206.5, 228.2, 295.0, -0.79 };
 
 -- The Phrontistery's chatter; slot 2 is Nogeloix, slots 3-5 the same
 -- alchemists as in Alc200. Of the children only the schoolgirl has an actor.
