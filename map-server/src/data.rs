@@ -784,6 +784,40 @@ mod seamless_data_tests {
         }
     }
 
+    /// Central Shroud (150) and North Shroud (152) meet on one road, along
+    /// z -1441 from x -912 to -888, at matching heights (y 20). Without it
+    /// nothing in the North Shroud could be reached on foot (#569).
+    #[test]
+    fn central_and_north_shroud_are_seamed() {
+        for (x, z, zone) in [
+            (-910.0, -1430.0, 150),
+            (-910.0, -1452.0, 152),
+            (-900.0, -1430.0, 150),
+            (-900.0, -1452.0, 152),
+            (-890.0, -1430.0, 150),
+            (-890.0, -1452.0, 152),
+        ] {
+            assert_eq!(seam_zone(x, z), Some(zone), "at ({x}, {z})");
+        }
+    }
+
+    /// Central Shroud (150) and West Shroud (153) meet along x -1121, from
+    /// z -518 to -484, at matching heights (y -10 to -12; 150 to the east)
+    /// (#569).
+    #[test]
+    fn central_and_west_shroud_are_seamed() {
+        for (x, z, zone) in [
+            (-1110.0, -515.0, 150),
+            (-1132.0, -515.0, 153),
+            (-1110.0, -500.0, 150),
+            (-1132.0, -500.0, 153),
+            (-1110.0, -485.0, 150),
+            (-1132.0, -485.0, 153),
+        ] {
+            assert_eq!(seam_zone(x, z), Some(zone), "at ({x}, {z})");
+        }
+    }
+
     /// Lower La Noscea (128) and Eastern La Noscea (130) meet along two
     /// 64-yalm tile edges at the same height: x 896 from z -384 to -320,
     /// and z -320 from x 896 to 960 (128 to the west and south). Without
