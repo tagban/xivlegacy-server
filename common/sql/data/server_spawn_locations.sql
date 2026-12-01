@@ -1980,7 +1980,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31085, 1000041, 'seserukka', 209, '', 0, -98.0, 195.6, 325.5, -0.45, 0, 0, NULL),
 (31086, 1000703, 'cheerful_coachman', 206, '', 0, 61.5, 11.79, -1243.5, -2.76, 0, 0, NULL),
 (31087, 1091180, 'gld300_flower_field_trigger', 154, '', 0, 1497.5, -0.09, 1321.5, 0.0, 0, 0, NULL),
-(31088, 1091181, 'gld306_erralig_chamber_trigger', 209, '', 0, -288.0, 206.1, 213.0, 0.0, 0, 0, NULL),
+(31088, 1091181, 'gld306_erralig_chamber_trigger', 209, '', 0, -288.0, 206.0, 224.0, 0.0, 0, 0, NULL),
 (31089, 1091182, 'min300_flower_field_trigger', 154, '', 0, 1496.0, 0.0, 1323.0, 0.0, 0, 0, NULL),
 (31090, 1091183, 'min300_lapidaries_trigger', 209, '', 0, -128.5, 201.5, 262.0, 0.0, 0, 0, NULL),
 (31091, 1091184, 'min306_sildih_mirage_trigger', 170, '', 0, 147.0, 152.11, 521.0, 0.0, 0, 0, NULL),
