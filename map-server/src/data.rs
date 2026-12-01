@@ -834,10 +834,16 @@ mod region_border_data_tests {
     /// A circle's unique id and the script folder (its zone's area name).
     type Side = (&'static str, &'static str);
 
-    const BORDERS: &[(Side, Side)] = &[(
-        ("mor_dhona_border1", "fst0Field02"),
-        ("east_shroud_border1", "lak0Field01"),
-    )];
+    const BORDERS: &[(Side, Side)] = &[
+        (
+            ("mor_dhona_border1", "fst0Field02"),
+            ("east_shroud_border1", "lak0Field01"),
+        ),
+        (
+            ("coerthas_border1", "fst0Field03"),
+            ("north_shroud_border1", "roc0Field03"),
+        ),
+    ];
 
     struct Line {
         zone: u32,
