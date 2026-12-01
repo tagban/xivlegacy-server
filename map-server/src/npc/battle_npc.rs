@@ -338,10 +338,10 @@ impl BattleNpc {
         self.merge_modifier_layers();
         // The pool's damage multiplier (#538): quest pools tuned down to
         // fit a solo fight (0.15-0.7), bosses and notorious monsters up
-        // (1.1-1.6). Applied after mitigation to every hit and spell.
-        if let Some(mult) = spawn.combat_dmg_mult
-            && (mult - 1.0).abs() > f64::EPSILON
-        {
+        // (1.1-1.6), then the host's `[monster_damage]` floor and per-type
+        // scales. Applied after mitigation to every hit and spell.
+        let mult = crate::gameplay::current().monster_damage_mult(spawn.combat_dmg_mult);
+        if (mult - 1.0).abs() > f64::EPSILON {
             self.npc.character.chara.mods.set(
                 crate::actor::modifier::Modifier::DamageDealtPercent,
                 crate::battle::utils::damage_dealt_percent(mult),
@@ -533,8 +533,10 @@ mod tests {
     #[test]
     fn spawn_pool_damage_multiplier_becomes_a_modifier() {
         use crate::actor::modifier::Modifier;
+        // Default settings: quest pools below 0.35 are raised to it.
         for (mult, want) in [
-            (Some(0.25), -75.0),
+            (Some(0.25), -65.0),
+            (Some(0.5), -50.0),
             (Some(1.5), 50.0),
             (Some(1.0), 0.0),
             (None, 0.0),
@@ -546,15 +548,13 @@ mod tests {
                 ..Default::default()
             };
             bnpc.apply_spawn_metadata(&spawn, 7, bnpc.actor_id(), None);
-            assert_eq!(
-                bnpc.npc
-                    .character
-                    .chara
-                    .mods
-                    .get(Modifier::DamageDealtPercent),
-                want,
-                "pool x{mult:?}"
-            );
+            let got = bnpc
+                .npc
+                .character
+                .chara
+                .mods
+                .get(Modifier::DamageDealtPercent);
+            assert!((got - want).abs() < 1e-9, "pool x{mult:?}: {got} != {want}");
         }
     }
 
