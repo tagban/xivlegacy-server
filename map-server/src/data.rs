@@ -841,6 +841,37 @@ mod seamless_data_tests {
         }
     }
 
+    /// The other La Noscea field borders (#554), where the client floors of
+    /// both layouts meet at the same height on a 64-yalm tile edge:
+    /// - Lower (128) / Western (129): a corner, x -512 for z -704 to -640
+    ///   (129 to the west) and z -640 for x -576 to -512 (129 to the north);
+    /// - Eastern (130) / Upper (135): x 896 for z -1728 to -1600 (135 to the
+    ///   west);
+    /// - Western (129) / Upper (135): z -1472 for x -1088 to -960 (135 to
+    ///   the north).
+    #[test]
+    fn la_noscea_fields_are_seamed() {
+        for (x, z, zone) in [
+            (-496.0, -700.0, 128),
+            (-528.0, -700.0, 129),
+            (-496.0, -660.0, 128),
+            (-528.0, -660.0, 129),
+            (-570.0, -625.0, 128),
+            (-570.0, -655.0, 129),
+            (-530.0, -625.0, 128),
+            (912.0, -1720.0, 130),
+            (880.0, -1720.0, 135),
+            (912.0, -1610.0, 130),
+            (880.0, -1610.0, 135),
+            (-1080.0, -1456.0, 129),
+            (-1080.0, -1488.0, 135),
+            (-970.0, -1456.0, 129),
+            (-970.0, -1488.0, 135),
+        ] {
+            assert_eq!(seam_zone(x, z), Some(zone), "at ({x}, {z})");
+        }
+    }
+
     /// Southern Thanalan (174) borders Eastern Thanalan (171), not Central
     /// Thanalan: they meet along z 512, from x 1400 to 1545, where a ledge
     /// road (y 288-291) runs down into the canyon (#500).
