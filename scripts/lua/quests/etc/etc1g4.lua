@@ -22,6 +22,10 @@ SEQ_001	= 1;  -- Talk to Nicoliaux.
 -- Actor Class Ids
 ENPC_NICOLIAUX 		= 1000409;
 BNPC_AURORA_ANGLER	= 2104508;
+-- The anglers (group 10053, zone 150) first stood on the ravine walls above
+-- the meadow near (-450, -9, -375), where no one could reach or target them
+-- (#580). They now stand on the meadow floor that tools/nav reaches from
+-- Gridania.
 
 -- Quest Markers
 MRKR_ANGLER_AREA	= 11065801;
