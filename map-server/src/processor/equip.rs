@@ -21,7 +21,7 @@ use super::PacketProcessor;
 use crate::actor::player::{
     SLOT_BODY, SLOT_EARS, SLOT_FEET, SLOT_FINGER_LEFT, SLOT_FINGER_RIGHT, SLOT_HANDS, SLOT_HEAD,
     SLOT_LEGS, SLOT_MAINHAND, SLOT_NECK, SLOT_OFFHAND, SLOT_PACK, SLOT_THROWINGWEAPON,
-    SLOT_UNDERGARMENT, SLOT_UNDERSHIRT, SLOT_WAIST, SLOT_WRISTS, gear_slot_fits,
+    SLOT_UNDERGARMENT, SLOT_UNDERSHIRT, SLOT_WAIST, SLOT_WRISTS, gear_locked_slots, gear_slot_fits,
 };
 use crate::lua::command::LuaCommand;
 use crate::packets::send as tx;
@@ -213,7 +213,8 @@ impl PacketProcessor {
         };
         // The client sends whatever slot the item was dropped on; gear that
         // doesn't go there is refused (a robe on the head draws white).
-        if let Ok(Some(point)) = self.db.item_equip_point(catalog_id).await
+        let point = self.db.item_equip_point(catalog_id).await.ok().flatten();
+        if let Some(point) = point
             && gear_slot_fits(point, equip_slot) == Some(false)
         {
             tracing::warn!(
@@ -251,6 +252,16 @@ impl PacketProcessor {
             redraw.push(SLOT_BODY);
         } else if equip_slot == SLOT_UNDERGARMENT {
             redraw.push(SLOT_LEGS);
+        }
+        // Gear that covers more than its own slot (a cowl's hood, the
+        // Reindeer Suit) can't share: what is worn over this slot comes off,
+        // and so does what is in the slots the new piece covers.
+        if !switched {
+            self.remove_covering_gear(player_id, class_id, equip_slot)
+                .await;
+            for &locked in point.map(gear_locked_slots).unwrap_or(&[]) {
+                self.remove_gear(player_id, locked).await;
+            }
         }
         let replaced = match self.db.equipped_item(player_id, class_id, equip_slot).await {
             Ok(Some((old, _, _))) => Some(old),
@@ -307,6 +318,26 @@ impl PacketProcessor {
                 bytes,
             )
             .await;
+        }
+    }
+
+    /// Take off a worn body or legs piece that covers `equip_slot` (a cowl
+    /// before a hat goes on, flanchards before boots).
+    async fn remove_covering_gear(&self, player_id: u32, class_id: u8, equip_slot: u16) {
+        for worn_slot in [SLOT_BODY, SLOT_LEGS] {
+            if worn_slot == equip_slot {
+                continue;
+            }
+            let Ok(Some((_, worn, _))) =
+                self.db.equipped_item(player_id, class_id, worn_slot).await
+            else {
+                continue;
+            };
+            if let Ok(Some(point)) = self.db.item_equip_point(worn).await
+                && gear_locked_slots(point).contains(&equip_slot)
+            {
+                self.remove_gear(player_id, worn_slot).await;
+            }
         }
     }
 

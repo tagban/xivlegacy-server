@@ -59,10 +59,10 @@ pub const SLOT_FINGER_RIGHT: u16 = 21;
 pub const SLOT_FINGER_LEFT: u16 = 22;
 
 /// Whether an item with `equipPoint` `point` (gamedata_items_equipment) goes
-/// in gear slot `slot`, or `None` for points that aren't checked (cowls,
-/// suits and flanchards that cover two parts). Armor in the
-/// wrong slot draws the wrong model part: a robe on the head is a plain
-/// white hat.
+/// in gear slot `slot`, or `None` for points that aren't checked. Armor in
+/// the wrong slot draws the wrong model part: a robe on the head is a plain
+/// white hat. Pieces that cover two parts go in their own slot and leave
+/// the other empty ([`gear_locked_slots`]).
 pub fn gear_slot_fits(point: u16, slot: u16) -> Option<bool> {
     let slots: &[u16] = match point {
         36..=39 => &[SLOT_MAINHAND],
@@ -72,6 +72,11 @@ pub fn gear_slot_fits(point: u16, slot: u16) -> Option<bool> {
         9 => &[SLOT_HEAD],
         10 => &[SLOT_UNDERSHIRT],
         11 => &[SLOT_BODY],
+        // Body pieces that cover more: cowls and heavy plate (42), the
+        // Reindeer Suit (43).
+        42 | 43 => &[SLOT_BODY],
+        // Flanchards: legs with the feet built in.
+        44 => &[SLOT_LEGS],
         12 => &[SLOT_UNDERGARMENT],
         13 => &[SLOT_LEGS],
         14 => &[SLOT_HANDS],
@@ -84,6 +89,19 @@ pub fn gear_slot_fits(point: u16, slot: u16) -> Option<bool> {
         _ => return None,
     };
     Some(slots.contains(&slot))
+}
+
+/// Gear slots that stay empty while an item with `equipPoint` `point` is
+/// worn (the item's "Cannot equip gear to ..." line): a cowl's hood or heavy
+/// plate's helm takes the head, the Reindeer Suit the hands, legs and feet,
+/// flanchards the feet.
+pub fn gear_locked_slots(point: u16) -> &'static [u16] {
+    match point {
+        42 => &[SLOT_HEAD],
+        43 => &[SLOT_HANDS, SLOT_LEGS, SLOT_FEET],
+        44 => &[SLOT_FEET],
+        _ => &[],
+    }
 }
 
 /// Extra per-player state needed by the helpers that doesn't live on the
@@ -632,10 +650,24 @@ mod tests {
         assert_eq!(gear_slot_fits(39, SLOT_MAINHAND), Some(true)); // a tool
         assert_eq!(gear_slot_fits(40, SLOT_OFFHAND), Some(true)); // a second tool
         assert_eq!(gear_slot_fits(36, SLOT_HEAD), Some(false));
-        assert_eq!(gear_slot_fits(42, SLOT_BODY), None); // a cowl isn't checked
+        assert_eq!(gear_slot_fits(42, SLOT_BODY), Some(true)); // a cowl
+        assert_eq!(gear_slot_fits(42, SLOT_HEAD), Some(false));
+        assert_eq!(gear_slot_fits(43, SLOT_BODY), Some(true)); // Reindeer Suit
+        assert_eq!(gear_slot_fits(43, SLOT_LEGS), Some(false));
+        assert_eq!(gear_slot_fits(44, SLOT_LEGS), Some(true)); // a flanchard
+        assert_eq!(gear_slot_fits(44, SLOT_FEET), Some(false));
         assert_eq!(gear_slot_fits(0, SLOT_PACK), None);
         assert_eq!(gear_slot_fits(6, SLOT_PACK), Some(true)); // Lugworm
         assert_eq!(gear_slot_fits(6, SLOT_WAIST), Some(false)); // bait on the belt
+    }
+
+    #[test]
+    fn covering_gear_locks_its_other_slots() {
+        assert_eq!(gear_locked_slots(42), &[SLOT_HEAD]);
+        assert_eq!(gear_locked_slots(43), &[SLOT_HANDS, SLOT_LEGS, SLOT_FEET]);
+        assert_eq!(gear_locked_slots(44), &[SLOT_FEET]);
+        assert!(gear_locked_slots(11).is_empty());
+        assert!(gear_locked_slots(9).is_empty());
     }
 
     fn fresh_player() -> Player {
