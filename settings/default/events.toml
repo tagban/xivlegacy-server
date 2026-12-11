@@ -39,6 +39,14 @@ start = "12-26"
 end = "01-16"
 quests = [110802]
 
+# Spl0i4 says Father Frost is gone the morning after Winter's Knell, but
+# Spl0i3 still needs him until 01-16: he melts only for the players who
+# have finished Spl0i3 (the snowball throws), on their next stream-in or
+# once they walk off.
+[[starlight.gone_after]]
+quest = 110801
+classes = [1200265]
+
 # An event can also change zone looks while it runs: weather and music
 # replace the zone's own for every player in the listed zones (the first
 # matching entry wins; leave a field out to keep the zone's own), e.g.
