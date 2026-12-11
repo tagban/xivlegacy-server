@@ -23,6 +23,27 @@ one data directory; the inputs below are written there.
    `server_battlenpc_skill_list`, the monster rows of
    `server_battle_commands` and the pools' `skillListId`.
 
+The kinds, class lists, the pool -> list rules and the level gates live in
+`kinds.py`, which gen.py and relevel.py share.
+
+## Pools added later
+
+New enemy pools and spawn groups don't need the fetched inputs.
+`python3 tools/monster_skills/relevel.py <repo>` works from the repo's own
+SQL. It leaves the moves, their lists and their evidence as they are, and:
+- gives each pool with no move list and no spell list the list the rules
+  below pick for it (kind, class, weapon). A pool that already has a list
+  keeps it: many were set by hand after gen.py last ran, and gen.py's rules
+  would undo them (Ifrit's and Nael's fight pools, beastman camps, dungeon
+  crews), so check its diff of `server_battlenpc_pools.sql` before running
+  gen.py again;
+- redoes the level gates (Levels, below) from today's spawn groups. A
+  `modern` gate keeps its level, clamped into the new range; the ARR level
+  itself isn't in the repo. `class` and `boss` gates are kept.
+
+The map-server test `every_enemy_group_has_a_usable_move_at_its_spawn_level`
+fails when an enemy group can't use any move or spell at its spawn level.
+
 ## Kinds and lists
 
 `KINDS` in gen.py lists each monster kind: one model family, so its moves
@@ -69,6 +90,13 @@ No 1.0 level data survives, so:
   a "II" spell takes its base spell's level;
 - `boss`: a named boss's own list, every move at level 1;
 - empty: no pool uses the list yet (level 1).
+
+Each list opens a move at the lowest level its members spawn. The `spawn`
+spread starts there, but a `modern` level can sit above it with only
+guessed gates higher still (goblins: the two moves an ARR goblin uses at
+51, and spawn guesses above that, for level 25 goblins). Then the lowest
+`spawn` gate drops to the list's lowest spawn level. A guess never locks a
+kind out of all its moves; the evidence-backed gates stay as they are.
 
 ## Knockback
 
