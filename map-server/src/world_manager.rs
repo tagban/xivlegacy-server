@@ -2582,16 +2582,18 @@ impl WorldManager {
     ) {
         // Counted as the bundle by the zone-in trace, apart from anything
         // else sent to the session while it loads (#585).
+        // Boxed: the bundle's future is large, and wrapping it in place
+        // doubled it on the caller's stack (a test thread overflowed).
         crate::zone_in_trace::bundle(
             session_id,
-            self.send_zone_in_bundle_packets(
+            Box::pin(self.send_zone_in_bundle_packets(
                 registry,
                 db,
                 lua,
                 session_id,
                 spawn_type,
                 commit_keep_list,
-            ),
+            )),
         )
         .await
     }
