@@ -3,7 +3,10 @@
 -- starlight: the Starlight Celebration (Spl0i3 Winter Is Not Coming, Spl0i4 Gone with the Snow):
 --   30900-30902 the Black Rabbit Traders reps Ninipu (Limsa), Hastridie (Gridania), Wysskoen (Ul'dah);
 --   30903 Waldomar and 30904 Father Frost in Hyrstmill; 30905-30908 Spl0i4's search spots and hamlet-gate trigger.
---   30930-30940 Starlight posters (MapObjOnlyShowHide 5900006 bound to the city layouts, server_eventnpc_mapobj): Ul'dah 30930-30933, Limsa 30934-30937, Gridania 30938-30940.
+--   30930-30947 Starlight posters (MapObjOnlyShowHide 5900006 bound to the city layouts, server_eventnpc_mapobj): Ul'dah 30930-30933 (zone 209),
+--   Limsa 30934-30937 (zone 230), Gridania 30938-30940 (zone 206). 30941-30943 and 30944-30947 are the same Gridania and Limsa posters
+--   for players in 155 (the Carline Canopy) and 133 (the Drowning Wench): across those two seams the client shows a poster only
+--   from a switch in the player's own zone. Ul'dah's 209 switches show in 175 as they are.
 -- allsaints: All Saints' Wake (Spl0i2 Impish Impositions):
 --   30910-30912 the Adventurers' Guild runners Ursielle (Limsa), Mudede (Gridania), Yvane (Ul'dah);
 --   30913-30921 the disguised trickster imps, three per city (night only, see settings/events.toml).
@@ -50,6 +53,13 @@ INSERT INTO `server_spawn_location_events` (`spawnId`, `eventName`) VALUES
 (30938, 'starlight'),
 (30939, 'starlight'),
 (30940, 'starlight'),
+(30941, 'starlight'),
+(30942, 'starlight'),
+(30943, 'starlight'),
+(30944, 'starlight'),
+(30945, 'starlight'),
+(30946, 'starlight'),
+(30947, 'starlight'),
 (31250, 'hatchingtide'),
 (31251, 'hatchingtide'),
 (31252, 'hatchingtide'),
