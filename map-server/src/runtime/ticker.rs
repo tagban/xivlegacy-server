@@ -229,6 +229,8 @@ impl GameTicker {
                 // Atomos opens and closes over its camps by the Eorzean
                 // hour while its event runs (crate::atomos).
                 crate::atomos::tick(&self.world, &self.registry, &self.db).await;
+                // A zone change the client never finished (#585).
+                crate::zone_in_trace::report_stuck();
             }
             // Liveness heartbeat — a frozen/starved ticker (the SEQ_005
             // wait(1) continuation silently never firing) is otherwise

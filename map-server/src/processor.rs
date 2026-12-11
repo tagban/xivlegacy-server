@@ -868,6 +868,7 @@ impl PacketProcessor {
     ) -> Result<()> {
         let session_id = sub.header.source_id;
         tracing::info!(session = session_id, "session end");
+        crate::zone_in_trace::close(session_id, "session end");
         if let Some(handle) = self.registry.by_session(session_id).await {
             self.save_on_leave(&handle, session_id).await;
         }
@@ -11001,6 +11002,7 @@ impl PacketProcessor {
     /// `pub(crate)` so integration tests can simulate the client's
     /// zone-in echo directly.
     pub(crate) async fn handle_zone_in_complete(&self, session_id: u32) {
+        crate::zone_in_trace::close(session_id, "RX 0x0007");
         let (deferred_warp, parked_kick) =
             if let Some(mut snap) = self.world.session(session_id).await {
                 snap.reload_in_flight = false;
