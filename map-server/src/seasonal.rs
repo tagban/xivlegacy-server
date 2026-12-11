@@ -29,6 +29,10 @@
 //! Wake's trickster imps: `night_classes`), and a script can make one
 //! vanish for a while (`VanishSeasonalActor`, an imp after its riddle).
 //!
+//! An event NPC can also leave one player's world for good once that
+//! player has finished a quest (`[[<event>.gone_after]]`: Father Frost
+//! melts after the player's Spl0i3), while everyone else still sees it.
+//!
 //! An event can also set the client's special event work 9
 //! (`special_event_work`), the value the 1.23b client's own scripts read
 //! to switch event behavior on: 20 is the Atomos event of 1.23b, under
@@ -154,6 +158,18 @@ pub struct Event {
     /// The client's special event work 9 while the event runs
     /// (`SetSpecialEventWork`). None leaves it at the base value.
     pub special_event_work: Option<u16>,
+    /// NPCs of this event a player no longer sees once they have
+    /// finished a quest.
+    pub gone_after: Vec<GoneAfter>,
+}
+
+/// `[[<event>.gone_after]]`: actor classes hidden from players who have
+/// completed `quest`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GoneAfter {
+    pub quest: u32,
+    pub classes: Vec<u32>,
 }
 
 /// Special event work 9 when no running event sets one: what the server
@@ -171,6 +187,7 @@ impl Default for Event {
             night_start: 19,
             night_end: 5,
             special_event_work: None,
+            gone_after: Vec::new(),
         }
     }
 }
@@ -363,6 +380,19 @@ impl State {
             .is_some_and(|until| clock.now < *until)
     }
 
+    /// Whether event actor `actor_id` is gone for a player who has
+    /// completed the quests in `done`.
+    fn gone_for(&self, actor_id: u32, done: &[u32]) -> bool {
+        let Some((name, class_id)) = self.actors.get(&actor_id) else {
+            return false;
+        };
+        self.events.get(name).is_some_and(|e| {
+            e.gone_after
+                .iter()
+                .any(|g| g.classes.contains(class_id) && done.contains(&g.quest))
+        })
+    }
+
     fn zone_look(&self, zone_id: u32, day: MonthDay) -> (Option<u16>, Option<u16>) {
         let (mut weather, mut music) = (None, None);
         for (name, e) in &self.events {
@@ -468,6 +498,29 @@ pub fn actor_hidden(actor_id: u32) -> bool {
 
 pub fn actor_hidden_at(actor_id: u32, clock: Clock) -> bool {
     state().read().is_ok_and(|s| s.hidden(actor_id, clock))
+}
+
+/// Every quest some `gone_after` entry waits on (empty: no per-player
+/// check is needed).
+pub fn gone_after_quests() -> Vec<u32> {
+    let mut quests: Vec<u32> = state()
+        .read()
+        .map(|s| {
+            s.events
+                .values()
+                .flat_map(|e| e.gone_after.iter().map(|g| g.quest))
+                .collect()
+        })
+        .unwrap_or_default();
+    quests.sort_unstable();
+    quests.dedup();
+    quests
+}
+
+/// Whether event actor `actor_id` is gone for a player who has completed
+/// the quests in `done` (from [`gone_after_quests`]).
+pub fn actor_gone_for(actor_id: u32, done: &[u32]) -> bool {
+    !done.is_empty() && state().read().is_ok_and(|s| s.gone_for(actor_id, done))
 }
 
 /// The weather and music running events give `zone_id` (the first
@@ -767,6 +820,27 @@ mod tests {
     }
 
     #[test]
+    fn gone_after_hides_only_from_players_who_finished_the_quest() {
+        let mut s = with(None);
+        s.events.get_mut("starlight").unwrap().gone_after = vec![GoneAfter {
+            quest: 110801,
+            classes: vec![1200265],
+        }];
+        s.actors.insert(7, ("starlight".into(), 1200265));
+        s.actors.insert(8, ("starlight".into(), 100));
+        // not finished (or another quest finished): still there
+        assert!(!s.gone_for(7, &[]));
+        assert!(!s.gone_for(7, &[110802]));
+        // finished Spl0i3: gone for that player
+        assert!(s.gone_for(7, &[110801]));
+        // other event NPCs and untagged actors stay
+        assert!(!s.gone_for(8, &[110801]));
+        assert!(!s.gone_for(9, &[110801]));
+        // the event-wide check is unaffected
+        assert!(!s.hidden(7, at(MonthDay(12, 27), 12)));
+    }
+
+    #[test]
     fn eorzea_hours_turn_every_175_seconds() {
         assert_eq!(eorzea_hour_at(0), 0);
         assert_eq!(eorzea_hour_at(174), 0);
@@ -801,6 +875,12 @@ mod tests {
         assert_eq!(e.windows.len(), 2);
         assert!(e.windows.iter().any(|w| w.quests == [110801]));
         assert!(e.windows.iter().any(|w| w.quests == [110802]));
+        // Father Frost melts for players who finished Spl0i3
+        assert!(
+            e.gone_after
+                .iter()
+                .any(|g| g.quest == 110801 && g.classes == [1200265])
+        );
         let a = &events["allsaints"];
         assert!(a.windows.iter().any(|w| w.quests == [110800]));
         assert_eq!(a.night_classes.len(), 9);

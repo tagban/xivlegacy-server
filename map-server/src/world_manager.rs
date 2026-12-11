@@ -3650,8 +3650,17 @@ impl WorldManager {
         // Quest-only gathering points only for a player on their step.
         let quest_hidden = self.quest_hidden_gather_nodes_for(registry, actor_id).await;
         neighbours.retain(|(id, _, _)| !quest_hidden.contains(id));
-        // Seasonal-event NPCs only while their event runs.
+        // Seasonal-event NPCs only while their event runs, and not once
+        // this player finished the quest that sends them off.
         neighbours.retain(|(id, _, _)| !crate::seasonal::actor_hidden(*id));
+        let gone_after = crate::seasonal::gone_after_quests();
+        if !gone_after.is_empty() {
+            let done = seasonal_quests_done(
+                &gone_after,
+                &actor_handle.character.read().await.quest_journal,
+            );
+            neighbours.retain(|(id, _, _)| !crate::seasonal::actor_gone_for(*id, &done));
+        }
         // Quest cast (`server_spawn_location_quests`) only for a player
         // whose quest needs them: an Echo's scene in a private area several
         // Echoes share, and a quest's cast standing in the open world.
@@ -4851,20 +4860,30 @@ impl WorldManager {
         // Quest cast closed to this player: not streamed in, and taken
         // away once their quest no longer needs them and the player has
         // walked off (`QUEST_CAST_LEAVE_RADIUS`).
-        let cast_view = if crate::quest_cast::any_tagged() {
-            match registry.get(actor_id).await {
-                Some(h) => Some(crate::quest_cast::QuestView::of(
-                    &h.character.read().await.quest_journal,
-                )),
-                None => None,
-            }
-        } else {
-            None
-        };
+        // Seasonal NPCs gone for this player once they finished a quest
+        // (`[[<event>.gone_after]]`) go the same way as quest cast.
+        let gone_after = crate::seasonal::gone_after_quests();
+        let (cast_view, seasonal_done) =
+            if crate::quest_cast::any_tagged() || !gone_after.is_empty() {
+                match registry.get(actor_id).await {
+                    Some(h) => {
+                        let c = h.character.read().await;
+                        (
+                            crate::quest_cast::any_tagged()
+                                .then(|| crate::quest_cast::QuestView::of(&c.quest_journal)),
+                            seasonal_quests_done(&gone_after, &c.quest_journal),
+                        )
+                    }
+                    None => (None, Vec::new()),
+                }
+            } else {
+                (None, Vec::new())
+            };
         let cast_hidden = |id: u32| {
             cast_view
                 .as_ref()
                 .is_some_and(|v| crate::quest_cast::hidden(id, v))
+                || crate::seasonal::actor_gone_for(id, &seasonal_done)
         };
         let (
             new_ids,
@@ -5718,6 +5737,19 @@ mod enpc_update_wait_tests {
         ));
         assert!(!enpc_update_must_wait(true, player, (1437.9 + 60.0, 520.4)));
     }
+}
+
+/// Which of the `gone_after` quests (`seasonal::gone_after_quests`) this
+/// player has completed.
+fn seasonal_quests_done(
+    gone_after: &[u32],
+    journal: &crate::actor::quest::QuestJournal,
+) -> Vec<u32> {
+    gone_after
+        .iter()
+        .copied()
+        .filter(|q| journal.is_completed(*q))
+        .collect()
 }
 
 #[cfg(test)]
