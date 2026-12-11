@@ -8144,6 +8144,74 @@ mod monster_skill_tests {
             "Heavy Shot"
         );
     }
+
+    /// Pools that fight with auto-attacks only, on purpose. Keep this short:
+    /// every entry is an enemy that never spends its TP.
+    const NO_MOVES_BY_DESIGN: &[(u32, &str)] = &[
+        // Gla306's tourney bout: pinned in tools/monster_skills (the quest
+        // was tested without moves).
+        (30227, "gla306_ala_mhigan_bladedancer"),
+        (30228, "gla306_ala_mhigan_challenger"),
+        // Man308's tempered captives: 1.0 talked them down instead of
+        // fighting them, so nothing says what class or moves they'd have.
+        (30129, "tempered_captive_1"),
+        (30130, "tempered_captive_2"),
+    ];
+
+    /// #583: every enemy spawn group can use something at the level it
+    /// spawns (`minLevel`): a move from its pool's skill list or a spell
+    /// from its spell list, gated at or below that level and present in
+    /// `server_battle_commands`. Pools added after tools/monster_skills
+    /// last ran had no list, and lists gated above their lowest members
+    /// left those monsters sitting on full TP.
+    #[tokio::test]
+    async fn every_enemy_group_has_a_usable_move_at_its_spawn_level() {
+        let db = Database::open(&common::test_db::fresh_blocking())
+            .await
+            .expect("open db");
+        let bad: Vec<(u32, u32, String, i64, u32, u32)> = db
+            .conn_for_test()
+            .call_db(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT g.groupId, g.poolId, p.name, g.minLevel, p.skillListId, p.spellListId \
+                     FROM server_battlenpc_groups g \
+                     JOIN server_battlenpc_pools p ON p.poolId = g.poolId \
+                     WHERE g.allegiance = 0 AND NOT EXISTS ( \
+                         SELECT 1 FROM server_battlenpc_skill_list s \
+                         JOIN server_battle_commands bc ON bc.id = s.skillId \
+                         WHERE s.skillListId <> 0 \
+                           AND s.skillListId IN (p.skillListId, p.spellListId) \
+                           AND s.minLevel <= g.minLevel) \
+                     ORDER BY g.groupId",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                        ))
+                    })?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .expect("query groups");
+        let bad: Vec<_> = bad
+            .into_iter()
+            .filter(|(_, pool, ..)| !NO_MOVES_BY_DESIGN.iter().any(|(p, _)| p == pool))
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{} enemy group(s) can't use any move or spell at their spawn level \
+             (group, pool, name, level, skillListId, spellListId); give the pool a \
+             list or lower a gate (tools/monster_skills/relevel.py): {bad:#?}",
+            bad.len()
+        );
+    }
 }
 
 /// One piece of gear from the item tables (`Database::load_gear_rows`).
