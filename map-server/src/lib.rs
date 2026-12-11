@@ -85,6 +85,7 @@ pub mod testkit;
 mod world_manager;
 mod worldchat;
 mod zone;
+mod zone_in_trace;
 
 use crate::command_processor::CommandProcessor;
 use crate::config::{Config, LaunchArgs};

@@ -3468,6 +3468,7 @@ pub(crate) async fn apply_do_zone_change(
             e2.set_target_id(session_id);
             client.send_bytes(e2.to_bytes()).await;
         }
+        crate::zone_in_trace::open(session_id, zone_id, old_zone_id, "wipe+0x10");
         // Immediate bundle, commit_keep_list = false: the bare wipe
         // above is load-bearing for the in-place transition, so no
         // trailing keep-list commit is added on top (the shape the
@@ -3527,6 +3528,17 @@ pub(crate) async fn apply_do_zone_change(
         e2.set_target_id(session_id);
         client.send_bytes(e2.to_bytes()).await;
     }
+    let defer_same_region = same_region && old_zone_id != zone_id;
+    crate::zone_in_trace::open(
+        session_id,
+        zone_id,
+        old_zone_id,
+        if defer_same_region {
+            "0x02 deferred"
+        } else {
+            "0x02 immediate"
+        },
+    );
 
     // 5. Dispatch the zone-in bundle — retail-paced. SAME-REGION map
     //    changes get the bundle DEFERRED ~6 s behind the 0x00E2 latch
@@ -3561,7 +3573,6 @@ pub(crate) async fn apply_do_zone_change(
     // Loading" — it never sends the 0x0007 zone-in-complete. pmeteor never
     // defers; the deferral is "retail parity, not a proven client
     // requirement". (Garlemald-Server #46.)
-    let defer_same_region = same_region && old_zone_id != zone_id;
     if defer_same_region {
         const RETAIL_ZONE_CHANGE_GAP_MS: u64 = 6_000;
         let fire_at_unix_ms = std::time::SystemTime::now()

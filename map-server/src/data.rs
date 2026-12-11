@@ -38,6 +38,7 @@ impl ClientHandle {
     }
 
     pub async fn send_bytes(&self, bytes: Vec<u8>) {
+        crate::zone_in_trace::observe(&bytes);
         let _ = self.out.send(bytes).await;
     }
 }

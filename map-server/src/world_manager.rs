@@ -2571,9 +2571,34 @@ impl WorldManager {
     /// stubbed — the minimum viable login flow doesn't need them and they
     /// depend on plumbing that's still in progress (item_packages live on
     /// the `Player` shape, the registry only holds `Character`).
+    pub async fn send_zone_in_bundle(
+        &self,
+        registry: &ActorRegistry,
+        db: &crate::database::Database,
+        lua: Option<&Arc<crate::lua::LuaEngine>>,
+        session_id: u32,
+        spawn_type: u16,
+        commit_keep_list: bool,
+    ) {
+        // Counted as the bundle by the zone-in trace, apart from anything
+        // else sent to the session while it loads (#585).
+        crate::zone_in_trace::bundle(
+            session_id,
+            self.send_zone_in_bundle_packets(
+                registry,
+                db,
+                lua,
+                session_id,
+                spawn_type,
+                commit_keep_list,
+            ),
+        )
+        .await
+    }
+
     // cap intentionally usize::MAX (disabled); >= kept for when it's lowered.
     #[allow(clippy::absurd_extreme_comparisons)]
-    pub async fn send_zone_in_bundle(
+    async fn send_zone_in_bundle_packets(
         &self,
         registry: &ActorRegistry,
         db: &crate::database::Database,
