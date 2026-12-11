@@ -5625,6 +5625,16 @@ pub async fn apply_equip_from_package(
                 continue;
             }
         }
+        // An empty slot can be empty because worn gear covers it (a cowl
+        // locks the head, the Reindeer Suit hands/legs/feet): leave it so.
+        if slot_covered_by_worn_gear(db, player_id, class_id as u8, gear_slot).await {
+            tracing::debug!(
+                player = format!("0x{player_id:08X}"),
+                gear_slot,
+                "EquipFromPackage: worn gear covers this slot — skipping",
+            );
+            continue;
+        }
         // (3) Equip via the existing DbEquip path (DB write + recalc).
         if let Some(lua) = lua {
             let event = crate::inventory::InventoryEvent::DbEquip {
@@ -5675,6 +5685,32 @@ pub async fn apply_equip_from_package(
     if equipped_any {
         resend_initial_equipment(player_id, class_id, registry, db, world).await;
     }
+}
+
+/// Whether the body or legs item `player_id` wears for `class_id` locks
+/// `gear_slot` (`gear_locked_slots`: a cowl locks the head, the Reindeer
+/// Suit hands/legs/feet, flanchards the feet).
+async fn slot_covered_by_worn_gear(
+    db: &Database,
+    player_id: u32,
+    class_id: u8,
+    gear_slot: u16,
+) -> bool {
+    use crate::actor::player::{SLOT_BODY, SLOT_LEGS, gear_locked_slots};
+    for worn_slot in [SLOT_BODY, SLOT_LEGS] {
+        if worn_slot == gear_slot {
+            continue;
+        }
+        let Ok(Some((_, worn, _))) = db.equipped_item(player_id, class_id, worn_slot).await else {
+            continue;
+        };
+        if let Ok(Some(point)) = db.item_equip_point(worn).await
+            && gear_locked_slots(point).contains(&gear_slot)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Garlemald-Server #28 — resolve the player's active class id (current
@@ -9049,6 +9085,73 @@ mod tests {
     use crate::actor::Character;
     use crate::actor::quest::{Quest, quest_actor_id};
     use crate::runtime::actor_registry::ActorKindTag;
+
+    /// The login starter-kit backfill leaves a slot alone when worn gear
+    /// covers it: the Reindeer Suit (point 43) locks hands, legs and feet,
+    /// a cowl (point 42) the head, flanchards (point 44) the feet. (#595.)
+    #[tokio::test]
+    async fn backfill_skips_slots_worn_gear_covers() {
+        use crate::actor::player::*;
+        let db = Database::open(&common::test_db::fresh_blocking())
+            .await
+            .expect("open db");
+        let wear = |slot: u16, bag: u16| {
+            let db = &db;
+            async move {
+                let (sid, _) = db
+                    .resolve_bag_slot_item_id(42, 0, bag)
+                    .await
+                    .expect("query")
+                    .expect("bag item");
+                db.equip_item(42, 23, slot, sid, false)
+                    .await
+                    .expect("equip");
+            }
+        };
+        // Bag 0: Reindeer Suit, bag 1: Dated Hempen Cowl, bag 2: Heavy Darksteel Flanchard.
+        for id in [8032102u32, 8031801, 8051503] {
+            db.add_harvest_item(42, id, 1, 1).await.expect("add item");
+        }
+        assert!(
+            !slot_covered_by_worn_gear(&db, 42, 23, SLOT_LEGS).await,
+            "nothing worn yet"
+        );
+
+        wear(SLOT_BODY, 0).await;
+        for slot in [SLOT_HANDS, SLOT_LEGS, SLOT_FEET] {
+            assert!(
+                slot_covered_by_worn_gear(&db, 42, 23, slot).await,
+                "suit covers {slot}"
+            );
+        }
+        for slot in [SLOT_HEAD, SLOT_BODY, SLOT_WAIST] {
+            assert!(
+                !slot_covered_by_worn_gear(&db, 42, 23, slot).await,
+                "suit leaves {slot}"
+            );
+        }
+
+        wear(SLOT_BODY, 1).await;
+        assert!(
+            slot_covered_by_worn_gear(&db, 42, 23, SLOT_HEAD).await,
+            "cowl covers the head"
+        );
+        assert!(
+            !slot_covered_by_worn_gear(&db, 42, 23, SLOT_LEGS).await,
+            "cowl leaves the legs"
+        );
+
+        wear(SLOT_LEGS, 2).await;
+        assert!(
+            slot_covered_by_worn_gear(&db, 42, 23, SLOT_FEET).await,
+            "flanchards cover the feet"
+        );
+        // Another class's gear doesn't count.
+        assert!(
+            !slot_covered_by_worn_gear(&db, 42, 3, SLOT_FEET).await,
+            "GLA wears nothing"
+        );
+    }
 
     pub(crate) fn tmpdir() -> std::path::PathBuf {
         // Two parallel tests landing on the same nanosecond tick would
