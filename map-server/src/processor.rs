@@ -10647,10 +10647,17 @@ impl PacketProcessor {
         // man0g1 at SEQ_010, its onTalk's tail EndEvent shut the Gridania
         // aetheryte's menu in the same flush as eventAetheryteParentSelect,
         // so the player could not set a home point there.
-        if hook_name == "onTalk"
-            && (npc_spec.class_path.contains("/Populace/")
-                || npc_spec.class_path.contains("/Object/"))
-            && !npc_spec.class_path.ends_with("/PopulaceStandard")
+        // An object's push (walking into the market entrance) gets the same
+        // gate: with Com0u4 open, its onPush's tail EndEvent went out with
+        // the entrance's eventPushChoiceAreaOrQuest, so Ul'dah's market menu
+        // closed as it opened and the Hall of Flames couldn't be reached.
+        // The quests that push on an object (Together We Stand's warp, the
+        // ward doors, the opening stopper) all register it. (#622)
+        let object = npc_spec.class_path.contains("/Object/");
+        if (hook_name == "onTalk"
+            && (npc_spec.class_path.contains("/Populace/") || object)
+            && !npc_spec.class_path.ends_with("/PopulaceStandard"))
+            || (hook_name == "onPush" && object)
         {
             let registered = {
                 let c = handle.character.read().await;
