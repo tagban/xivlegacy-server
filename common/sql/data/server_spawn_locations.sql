@@ -1878,7 +1878,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (30150, 1090941, 'pld0j4_aurum_vale_armor', 147, '', 0, -255.0, 237.1, 1150.0, 0.0, 0, 0, NULL),
 (30151, 1090942, 'pld0j4_natalan_armor', 143, '', 0, 950.0, 288.3, -40.0, 0.0, 0, 0, NULL),
 (30152, 1090943, 'pld0j4_brittlebark_cave_armor', 190, '', 0, 487.0, 17.0, 600.0, 0.0, 0, 0, NULL),
-(30153, 1090944, 'pld0j4_crimson_bark_cave_armor', 153, '', 0, -1523.0, -0.7, -579.0, 0.0, 0, 0, NULL),
+(30153, 1090944, 'pld0j4_crimson_bark_cave_armor', 153, '', 0, -1536.0, -6.4, -575.6, 0.0, 0, 0, NULL),
 (30154, 1090945, 'pld0j5_parley_trigger', 170, '', 0, 60.0, 200.2, -560.0, 0.0, 0, 0, NULL),
 (30155, 1090946, 'pld0j6_bluefog_battle_trigger', 173, '', 0, -95.0, 280.0, -1605.0, 0.0, 0, 0, NULL),
 (30156, 1060039, 'brd_jehantel_tranquil', 154, '', 0, 714.0, -11.5, 1100.0, 1.6, 0, 0, NULL),
