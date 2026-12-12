@@ -94,6 +94,8 @@ function onTalk(player, quest, npc)
             player:SendGameMessage(player, GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070);  -- Log out in Mizzenmast Inn w/ item.
         elseif (classId == MYTESYN) then
             player:SendGameMessage(player, GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070); 
+            -- He is still the Mizzenmast's innkeeper: the room this quest starts in is reached through him.
+            innDeskTalk(player, classId);
         end
         
     elseif (sequence == SEQ_000) then

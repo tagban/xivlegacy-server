@@ -25,6 +25,7 @@ HILDIBRAND              = 1001995;
 NASHU_MHAKARACCA        = 1001996;
 PRIVATE_AREA_ENTRANCE   = 1090085;
 PRIVATE_AREA_EXIT       = 1290002;
+TEXT_LEAVING_AREA       = 34109; -- "You are about to leave the area."
 
 -- DefaultTalk NPCs?
 UBOKHN                  = 1000668;
@@ -71,11 +72,13 @@ function onStateChange(player, quest, sequence)
         
         --flagType, isTalkEnabled, isPushEnabled, isEmoteEnabled, isSpawned
         quest:SetENpc(PRIVATE_AREA_ENTRANCE, QFLAG_PUSH, false, true, false, true);
+        quest:SetENpc(PRIVATE_AREA_EXIT, QFLAG_NONE, false, true); -- the instance's way out (its circles warn, then leave)
     elseif (sequence == SEQ_010) then 
         quest:SetENpc(OTOPA_POTTOPA, QFLAG_REWARD);
         quest:SetENpc(GAUWYN_THE_GANNET);
         quest:SetENpc(HILDIBRAND);
         quest:SetENpc(NASHU_MHAKARACCA);
+        quest:SetENpc(PRIVATE_AREA_EXIT, QFLAG_NONE, false, true); -- the instance's way out (its circles warn, then leave)
     end
 end
 
@@ -133,11 +136,18 @@ function onTalk(player, quest, npc)
 end
 
 
-function onPush(player, quest, npc)
+function onPush(player, quest, npc, eventName)
 	local npcClassId = npc.GetActorClassId();
 	
     player:EndEvent();
-    if (npcClassId == PRIVATE_AREA_ENTRANCE) then
+    if (npcClassId == PRIVATE_AREA_EXIT) then
+        -- Walking away from the instance: "caution" warns, "exit" leaves it.
+        if (eventName == "caution") then
+            player:SendGameMessage(player, GetWorldMaster(), TEXT_LEAVING_AREA, 0x20);
+        elseif (eventName == "exit") then
+            GetWorldManager():WarpToPublicArea(player);
+        end
+    elseif (npcClassId == PRIVATE_AREA_ENTRANCE) then
         --TO-DO: Fill in the # below for the privateArea when it's made
         GetWorldManager():WarpToPrivateArea(player, "PrivateAreaMasterPast", 5, -206.712, 195.148, 151.064, 1.821);
     end
