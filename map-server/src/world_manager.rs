@@ -704,39 +704,6 @@ fn quest_enpc_overrides(
     map
 }
 
-/// Append the quest-ENPC overlay — the SetEventStatus enable-set plus
-/// the 0x0138 quest-graphic marker — to a freshly built spawn bundle.
-/// Packet construction mirrors `runtime::quest_apply::
-/// broadcast_quest_enpc_update` exactly (same builder arguments, same
-/// `base.event_conditions` source). That broadcast fires once at
-/// sequence-flip time and resolves NPCs in the player's CURRENT zone
-/// only (`QuestState::add_enpc` returns Unchanged on re-fires, so it is
-/// never retried) — an ENPC that is out of zone at flip time (Baderon
-/// in seamless partner zone 133 while the player is at camp) or not yet
-/// instantiated client-side (Isaudorel racing the login bundle; the 1.x
-/// client drops subpackets for unknown actors) rendered in populace
-/// form until the next talk-triggered re-broadcast. Riding the overlay
-/// on every spawn/stream of the actor closes that gap. (#46.)
-fn push_quest_enpc_overlay(
-    subpackets: &mut Vec<common::subpacket::SubPacket>,
-    actor_id: u32,
-    conditions: &crate::actor::event_conditions::EventConditionList,
-    enpc: &crate::actor::quest::QuestEnpc,
-) {
-    subpackets.extend(crate::packets::send::build_actor_event_status_packets(
-        actor_id,
-        conditions,
-        enpc.is_talk_enabled,
-        enpc.is_emote_enabled,
-        Some(enpc.is_push_enabled),
-        true,
-    ));
-    subpackets.push(crate::packets::send::build_set_actor_quest_graphic(
-        actor_id,
-        enpc.quest_flag_type,
-    ));
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_npc_spawn(
     subpackets: &mut Vec<common::subpacket::SubPacket>,
@@ -756,13 +723,14 @@ pub(crate) fn push_npc_spawn(
     // `/Monster/` class paths). hateType itself is 1 (passive white)
     // for everyone at spawn — see the spawn_hate_type note below.
     battle_kind: Option<crate::runtime::actor_registry::ActorKindTag>,
-    // Per-actor push-trigger enable override for the receiving player.
-    // `Some(b)` when this actor is a current quest ENPC for the player
-    // (the owning quest's `quest:SetENpc(.., QFLAG_PUSH)` state) — that
-    // wins over the actor-class `isEnabled` default. `None` for plain
-    // populace / objects, leaving each push condition at its data default
-    // (disabled for quest triggers). See `build_actor_event_status_packets`.
-    push_enabled: Option<bool>,
+    // The receiving player's quest state for this actor, when it is a
+    // current quest ENPC or quest-offer NPC for them (the owning quest's
+    // `quest:SetENpc(..)` state, see `quest_enpc_overrides`). Its talk /
+    // emote / push enables win over the defaults in the one SetEventStatus
+    // set the spawn sends, and its quest graphic goes at the end. `None`
+    // for plain populace / objects: talk / emote on, each push condition
+    // at its actor-class `isEnabled` default (disabled for quest triggers).
+    quest_enpc: Option<&crate::actor::quest::QuestEnpc>,
 ) {
     let actor_id = character.base.actor_id;
     // Meteor's `Actor.CreateNamePacket` (Map Server/Actors/Actor.cs:153)
@@ -1132,17 +1100,30 @@ pub(crate) fn push_npc_spawn(
     //
     // talk / emote / notice match Meteor's `(talkEnabled=true,
     // emoteEnabled=true, noticeEnabled=true)`. Push is `push_enabled`:
-    // `Some(b)` from the caller when this actor is a current quest ENPC
+    // `Some(b)` when this actor is a current quest ENPC
     // for the receiving player (so a stream-after-enable trigger arrives in
     // the state the quest already chose), otherwise `None` so each push
     // condition falls back to its actor-class `isEnabled` default (disabled
     // for quest triggers). A later `quest:SetENpc(...)` broadcast still
     // overrides for already-streamed actors.
+    //
+    // A quest ENPC gets this set once, with its quest enables, not the
+    // defaults followed by a second override set: two SetEventStatus sets
+    // and a quest graphic for one actor in one zone-in bundle were on the
+    // wire at the launcher #71 crash (#601).
+    let (talk_enabled, emote_enabled, push_enabled) = match quest_enpc {
+        Some(e) => (
+            e.is_talk_enabled,
+            e.is_emote_enabled,
+            Some(e.is_push_enabled),
+        ),
+        None => (true, true, None),
+    };
     subpackets.extend(crate::packets::send::build_actor_event_status_packets(
         actor_id,
         &character.base.event_conditions,
-        true,
-        true,
+        talk_enabled,
+        emote_enabled,
         push_enabled,
         true,
     ));
@@ -1161,6 +1142,14 @@ pub(crate) fn push_npc_spawn(
         subpackets.push(tx::actor::build_npc_hate_type_packet(
             actor_id,
             spawn_hate_type,
+        ));
+    }
+
+    // The quest graphic (journal / map marker) for a quest ENPC, once.
+    if let Some(e) = quest_enpc {
+        subpackets.push(crate::packets::send::build_set_actor_quest_graphic(
+            actor_id,
+            e.quest_flag_type,
         ));
     }
 }
@@ -2058,7 +2047,7 @@ impl WorldManager {
     /// NPC updates sent in that window name destination actors the
     /// client has not spawned yet, and the client never finishes loading
     /// (Man0g1's Fane exit after Swethyna, #348). The bundle carries the
-    /// quest NPC state itself (`push_quest_enpc_overlay` and the
+    /// quest NPC state itself (`push_npc_spawn`'s `quest_enpc` and the
     /// re-emission after the populace), and onStateChange runs again on
     /// RX 0x0007. The immediate wipe+0x10 recipe sends its bundle at
     /// once, so `reload_in_flight` alone does not hold updates back.
@@ -3704,10 +3693,14 @@ impl WorldManager {
         // (opening_jelly, opening_yshtola, opening_stahlmann) go
         // through the same populace pipeline.
         let mut spawned_npc_ids: Vec<u32> = Vec::new();
+        // Quest NPC classes this bundle spawned with the player's quest
+        // state already applied (`push_npc_spawn`'s `quest_enpc`), so the
+        // re-emission below doesn't send them a second set (#601).
+        let mut spawned_quest_classes: HashSet<u32> = HashSet::new();
         // Snapshot the player's quest-driven ENPC states once so each
         // spawned quest ENPC arrives with the enables + quest graphic its
         // owning quest chose (rather than the actor-class defaults) — see
-        // `push_quest_enpc_overlay`. (Garlemald-Server #46.)
+        // `push_npc_spawn`'s `quest_enpc`. (Garlemald-Server #46.)
         let quest_overrides = quest_enpc_overrides(&*actor_handle.character.read().await);
         for (neighbour_id, kind, partner_zone_name) in neighbours {
             use crate::zone::area::ActorKind;
@@ -3727,6 +3720,9 @@ impl WorldManager {
             emitted += 1;
             spawned_npc_ids.push(neighbour_id);
             let enpc_override = quest_overrides.get(&character.chara.actor_class_id);
+            if enpc_override.is_some() {
+                spawned_quest_classes.insert(character.chara.actor_class_id);
+            }
             let mut npc_bundle = Vec::new();
             push_npc_spawn(
                 &mut npc_bundle,
@@ -3745,16 +3741,8 @@ impl WorldManager {
                 private_area_bind.is_some(),
                 lua,
                 Some(handle.kind),
-                enpc_override.map(|e| e.is_push_enabled),
+                enpc_override,
             );
-            if let Some(enpc) = enpc_override {
-                push_quest_enpc_overlay(
-                    &mut npc_bundle,
-                    neighbour_id,
-                    &character.base.event_conditions,
-                    enpc,
-                );
-            }
             for mut sub in npc_bundle {
                 sub.set_target_id(session_id);
                 client.send_bytes(sub.to_bytes()).await;
@@ -4252,7 +4240,14 @@ impl WorldManager {
                 .flat_map(|q| q.state.current.values().copied())
                 .collect()
         };
+        //
+        // NPCs this bundle spawned already carry that state; a second
+        // SetEventStatus set + quest graphic for them is a duplicate in the
+        // same bundle (#601, launcher #71).
         for enpc in active_enpcs {
+            if spawned_quest_classes.contains(&enpc.actor_class_id) {
+                continue;
+            }
             crate::runtime::quest_apply::broadcast_quest_enpc_update(
                 actor_id, enpc, registry, self,
             )
@@ -5139,16 +5134,8 @@ impl WorldManager {
                 false, // root zone: not a private-area bind
                 lua,
                 Some(handle.kind),
-                enpc_override.map(|e| e.is_push_enabled),
+                enpc_override,
             );
-            if let Some(enpc) = enpc_override {
-                push_quest_enpc_overlay(
-                    &mut npc_bundle,
-                    neighbour_id,
-                    &character.base.event_conditions,
-                    enpc,
-                );
-            }
             drop(character);
             for mut sub in npc_bundle {
                 sub.set_target_id(session_id);
@@ -5581,6 +5568,107 @@ mod quest_enpc_override_tests {
         let enpc = map.get(&1090363).expect("offer trigger in the overrides");
         assert!(enpc.is_push_enabled);
         assert_eq!(enpc.quest_flag_type, 3);
+    }
+}
+
+#[cfg(test)]
+mod quest_enpc_spawn_tests {
+    use super::push_npc_spawn;
+    use crate::actor::quest::QuestEnpc;
+    use crate::packets::opcodes::*;
+
+    fn quest_giver() -> crate::actor::Character {
+        let mut c = crate::actor::Character::new(0x4560_002A);
+        c.base.class_name = "PopulaceStandard".into();
+        c.base.class_path = "/Chara/Npc/Populace/PopulaceStandard".into();
+        c.base.zone_id = 172;
+        c.chara.actor_class_id = 1060038;
+        c.base.event_conditions = crate::actor::event_conditions::parse_event_conditions(
+            r#"{
+                "talkEventConditions": [
+                    {"unknown1": 4, "unknown2": 0, "conditionName": "talkDefault"}
+                ],
+                "noticeEventConditions": [
+                    {"unknown1": 0, "unknown2": 1, "conditionName": "noticeEvent"}
+                ],
+                "emoteEventConditions": [],
+                "pushWithCircleEventConditions": []
+            }"#,
+        )
+        .unwrap();
+        c
+    }
+
+    fn count(out: &[common::subpacket::SubPacket], op: u16) -> usize {
+        out.iter().filter(|p| p.game_message.opcode == op).count()
+    }
+
+    /// A quest ENPC or offer giver in a zone-in bundle gets one
+    /// SetEventStatus per event condition and one quest graphic, not the
+    /// default set followed by an override set (launcher #71: Da Za in the
+    /// 172 zone-in carried talkDefault + noticeEvent twice, then 0x00E3).
+    #[test]
+    fn quest_enpc_spawn_sends_each_status_and_the_graphic_once() {
+        let c = quest_giver();
+        let offer = QuestEnpc::new(1060038, 2, true, true, false, false);
+        let mut out = Vec::new();
+        push_npc_spawn(
+            &mut out,
+            &c,
+            "wil0Field01",
+            0,
+            false,
+            None,
+            None,
+            Some(&offer),
+        );
+        assert_eq!(count(&out, OP_SET_EVENT_STATUS), 2);
+        assert_eq!(count(&out, OP_ACTOR_SPECIAL_GRAPHIC), 1);
+        let graphic = out
+            .iter()
+            .find(|p| p.game_message.opcode == OP_ACTOR_SPECIAL_GRAPHIC)
+            .unwrap();
+        assert_eq!(&graphic.data[..4], &2i32.to_le_bytes());
+        // The graphic comes after the status set.
+        let last_status = out
+            .iter()
+            .rposition(|p| p.game_message.opcode == OP_SET_EVENT_STATUS)
+            .unwrap();
+        let graphic_at = out
+            .iter()
+            .position(|p| p.game_message.opcode == OP_ACTOR_SPECIAL_GRAPHIC)
+            .unwrap();
+        assert!(graphic_at > last_status);
+
+        // Plain populace: the one default set, no graphic.
+        let mut out = Vec::new();
+        push_npc_spawn(&mut out, &c, "wil0Field01", 0, false, None, None, None);
+        assert_eq!(count(&out, OP_SET_EVENT_STATUS), 2);
+        assert_eq!(count(&out, OP_ACTOR_SPECIAL_GRAPHIC), 0);
+    }
+
+    /// The quest's own enables are the ones sent: a quest that turned talk
+    /// off for its NPC must not have it sent on.
+    #[test]
+    fn quest_enpc_spawn_uses_the_quest_talk_enable() {
+        let c = quest_giver();
+        let silent = QuestEnpc::new(1060038, 0, true, false, false, false);
+        let mut out = Vec::new();
+        push_npc_spawn(
+            &mut out,
+            &c,
+            "wil0Field01",
+            0,
+            false,
+            None,
+            None,
+            Some(&silent),
+        );
+        let talk = out
+            .iter()
+            .find(|p| p.game_message.opcode == OP_SET_EVENT_STATUS && p.data[4] == 1)
+            .expect("talk status");
+        assert_eq!(&talk.data[..4], &0u32.to_le_bytes());
     }
 }
 
