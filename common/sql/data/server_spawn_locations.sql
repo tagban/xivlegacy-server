@@ -1846,7 +1846,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (30118, 1090915, 'mnk0j5_dzemael_garb', 143, '', 0, 205.0, 301.5, -248.0, 0.0, 0, 0, NULL),
 (30119, 1090916, 'mnk0j5_ughamaro_garb', 135, '', 0, -186.3, 69.6, -1836.9, 0.0, 0, 0, NULL),
 (30120, 1090917, 'mnk0j5_turning_leaf_garb', 153, '', 0, -1342.0, -16.2, 318.0, 0.0, 0, 0, NULL),
-(30121, 1090918, 'mnk0j5_sagolii_cliff_garb', 170, '', 0, 166.9, 186.5, -363.5, 0.0, 0, 0, NULL),
+(30121, 1090918, 'mnk0j5_sagolii_cliff_garb', 170, '', 0, 172.5, 185.8, -365.0, 0.0, 0, 0, NULL),
 (30122, 1090919, 'mnk0j6_silvertear_trigger', 190, '', 0, 575.0, 56.0, 198.0, 0.0, 0, 0, NULL),
 (30123, 1060032, 'mnk0j6_widargelt_falls', 190, '', 0, 565.0, 55.6, 185.0, 0.8, 0, 0, NULL),
 (30124, 1001570, 'whm_raya_o_senna_lake_cave', 152, '', 0, -1265.0, 19.4, -1735.0, 1.6, 0, 0, NULL),
