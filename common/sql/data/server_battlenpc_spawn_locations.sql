@@ -4399,7 +4399,7 @@ INSERT INTO `server_battlenpc_spawn_locations` (`bnpcId`, `customDisplayName`, `
 (3728, 'blm0j1_guano_gnat', 31317, -865.0, 90.5, 240.0, 0.0),
 (3729, 'blm0j2_daddy_longlegs', 31318, -1010.0, 89.2, 385.0, 0.0),
 (3730, 'blm0j3_whitetalon', 31319, -980.0, 54.5, -1030.0, 0.0),
-(3731, 'blm0j6_barbatos', 31320, 1575.0, 359.4, 1005.0, 0.0),
+(3731, 'blm0j6_barbatos', 31320, 1650.0, 298.7, 1025.0, 0.0),
 (3732, 'pld0j1_skeleton_swordbearer', 31321, -1746.0, 55.7, -250.0, 0.0),
 (3733, 'pld0j1_skeleton_swordbearer', 31321, -1706.0, 56.4, -250.0, 0.0),
 (3734, 'pld0j1_revenant', 31322, -1726.0, 57.5, -230.0, 0.0),
