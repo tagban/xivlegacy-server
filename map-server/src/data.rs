@@ -873,6 +873,29 @@ mod seamless_data_tests {
         }
     }
 
+    /// Coerthas (region 102): the North Shroud road comes in at 145, and the
+    /// Central Highlands (143) join each of the other four fields where a
+    /// road runs over the layout edge: 144 at x 768, 145 on the diagonal
+    /// road at (800, 700) and the Weeping Vale road at z 320, 147 at x -256
+    /// and 148 at x -1280. The floors match in height at each (#610).
+    #[test]
+    fn coerthas_fields_are_seamed() {
+        for (x, z, zone) in [
+            (752.0, -324.0, 143),
+            (784.0, -324.0, 144),
+            (776.0, 684.0, 143),
+            (808.0, 716.0, 145),
+            (1118.0, 304.0, 143),
+            (1118.0, 336.0, 145),
+            (-240.0, 924.0, 143),
+            (-270.0, 924.0, 147),
+            (-1264.0, 0.0, 143),
+            (-1296.0, 0.0, 148),
+        ] {
+            assert_eq!(seam_zone(x, z), Some(zone), "at ({x}, {z})");
+        }
+    }
+
     /// Southern Thanalan (174) borders Eastern Thanalan (171), not Central
     /// Thanalan: they meet along z 512, from x 1400 to 1545, where a ledge
     /// road (y 288-291) runs down into the canyon (#500).
