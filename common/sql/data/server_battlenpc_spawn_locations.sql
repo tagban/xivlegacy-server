@@ -619,7 +619,7 @@ INSERT INTO `server_battlenpc_spawn_locations` (`bnpcId`, `customDisplayName`, `
 (3568, 'gcg301_hungry_dreadwolf', 30138, -1453.0, 21.6, -1755.5, 3.0),
 (3569, 'gcg301_hungry_dreadwolf', 30138, -1431.0, 21.8, -1781.0, 0.5),
 (3570, 'gcg301_hungry_dreadwolf', 30138, -1461.7, 21.4, -1775.9, 1.5),
-(3571, 'gcg302_dreadwolf', 30139, 1443.6, -11.3, 1158.2, 1.9),
+(3571, 'gcg302_dreadwolf', 30139, 1405.5, 0.08, 1183.0, 1.9),
 (3572, 'gcg303_ladybug', 30140, -54.5, 0.1, -462.5, 0.5),
 (3573, 'gcg303_ladybug', 30140, -47.0, 2.0, -472.0, 1.5),
 (3574, 'gcg303_ladybug', 30140, -52.0, 0.6, -466.0, 2.5),
