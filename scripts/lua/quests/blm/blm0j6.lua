@@ -40,7 +40,7 @@ local REFLECTION_TRIGGER = 1090937;
 
 local WIZARDS_COAT = 8032707;
 
-local FIGHT = { 174, 1570.0, 360.9, 980.0, 0.8 };
+local FIGHT = { 174, 1650.0, 297.8, 1000.0, 0.0 };
 
 local TALKS = {
 	[SEQ_000] = { [ENPC_DA_ZA] = "processEventDaza01", [ENPC_KAZAGG_CHAH] = "processEventKazagg01", [ENPC_LALAI] = "processEventLalai01" },

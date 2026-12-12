@@ -1871,7 +1871,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (30143, 1090934, 'blm0j5_dusk_vigil_garb', 148, '', 0, -1817.6, 284.4, -287.9, 0.0, 0, 0, NULL),
 (30144, 1090935, 'blm0j5_brittlebark_cave_garb', 190, '', 0, 392.0, 19.6, 640.0, 0.0, 0, 0, NULL),
 (30145, 1090936, 'blm0j5_broken_water_cave_garb', 174, '', 0, 1690.0, 296.5, 1080.0, 0.0, 0, 0, NULL),
-(30146, 1090937, 'blm0j6_nalds_reflection_trigger', 174, '', 0, 1580.0, 360.6, 990.0, 0.0, 0, 0, NULL),
+(30146, 1090937, 'blm0j6_nalds_reflection_trigger', 174, '', 0, 1636.2, 300.3, 1010.6, 0.0, 0, 0, NULL),
 (30147, 1090938, 'pld0j1_undead_trigger', 172, '', 0, -1726.0, 56.1, -250.0, 0.0, 0, 0, NULL),
 (30148, 1090939, 'pld0j2_alux_trigger', 157, '', 0, -761.0, -23.3, -2285.0, 0.0, 0, 0, NULL),
 (30149, 1090940, 'pld0j3_old_six_arms_trigger', 128, '', 0, 640.4, 45.1, 344.3, 0.0, 0, 0, NULL),
