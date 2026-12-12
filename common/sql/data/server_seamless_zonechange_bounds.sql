@@ -1,4 +1,4 @@
--- server_seamless_zonechange_bounds: game data, 31 rows. Reloaded whole when this file changes.
+-- server_seamless_zonechange_bounds: game data, 36 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_seamless_zonechange_bounds`;
 INSERT INTO `server_seamless_zonechange_bounds` (`id`, `regionId`, `zoneId1`, `zoneId2`, `zone1_boundingbox_x1`, `zone1_boundingbox_y1`, `zone1_boundingbox_x2`, `zone1_boundingbox_y2`, `zone2_boundingbox_x1`, `zone2_boundingbox_x2`, `zone2_boundingbox_y1`, `zone2_boundingbox_y2`, `merge_boundingbox_x1`, `merge_boundingbox_y1`, `merge_boundingbox_x2`, `merge_boundingbox_y2`) VALUES
@@ -32,4 +32,9 @@ INSERT INTO `server_seamless_zonechange_bounds` (`id`, `regionId`, `zoneId1`, `z
 (29, 101, 128, 129, -504.0, -704.0, -489.0, -640.0, -535.0, -520.0, -704.0, -640.0, -520.0, -704.0, -504.0, -640.0),
 (30, 101, 128, 129, -576.0, -632.0, -512.0, -617.0, -576.0, -512.0, -663.0, -648.0, -576.0, -648.0, -512.0, -632.0),
 (31, 101, 130, 135, 904.0, -1728.0, 919.0, -1600.0, 873.0, 888.0, -1728.0, -1600.0, 888.0, -1728.0, 904.0, -1600.0),
-(32, 101, 129, 135, -1088.0, -1464.0, -960.0, -1449.0, -1088.0, -960.0, -1495.0, -1480.0, -1088.0, -1480.0, -960.0, -1464.0);
+(32, 101, 129, 135, -1088.0, -1464.0, -960.0, -1449.0, -1088.0, -960.0, -1495.0, -1480.0, -1088.0, -1480.0, -960.0, -1464.0),
+(33, 102, 143, 144, 745.0, -340.0, 760.0, -304.0, 776.0, 791.0, -340.0, -304.0, 760.0, -340.0, 776.0, -304.0),
+(34, 102, 143, 145, 764.0, 676.0, 790.0, 692.0, 784.0, 830.0, 708.0, 724.0, 764.0, 692.0, 830.0, 708.0),
+(35, 102, 143, 145, 1096.0, 297.0, 1140.0, 312.0, 1096.0, 1140.0, 328.0, 343.0, 1096.0, 312.0, 1140.0, 328.0),
+(36, 102, 143, 147, -248.0, 900.0, -233.0, 952.0, -279.0, -264.0, 900.0, 952.0, -264.0, 900.0, -248.0, 952.0),
+(37, 102, 143, 148, -1272.0, -48.0, -1257.0, 48.0, -1303.0, -1288.0, -48.0, 48.0, -1288.0, -48.0, -1272.0, 48.0);
