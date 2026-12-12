@@ -109,6 +109,8 @@ function onTalk(player, quest, npc)
         elseif (classId == VKOROLON) then
             -- This is retail accurate.  No dialog functions called.
             player:SendGameMessage(player, GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 2075);
+            -- He is still the Roost's innkeeper: the room this quest starts in is reached through him.
+            innDeskTalk(player, classId);
         end
         
     elseif (sequence >= SEQ_000) then

@@ -120,6 +120,8 @@ function onTalk(player, quest, npc)
         end
         giveDossierItem(player);
         player:SendGameMessage(player, GetWorldMaster(), 51149, MESSAGE_TYPE_SYSTEM, ITEM_HIDLIBRAND_DOSSIER);
+        -- All three are innkeepers: the room this quest starts in is reached through them.
+        innDeskTalk(player, classId);
         
     elseif (sequence == SEQ_005) then
         local data = quest:GetData();
