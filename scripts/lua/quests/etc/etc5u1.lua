@@ -109,11 +109,16 @@ function onTalk(player, quest, npc)
             attentionMessage(player, 25225, quest.GetQuestId()); -- objectives complete!
             quest:UpdateENPCs(); -- Band-aid for a QFLAG_TALK issue
             quest:StartSequence(SEQ_010);
+            -- The instance has no exit circle. Walking out of it crosses into
+            -- the Steps of Nald (175) still inside the instance, where Otopa
+            -- Pottopa is not shown, so the quest can't be turned in.
+            -- Send the player back to the open city, as Etc5l1 does.
+            GetWorldManager():WarpToPublicArea(player);
         elseif (classId == HILDIBRAND) then
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_1");
         elseif (classId == NASHU_MHAKARACCA) then
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_2");
-        end  
+        end
         
     elseif (sequence == SEQ_010) then
         if (classId == HILDIBRAND) then
