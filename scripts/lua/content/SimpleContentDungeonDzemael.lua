@@ -7,7 +7,10 @@ require ("dungeon")
 function onCreate(player, contentArea, director)
 	spawnDungeon(player, contentArea, director, 231);
 	-- A member of the copy's content group, or the client won't talk to it.
-	director:AddMember(contentArea:SpawnActor(1002062, "dzemael_terminal", 233.5, 130.7, 4.0, -1.57));
+	-- It stands where the walkable way ends, on the ledge over the Devil's
+	-- Gape (walked there from the entrance). Its old spot, (233.5, 130.7,
+	-- 4.0), was at the bottom of the gorge, which no path reaches. (#624)
+	director:AddMember(contentArea:SpawnActor(1002062, "dzemael_terminal", 194.3, 166.5, 3.0, -1.57));
 end
 
 function onZoneIn(player, contentArea, director)
