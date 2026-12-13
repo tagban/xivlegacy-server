@@ -2438,6 +2438,10 @@ impl WorldManager {
             let old_private_area_level = session.current_private_area_level;
             session.current_zone_id = destination_zone_id;
             session.destination_zone_id = destination_zone_id;
+            // A warp, teleport, Return or duty entry ends any seamless
+            // merge: a latch kept from the old zone would let its boxes
+            // pull the player out of where they land (#699, #711).
+            session.merged_zone_id = None;
             session.destination_x = spawn.x;
             session.destination_y = spawn.y;
             session.destination_z = spawn.z;
@@ -2605,6 +2609,12 @@ impl WorldManager {
         commit_keep_list: bool,
     ) {
         let catalogs: Option<&Arc<crate::lua::Catalogs>> = lua.map(|l| l.catalogs());
+        // Every real zone-in (login, warp, duty, in-place content change)
+        // starts unmerged; only the seamless paths, which never send this
+        // bundle, keep a merge (#711).
+        if let Some(s) = self.sessions.write().await.get_mut(&session_id) {
+            s.merged_zone_id = None;
+        }
         let Some(session) = self.session(session_id).await else {
             tracing::warn!(session = session_id, "send_zone_in_bundle: no session");
             return;
@@ -4577,6 +4587,32 @@ impl WorldManager {
             // own coordinates can fall inside a field boundary's box: the
             // check then moved the player out of the dungeon (#699).
             if current_zone_id != b.zone_id_1 && current_zone_id != b.zone_id_2 {
+                // A boundary of the zone the player is merged with still
+                // counts for that zone's own box: walking out of a merge
+                // strip past the edge of its boxes (the road north of
+                // Eastern / Western La Noscea's strip, #711) leaves the
+                // player in the old zone, and the merged zone's next
+                // boundary (Western La Noscea into Limsa) is then the
+                // first box they meet. Entering the merged zone's box there
+                // moves them into it. Other zones' boxes and strips in
+                // that row stay ignored, as #699 needs.
+                if let Some(merged) = merged_zone_id {
+                    let in_merged_box = (b.zone_id_1 == merged
+                        && check_pos_in_bounds(
+                            position.x, position.z, b.zone1_x1, b.zone1_y1, b.zone1_x2, b.zone1_y2,
+                        ))
+                        || (b.zone_id_2 == merged
+                            && check_pos_in_bounds(
+                                position.x, position.z, b.zone2_x1, b.zone2_y1, b.zone2_x2,
+                                b.zone2_y2,
+                            ));
+                    if in_merged_box {
+                        let _ = self
+                            .do_seamless_zone_change(actor_id, session_id, merged, position)
+                            .await;
+                        return SeamlessResult::ZoneChanged(merged);
+                    }
+                }
                 continue;
             }
             if check_pos_in_bounds(
@@ -5630,6 +5666,115 @@ mod tests {
         let s = wm.session(42).await.unwrap();
         assert_eq!(s.current_zone_id, 3);
         assert_eq!(s.merged_zone_id, None);
+    }
+
+    /// #711: a player merged with zone 2 who left the strip without
+    /// entering zone 2's box is moved into zone 2 by the first zone-2 box
+    /// of another boundary (zone 2 / zone 3), never by zone 3's box or
+    /// that boundary's strip.
+    #[tokio::test]
+    async fn seamless_check_uses_the_merged_zones_boxes() {
+        let wm = WorldManager::new();
+        wm.register_zone(mk_zone(1, "east", 103)).await;
+        wm.register_zone(mk_zone(2, "west", 103)).await;
+        wm.register_zone(mk_zone(3, "city", 103)).await;
+
+        let mut s = Session::new(42);
+        s.current_zone_id = 1;
+        s.merged_zone_id = Some(2);
+        wm.upsert_session(s).await;
+
+        // zone 2 / zone 3: zone 3's box at 0..10, zone 2's box at 100..110,
+        // the strip at 20..30.
+        let boundary = SeamlessBoundary {
+            id: 5,
+            region_id: 103,
+            zone_id_1: 3,
+            zone_id_2: 2,
+            zone1_x1: 0.0,
+            zone1_y1: 0.0,
+            zone1_x2: 10.0,
+            zone1_y2: 10.0,
+            zone2_x1: 100.0,
+            zone2_y1: 100.0,
+            zone2_x2: 110.0,
+            zone2_y2: 110.0,
+            merge_x1: 20.0,
+            merge_y1: 20.0,
+            merge_x2: 30.0,
+            merge_y2: 30.0,
+        };
+        wm.seamless_boundaries
+            .write()
+            .await
+            .entry(103)
+            .or_default()
+            .push(boundary);
+
+        // zone 3's box and the strip leave the player alone
+        for (x, z) in [(5.0, 5.0), (25.0, 25.0)] {
+            let result = wm.seamless_check(100, 42, Vector3::new(x, 0.0, z)).await;
+            assert_eq!(result, SeamlessResult::None, "at ({x}, {z})");
+            assert_eq!(wm.session(42).await.unwrap().current_zone_id, 1);
+        }
+        // zone 2's own box moves them into zone 2
+        let result = wm
+            .seamless_check(100, 42, Vector3::new(105.0, 0.0, 105.0))
+            .await;
+        assert_eq!(result, SeamlessResult::ZoneChanged(2));
+        assert_eq!(wm.session(42).await.unwrap().current_zone_id, 2);
+    }
+
+    /// A warp ends the merge: a player merged with zone 2 who warps into a
+    /// region-mate dungeon whose coordinates sit in zone 2's box stays in
+    /// the dungeon (#699 with #711's merged-zone rule).
+    #[tokio::test]
+    async fn warp_clears_the_merge_so_a_dungeon_stays_put() {
+        let wm = WorldManager::new();
+        wm.register_zone(mk_zone(1, "east", 103)).await;
+        wm.register_zone(mk_zone(2, "west", 103)).await;
+        wm.register_zone(mk_zone(3, "dungeon", 103)).await;
+
+        let mut s = Session::new(42);
+        s.current_zone_id = 1;
+        s.merged_zone_id = Some(2);
+        wm.upsert_session(s).await;
+
+        let boundary = SeamlessBoundary {
+            id: 1,
+            region_id: 103,
+            zone_id_1: 1,
+            zone_id_2: 2,
+            zone1_x1: -10.0,
+            zone1_y1: -10.0,
+            zone1_x2: 10.0,
+            zone1_y2: 10.0,
+            zone2_x1: 100.0,
+            zone2_y1: 100.0,
+            zone2_x2: 110.0,
+            zone2_y2: 110.0,
+            merge_x1: 20.0,
+            merge_y1: 20.0,
+            merge_x2: 30.0,
+            merge_y2: 30.0,
+        };
+        wm.seamless_boundaries
+            .write()
+            .await
+            .entry(103)
+            .or_default()
+            .push(boundary);
+
+        wm.do_zone_change(100, 42, 3, Vector3::new(105.0, 0.0, 105.0), 0.0)
+            .await
+            .unwrap();
+        assert_eq!(wm.session(42).await.unwrap().merged_zone_id, None);
+
+        let result = wm
+            .seamless_check(100, 42, Vector3::new(105.0, 0.0, 105.0))
+            .await;
+        assert_eq!(result, SeamlessResult::None);
+        assert_eq!(wm.session(42).await.unwrap().current_zone_id, 3);
     }
 
     #[tokio::test]
