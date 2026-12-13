@@ -11,7 +11,7 @@ require ("dungeon")
 NAEL_VAN_DARNUS = 3533;
 
 function onCreate(player, contentArea, director)
-	startRaidClock(player, "rivenroad");	-- the duty timer (#710)
+	startRaidClock(contentArea, "rivenroad");	-- the duty timer (#710)
 	director:AddMember(player);
 	local nael = GetWorldManager().SpawnBattleNpcById(NAEL_VAN_DARNUS, contentArea);
 	director:AddMember(nael);

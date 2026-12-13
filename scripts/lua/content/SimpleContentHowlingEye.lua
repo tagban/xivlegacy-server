@@ -11,7 +11,7 @@ require ("dungeon")
 GARUDA = 3524;
 
 function onCreate(player, contentArea, director)
-	startRaidClock(player, "howling");	-- the duty timer (#710)
+	startRaidClock(contentArea, "howling");	-- the duty timer (#710)
 	director:AddMember(player);
 	local garuda = GetWorldManager().SpawnBattleNpcById(GARUDA, contentArea);
 	director:AddMember(garuda);

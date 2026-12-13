@@ -10,7 +10,7 @@ require ("dungeon")
 IFRIT = 1906;
 
 function onCreate(player, contentArea, director)
-	startRaidClock(player, "embers_hard");	-- the duty timer (#710)
+	startRaidClock(contentArea, "embers_hard");	-- the duty timer (#710)
 	director:AddMember(player);
 	local ifrit = GetWorldManager().SpawnBattleNpcById(IFRIT, contentArea);
 	director:AddMember(ifrit);

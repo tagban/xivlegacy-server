@@ -10,7 +10,7 @@ require ("dungeon")
 COURT = {1925, 1926, 1927, 1928, 1929, 1930, 1931, 1932};	-- the seven moogles, then the king
 
 function onCreate(player, contentArea, director)
-	startRaidClock(player, "thornmarch");	-- the duty timer (#710)
+	startRaidClock(contentArea, "thornmarch");	-- the duty timer (#710)
 	director:AddMember(player);
 	for _, id in ipairs(COURT) do
 		director:AddMember(GetWorldManager().SpawnBattleNpcById(id, contentArea));

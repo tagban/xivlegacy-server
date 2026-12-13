@@ -12,7 +12,7 @@ require ("dungeon")
 DEFENDERS = { 3528, 3529, 3530, 3531, 3532 };
 
 function onCreate(player, contentArea, director)
-	startRaidClock(player, "castrum");	-- the duty timer (#710)
+	startRaidClock(contentArea, "castrum");	-- the duty timer (#710)
 	director:AddMember(player);
 	for _, id in ipairs(DEFENDERS) do
 		director:AddMember(GetWorldManager().SpawnBattleNpcById(id, contentArea));

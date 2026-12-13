@@ -4378,6 +4378,18 @@ impl UserData for LuaContentArea {
         // Mirrors `PrivateAreaContent.GetContentDirector` (returns
         // `currentDirector`). Garlemald's lua flow then calls
         // `player:AddDirector(director)` + `director:StartDirector(false)`.
+        // `contentArea:GetId()` — a number naming this copy for as long as
+        // it lives: its content instance id, or the director's actor id
+        // where the copy has none. Scripts key per-copy state by it (the
+        // raid duty clock in dungeon.lua, #710).
+        methods.add_method("GetId", |_, this, _: ()| {
+            Ok(if this.instance_id != 0 {
+                this.instance_id
+            } else {
+                this.director_actor_id
+            })
+        });
+
         methods.add_method("GetContentDirector", |lua, this, _: ()| {
             let class_path = format!("/Director/{}", this.director_name);
             let handle = LuaDirectorHandle {

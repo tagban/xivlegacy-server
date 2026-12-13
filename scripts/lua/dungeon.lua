@@ -230,22 +230,33 @@ end
 
 -- Raid duty timers (#710). The director's startEvent hands the client the
 -- limit, and the client counts it down; when it runs out, the duty has failed.
--- The party is put out of the copy without the clear, and the quest stays at
+-- Everyone in the copy is put out without the clear, and the quest stays at
 -- its step before the fight, so it can be tried again. A raid's content
--- script starts the clock in onCreate and checks it in onUpdate.
+-- script starts the copy's clock in onCreate and checks it in onUpdate.
+-- Clocks are kept per copy (contentArea:GetId()), so party members are timed
+-- with the copy, and a clock dies with its copy: the engine calls no
+-- onDestroy, so a new copy's start drops every clock a minute past its time
+-- (a live copy's onUpdate puts it out long before that), and a copy id handed
+-- out again starts over with a fresh clock.
 RAID_GRACE = 5;		-- seconds; the client's countdown starts a moment after onCreate
+RAID_STALE = 60;	-- seconds past its deadline before an unchecked clock is dropped
 raidClock = {};
 
-function startRaidClock(player, key)
-	raidClock[player.actorId] = { key = key, deadline = os.time() + DUNGEONS[key].limit * 60 + RAID_GRACE };
+function startRaidClock(contentArea, key)
+	local now = os.time();
+	for id, clock in pairs(raidClock) do
+		if now >= clock.deadline + RAID_STALE then raidClock[id] = nil end
+	end
+	raidClock[contentArea:GetId()] = { key = key, deadline = now + DUNGEONS[key].limit * 60 + RAID_GRACE };
 end
 
 function checkRaidClock(area)
-	local now = os.time();
+	local id = area:GetId();
+	local clock = raidClock[id];
+	if clock == nil or os.time() < clock.deadline then return end
+	raidClock[id] = nil;
 	for player in area:GetPlayers() do
-		local clock = player and raidClock[player.actorId];
-		if clock ~= nil and now >= clock.deadline then
-			raidClock[player.actorId] = nil;
+		if player then
 			player:SetMod(modifiersGlobal.MinimumHpLock, 0);
 			leaveDungeon(player, clock.key);
 		end
