@@ -42,6 +42,8 @@
     "wil_w0_fld03": {"offset": [0.0, 0.0, 0.0], "checked": "45/50 spawns of zone 172 on its floor at (0, 0, 0); walked across the seam from 170 and back (2026-11-28)"},
     "wil_w0_dun02": {"offset": [128.0, 168.0, -1376.0], "checked": "offset from the dungeon fill-in (map texture fit, dy checked in the client); walked from the 170 entrance (109, -1125) to the iron coblyns at (90, -1229) on it (2026-11-30)"},
     "wil_w0_dun04": {"offset": [-448.0, 112.0, -96.0], "checked": "offset from the dungeon fill-in; walked from the 172 entrance to the dapper cadavers (-402, -201) (2026-11-30)"},
+    "roc_r0_dun01": {"offset": [-12.0, 187.7, 34.0], "checked": "fitted to the zone's open-world monster spawns (311 of 383 on a floor; the door-row guess -16, 185.25, 32 put 9 there); height checked in the client at 3 spawn spots (2026-12-13), the character within 0.28 of the floor"},
+    "sea_s0_dun04": {"offset": [256.0, 20.2, 288.0], "checked": "fitted to the zone's open-world monster spawns (79 of 79 on a floor); height checked in the client at 3 spawn spots (2026-12-13): at y offset 20.6 the character stood 0.2-0.6 under the floor, so 20.2"},
     "wil_w0_fld04": {"offset": [0.0, 0.0, 0.0], "checked": "6/10 spawns of zone 173 on its floor at (0, 0, 0); walked across the seam from 170 and back (2026-11-28)"},
     "wil_w0_fld05": {"offset": [0.0, 0.0, 0.0], "checked": "15/18 spawns of zone 174 on its floor at (0, 0, 0), the 3 misses aetherytes 1 yalm up; walked from the 171 seam to Man308's approach and back (2026-11-28)"},
     "wil_w0_ind01": {
@@ -100,7 +102,9 @@
     "267": {"name": "Rivenroad", "layouts": ["roc_r1_fld02"]},
     "268": {"name": "Rivenroad", "layouts": ["roc_r1_fld03"]},
     "176": {"name": "Nanawa Mines", "layouts": ["wil_w0_dun02"]},
-    "178": {"name": "Copperbell Mines", "layouts": ["wil_w0_dun04"]}
+    "178": {"name": "Copperbell Mines", "layouts": ["wil_w0_dun04"]},
+    "231": {"name": "Dzemael Darkhold", "layouts": ["roc_r0_dun01"]},
+    "235": {"name": "Shposhae", "layouts": ["sea_s0_dun04"]}
   },
   "doors": [
     {

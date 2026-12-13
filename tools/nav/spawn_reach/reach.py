@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""reach.py REPO IN.csv OUT.csv [--zones Z,Z] [--tag]: for each flagged spawn row, plan a walk from
+"""reach.py REPO IN.csv OUT.csv [--zones Z,Z] [--tag] [--start ZONE:X,Y,Z]: for each flagged spawn row, plan a walk from
 the zone's nearest aetheryte to the row's own height. Reached: keep. Else try each lower floor under
 x/z (high to low) and move the row onto the first one a walk reaches. (#658)"""
 import csv, math, re, sys, time, json
@@ -9,6 +9,13 @@ import nav
 args = sys.argv[4:]
 zones = set(args[args.index("--zones") + 1].split(",")) if "--zones" in args else None
 only_tag = "--tag" in args
+# --start ZONE:X,Y,Z (repeatable): where walks in that zone start, for zones with no aetheryte
+# (dungeons: their entrance)
+starts = {}
+for i, a in enumerate(args):
+    if a == "--start":
+        z, xyz = args[i + 1].split(":")
+        starts[int(z)] = tuple(float(v) for v in xyz.split(","))
 aeth = {}
 for m in re.finditer(r"^\(\d+, \d+, '([^']*aetheryte[^']*)', (\d+), '', \d+, ([-\d.]+), ([-\d.]+), ([-\d.]+)",
                      (REPO / "common/sql/data/server_spawn_locations.sql").read_text(), re.M):
@@ -41,15 +48,18 @@ for r in sorted(rows, key=lambda r: (r["zoneId"], r["groupId"])):
     if r["bnpcId"] in done:
         continue
     zone = int(r["zoneId"]); x, y, z = float(r["x"]), float(r["y"]), float(r["z"])
-    if str(zone) not in table["zones"] or zone not in aeth:
+    if str(zone) not in table["zones"] or (zone not in aeth and zone not in starts):
         w.writerow([r["bnpcId"], r["groupId"], zone, "skip", "no zone or aetheryte", "", ""]); out.flush(); continue
     if zone not in worlds:
         for k in list(worlds):
             worlds.pop(k)
         worlds[zone] = nav.World(zone)
     world = worlds[zone]
-    name, ax, ay, az = min(aeth[zone], key=lambda a: math.hypot(a[1] - x, a[3] - z))
-    start = (ax + 4.0, ay, az + 4.0)
+    if zone in starts:
+        name, start = "start", starts[zone]
+    else:
+        name, ax, ay, az = min(aeth[zone], key=lambda a: math.hypot(a[1] - x, a[3] - z))
+        start = (ax + 4.0, ay, az + 4.0)
     t0 = time.time()
     ok, why = reach(world, start, (x, y, z))
     if ok:
