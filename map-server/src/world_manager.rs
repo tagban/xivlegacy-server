@@ -696,9 +696,12 @@ fn quest_enpc_overrides(
         .iter()
         .map(|(class_id, (_, enpc))| (*class_id, *enpc))
         .collect();
+    // Several quests on one NPC: all of them, merged (#716).
     for quest in character.quest_journal.slots.iter().flatten() {
-        for (class_id, enpc) in &quest.state.current {
-            map.insert(*class_id, *enpc);
+        for class_id in quest.state.current.keys() {
+            if let Some(merged) = character.quest_journal.merged_enpc(*class_id) {
+                map.insert(*class_id, merged);
+            }
         }
     }
     map
@@ -4241,7 +4244,7 @@ impl WorldManager {
         // CURRENT registrations now that this zone's populace is in the
         // bundle. NPCs not in this zone skip harmlessly (same lookup the
         // original broadcast uses). (Garlemald-Server #28, req 4.)
-        let active_enpcs: Vec<crate::actor::quest::QuestEnpc> = {
+        let mut active_enpcs: Vec<crate::actor::quest::QuestEnpc> = {
             let c = actor_handle.character.read().await;
             c.quest_journal
                 .slots
@@ -4250,6 +4253,9 @@ impl WorldManager {
                 .flat_map(|q| q.state.current.values().copied())
                 .collect()
         };
+        // One send per NPC: the broadcast merges every quest on it (#716).
+        let mut seen_classes = HashSet::new();
+        active_enpcs.retain(|e| seen_classes.insert(e.actor_class_id));
         //
         // NPCs this bundle spawned already carry that state; a second
         // SetEventStatus set + quest graphic for them is a duplicate in the

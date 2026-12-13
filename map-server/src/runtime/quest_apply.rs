@@ -6972,6 +6972,14 @@ pub(crate) async fn broadcast_quest_enpc_update(
     let Some(player_handle) = registry.get(player_id).await else {
         return;
     };
+    // Several quests can set one NPC: the client gets them merged (#716).
+    let enpc = player_handle
+        .character
+        .read()
+        .await
+        .quest_journal
+        .merged_enpc(enpc.actor_class_id)
+        .unwrap_or(enpc);
     let session_id = player_handle.session_id;
     if session_id == 0 {
         return;
@@ -7699,6 +7707,18 @@ async fn broadcast_quest_enpc_clear(
     let Some(player_handle) = registry.get(player_id).await else {
         return;
     };
+    // Another active quest still sets this NPC: show its state, not a
+    // blank one (#716).
+    let still_set = player_handle
+        .character
+        .read()
+        .await
+        .quest_journal
+        .merged_enpc(enpc.actor_class_id);
+    if let Some(merged) = still_set {
+        broadcast_quest_enpc_update(player_id, merged, registry, world).await;
+        return;
+    }
     let session_id = player_handle.session_id;
     if session_id == 0 {
         return;
