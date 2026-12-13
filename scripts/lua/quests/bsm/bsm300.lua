@@ -66,7 +66,10 @@ REWARD_EXP	= 3000;
 -- In front of Mimidoa on the forge balcony.
 LIMSA_ZONE = 230;
 MIMIDOA_SPOT = { -482.25, 44.5, 405.92, -2.35 };
-FERRY_DOCKS = { -838.0, 6.0, 238.0, 1.57 };
+-- The ferry captain's spot: the deck in front of the port doors, by Gert.
+-- The pier at (-838, 6, 238) is behind the closed doors, out of reach on
+-- foot (#671).
+FERRY_DOCKS = { -809.5, 8.0, 236.0, 1.57 };
 -- Nanawa Mines: the zone-in point and the rubble. The rubble spot stands on
 -- the floor in front of the rock wall; (86, 168, -1275) was inside the rock
 -- and out of reach of the 3-yalm push circle (#669).
