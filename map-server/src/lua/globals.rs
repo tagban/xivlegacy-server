@@ -181,6 +181,18 @@ pub fn install_globals(
         let f = lua.create_function(|_, ()| Ok(crate::gameplay::current().shard_trade_in_marks))?;
         globals.set("ShardTradeInMarks", f)?;
     }
+    // RaidLimitSeconds(minutes): a raid's time limit in seconds, its retail
+    // minutes scaled by [raids] time_limit_multiplier. The raid directors'
+    // on-screen countdown and the put-out clock (dungeon.lua) both use it.
+    {
+        let f = lua.create_function(|_, minutes: f64| {
+            Ok(crate::raids::limit_seconds(
+                minutes,
+                crate::raids::multiplier(),
+            ))
+        })?;
+        globals.set("RaidLimitSeconds", f)?;
+    }
 
     // GetGuildleveGamedata(id) — returns a plain table of fields.
     {

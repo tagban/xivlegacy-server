@@ -6363,4 +6363,106 @@ end
 
         let _ = std::fs::remove_dir_all(root);
     }
+
+    /// `[raids] time_limit_multiplier` (#710): at 2.0 the put-out clock
+    /// runs twice the raid's retail minutes.
+    #[test]
+    fn raid_clock_follows_the_time_limit_multiplier() {
+        let real = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let root = tmpdir();
+        std::fs::create_dir_all(root.join("content")).unwrap();
+        for f in [
+            "global.lua",
+            "modifiers.lua",
+            "dungeon.lua",
+            "dungeon_spawns.lua",
+        ] {
+            std::fs::copy(real.join(f), root.join(f)).unwrap();
+        }
+        let script_path = root.join("content/TestRaidMultiplier.lua");
+        std::fs::write(
+            &script_path,
+            r#"
+require ("global")
+require ("modifiers")
+require ("dungeon")
+RAID_GRACE = 0;
+function onCreate(player, contentArea, director)
+	if RaidLimitSeconds(30) ~= 3600 or RaidLimitSeconds(60) ~= 7200 then
+		error("RaidLimitSeconds " .. RaidLimitSeconds(30) .. " " .. RaidLimitSeconds(60));
+	end
+	startRaidClock(contentArea, "embers");
+	local left = raidClock[contentArea:GetId()].deadline - os.time();
+	if left < 3599 or left > 3600 then error("embers clock " .. left) end
+	startRaidClock(contentArea, "castrum");
+	left = raidClock[contentArea:GetId()].deadline - os.time();
+	if left < 7199 or left > 7200 then error("castrum clock " .. left) end
+end
+"#,
+        )
+        .unwrap();
+        let engine = LuaEngine::new(root.clone());
+        let _m = crate::raids::TestMultiplier::set(2.0);
+        let q = CommandQueue::new();
+        let r = engine.call_content_hook(
+            &script_path,
+            "onCreate",
+            sample_snapshot(),
+            sample_content_area(q.clone()),
+            sample_director(q),
+        );
+        assert!(r.error.is_none(), "{:?}", r.error);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Every timed raid director sends the client its countdown through
+    /// RaidLimitSeconds(TIME_LIMIT), and its TIME_LIMIT is the limit
+    /// dungeon.lua's put-out clock uses, so with any multiplier the
+    /// countdown and the put-out agree.
+    #[test]
+    fn raid_directors_countdown_matches_the_put_out_clock() {
+        let real = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let dungeon = std::fs::read_to_string(real.join("dungeon.lua")).unwrap();
+        let mut checked = 0;
+        let mut director: Option<String> = None;
+        for line in dungeon.lines() {
+            if let Some(rest) = line.split("director = \"").nth(1) {
+                director = rest.split('"').next().map(str::to_string);
+            }
+            let Some(rest) = line.trim_start().strip_prefix("limit = ") else {
+                continue;
+            };
+            let limit: u32 = rest.split(',').next().unwrap().trim().parse().unwrap();
+            let d = director.take().expect("a limit follows its director");
+            let src = std::fs::read_to_string(real.join(format!("directors/{d}.lua"))).unwrap();
+            let time_limit: u32 = src
+                .lines()
+                .find_map(|l| l.strip_prefix("TIME_LIMIT"))
+                .and_then(|l| l.split('=').nth(1))
+                .and_then(|l| l.split(';').next())
+                .map(|v| v.trim().parse().unwrap())
+                .unwrap_or_else(|| panic!("{d} has no TIME_LIMIT"));
+            assert_eq!(time_limit, limit, "{d}: TIME_LIMIT vs dungeon.lua limit");
+            assert!(
+                src.contains("now + RaidLimitSeconds(TIME_LIMIT)"),
+                "{d} sends its countdown without RaidLimitSeconds"
+            );
+            assert!(
+                !src.contains("TIME_LIMIT * 60"),
+                "{d} still scales TIME_LIMIT itself"
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 8, "the 8 GC and summoner raids");
+        // No other director counts down a TIME_LIMIT behind the multiplier's back.
+        for e in std::fs::read_dir(real.join("directors/InstanceRaid")).unwrap() {
+            let p = e.unwrap().path();
+            let src = std::fs::read_to_string(&p).unwrap();
+            assert!(
+                !src.contains("TIME_LIMIT * 60"),
+                "{} scales TIME_LIMIT itself",
+                p.display()
+            );
+        }
+    }
 }

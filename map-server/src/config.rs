@@ -40,6 +40,7 @@ pub struct Config {
     pub guild_marks: crate::gameplay::GuildMarksSection,
     pub anima: AnimaSection,
     pub atomos: crate::atomos::AtomosSection,
+    pub raids: crate::raids::RaidsSection,
 }
 
 #[derive(Debug, Clone, Deserialize)]
