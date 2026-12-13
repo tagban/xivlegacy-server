@@ -195,7 +195,7 @@ function onTalk(player, quest, npc, eventName)
 		end
 	elseif (seq == SEQ_070 and npcClassId == ENPC_WAEKBYRT) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent080");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 2);
+		-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_KRAKEN_REGISTER, 1);
 		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);

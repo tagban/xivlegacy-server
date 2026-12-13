@@ -157,7 +157,7 @@ function onTalk(player, quest, npc, eventName)
 	elseif (npcClassId == ENPC_HEREWARD and seq == SEQ_040) then
 		-- tan30050: Hereward and Lalatta, and payment.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent050");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 2);
+		-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:CompleteQuest(quest);

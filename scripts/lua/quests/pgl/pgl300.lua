@@ -239,7 +239,7 @@ function onTalk(player, quest, npc, eventName)
 		end
 	elseif (seq == SEQ_060 and npcClassId == ENPC_GAGARUNA) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent090");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 2);
+		-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:CompleteQuest(quest);
