@@ -22,7 +22,9 @@ that amount is an estimate.
 Sizha had no spawn or class script; she stands in Wineport by I'nairoh.
 The client script has no event for the strongbox, so it is an invisible
 spot at the camp's upper end that opens with the key (its place is an
-estimate), and the cragsmen are an open-world group by the encampment.
+estimate; it stands on the camp floor at (-700, 70.73, -1667), below the
+rock shelf, which can't be reached on foot), and the cragsmen are an
+open-world group by the encampment.
 
 Client script etc2l5: processEventStart (offer), processEventStartAfter
 (Sizha while you search), processEventClear (the reward). Journal steps

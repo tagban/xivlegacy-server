@@ -1780,7 +1780,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (29239, 1090613, 'etc2g4_glade_trigger', 150, '', 0, -48.0, 5.05, -512.0, 0.0, 0, 0, NULL),
 (29240, 1000571, 'etc2g4_courtly_knight', 145, '', 0, 2560.0, 175.51, 1320.0, 3.14, 0, 0, NULL),
 (29241, 1001805, 'etc2l5_sizha_epocan', 130, '', 0, 636.0, 54.41, -1156.0, -0.8, 0, 0, NULL),
-(29242, 1090614, 'etc2l5_strongbox_trigger', 135, '', 0, -700.0, 78.96, -1680.0, 0.0, 0, 0, NULL),
+(29242, 1090614, 'etc2l5_strongbox_trigger', 135, '', 0, -700.0, 70.73, -1667.0, 0.0, 0, 0, NULL),
 (29243, 1090615, 'etc200_cutters_cry_trigger', 173, '', 0, -710.0, 280.9, -2220.0, 0.0, 0, 0, NULL),
 (29350, 1000005, 'exc300_rostnsthal', 230, '', 0, -789.9, 9.15, 388.9, 1.57, 0, 0, NULL),
 (29351, 1090519, 'exc300_krakens_den_trigger', 230, '', 0, -414.5, 41.1, 439.0, 0.0, 0, 0, NULL),
