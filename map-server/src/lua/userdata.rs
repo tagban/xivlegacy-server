@@ -891,6 +891,19 @@ impl PlayerSnapshot {
 }
 
 #[derive(Debug, Clone)]
+/// The player's bag as the database has it when the client's reply resumes
+/// an event, keyed by actor id: `(item totals, (package, slot, item id))`.
+/// A `LuaPlayer` keeps the snapshot from the start of its event, so a script
+/// that changes the bag and then reads it again in the same event (two
+/// syntheses in one craft window) saw the old bag (#678). The resume sets an
+/// entry here for the slice it runs and clears it after; `GetItemPackage`
+/// answers from it when there is one.
+#[derive(Default)]
+pub struct FreshBags(pub std::collections::HashMap<u32, BagView>);
+
+/// `(item totals, (package, slot, item id) per occupied slot)`.
+pub type BagView = (Vec<(u32, i32)>, Vec<(u16, u16, u32)>);
+
 pub struct LuaPlayer {
     pub snapshot: PlayerSnapshot,
     pub queue: Arc<Mutex<CommandQueue>>,
@@ -2996,14 +3009,24 @@ impl UserData for LuaPlayer {
                 // answer locally — `gcseals.lua` and
                 // `PopulaceCompanyOfficer.lua` both chain
                 // `:GetItemPackage(99):HasItem(seal, cost)`.
+                // The bag as of this resume, when the event has changed it
+                // since it started (#678); else the event's snapshot.
+                let fresh = lua
+                    .app_data_ref::<FreshBags>()
+                    .and_then(|b| b.0.get(&this.snapshot.actor_id).cloned());
+                let (inventory, slots) = match fresh {
+                    Some((totals, slots)) => (totals, slots),
+                    None => (
+                        this.snapshot.inventory.clone(),
+                        this.snapshot.inventory_slots.clone(),
+                    ),
+                };
                 let pkg = LuaItemPackage {
                     owner_actor_id: this.snapshot.actor_id,
                     package_code: pkg_code,
                     queue: this.queue.clone(),
-                    inventory_snapshot: this.snapshot.inventory.clone(),
-                    slot_snapshot: this
-                        .snapshot
-                        .inventory_slots
+                    inventory_snapshot: inventory,
+                    slot_snapshot: slots
                         .iter()
                         .filter(|(pkg, _, _)| *pkg == pkg_code)
                         .map(|(_, slot, id)| (*slot, *id))

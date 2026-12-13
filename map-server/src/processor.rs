@@ -10875,10 +10875,29 @@ impl PacketProcessor {
             ),
             _ => None,
         };
+        // The bag as it is now: the event may have changed it since it
+        // started (a synthesis, then another in the same window: #678).
+        let bag = match (
+            self.db.item_totals(actor_id).await,
+            self.db.item_slots(actor_id).await,
+        ) {
+            (Ok(totals), Ok(slots)) => Some((totals, slots)),
+            (t, s) => {
+                tracing::warn!(
+                    player = actor_id,
+                    totals_err = t.err().map(|e| e.to_string()),
+                    slots_err = s.err().map(|e| e.to_string()),
+                    "EventUpdate: reading the bag failed; the event keeps its start-of-event bag",
+                );
+                None
+            }
+        };
         let resumed = self
             .lua
             .as_ref()
-            .and_then(|lua| lua.fire_player_event_and_drain(actor_id, &pkt.lua_params))
+            .and_then(|lua| {
+                lua.fire_player_event_and_drain_with_bag(actor_id, &pkt.lua_params, bag)
+            })
             .filter(|cmds| !cmds.is_empty());
         if let Some(cmds) = resumed {
             tracing::debug!(

@@ -1598,6 +1598,18 @@ impl LuaEngine {
         player_id: u32,
         params: &[common::luaparam::LuaParam],
     ) -> Option<Vec<LuaCommand>> {
+        self.fire_player_event_and_drain_with_bag(player_id, params, None)
+    }
+
+    /// As `fire_player_event_and_drain`, with the player's bag read fresh
+    /// for the resumed slice: `(item totals, (package, slot, item id))`.
+    /// `GetItemPackage` answers from it while the slice runs (#678).
+    pub fn fire_player_event_and_drain_with_bag(
+        &self,
+        player_id: u32,
+        params: &[common::luaparam::LuaParam],
+        bag: Option<userdata::BagView>,
+    ) -> Option<Vec<LuaCommand>> {
         let parked = self.scheduler.lock().ok().and_then(|mut s| {
             s.take_event(player_id).or_else(|| {
                 if player_id != 0 {
@@ -1623,7 +1635,18 @@ impl LuaEngine {
                 }
             }
         }
+        if let Some(bag) = bag {
+            if parked.lua.app_data_ref::<userdata::FreshBags>().is_none() {
+                parked.lua.set_app_data(userdata::FreshBags::default());
+            }
+            if let Some(mut bags) = parked.lua.app_data_mut::<userdata::FreshBags>() {
+                bags.0.insert(player_id, bag);
+            }
+        }
         let resume_result = parked.thread.resume::<MultiValue>(args);
+        if let Some(mut bags) = parked.lua.app_data_mut::<userdata::FreshBags>() {
+            bags.0.remove(&player_id);
+        }
         let parked_queue_ptr = format!("{:p}", std::sync::Arc::as_ptr(&parked.queue));
         let commands = CommandQueue::drain(&parked.queue);
         // DIAGNOSTIC (Garlemald-Server #46): show exactly which commands a
