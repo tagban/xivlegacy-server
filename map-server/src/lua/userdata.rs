@@ -2504,10 +2504,13 @@ impl UserData for LuaPlayer {
                 // Dropping it (the previous behaviour) shipped a packet
                 // with `function_name=delegateEvent` and an empty
                 // params block, and the client silently no-op'd it.
-                let args: Vec<super::command::LuaCommandArg> = varargs
+                let mut args: Vec<super::command::LuaCommandArg> = varargs
                     .iter()
                     .map(super::scheduler::value_to_command_arg)
                     .collect();
+                // A reward window asked for rows the quest doesn't have
+                // draws "-1 gil" or crashes the client (#654).
+                crate::quest_rewards::guard_reward_window(&name, &mut args);
                 push(
                     &this.queue,
                     LuaCommand::RunEventFunction {
