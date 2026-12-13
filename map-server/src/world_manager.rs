@@ -4336,7 +4336,8 @@ impl WorldManager {
         }
         if let Some(dest) = self.zone(destination_zone_id).await {
             let mut ob = crate::zone::outbox::AreaOutbox::new();
-            dest.write().await.core.add_actor(
+            let mut dest = dest.write().await;
+            dest.core.add_actor(
                 crate::zone::area::StoredActor {
                     actor_id,
                     kind: crate::zone::area::ActorKind::Player,
@@ -4346,6 +4347,12 @@ impl WorldManager {
                 },
                 &mut ob,
             );
+            // Walking in is always into the open zone. A player keeps the
+            // copy tag of a zone they warped out of mid-duty (`remove_actor`
+            // leaves it; a warp clears only its destination's), and a stale
+            // tag here pairs them with that copy's actors only: the zone's
+            // own NPCs and monsters never stream (#705).
+            dest.core.set_instance(actor_id, 0);
         }
 
         // Update session bookkeeping. Clear the merged-zone latch;
@@ -4500,16 +4507,21 @@ impl WorldManager {
         // Add a projection of the player into the merged zone too. The
         // game loop then broadcasts to the merged zone's grid as well.
         let mut ob = crate::zone::outbox::AreaOutbox::new();
-        merged.write().await.core.add_actor(
-            crate::zone::area::StoredActor {
-                actor_id,
-                kind: crate::zone::area::ActorKind::Player,
-                position,
-                grid: (0, 0),
-                is_alive: true,
-            },
-            &mut ob,
-        );
+        {
+            let mut merged = merged.write().await;
+            merged.core.add_actor(
+                crate::zone::area::StoredActor {
+                    actor_id,
+                    kind: crate::zone::area::ActorKind::Player,
+                    position,
+                    grid: (0, 0),
+                    is_alive: true,
+                },
+                &mut ob,
+            );
+            // Open-zone projection, same as `do_seamless_zone_change` (#705).
+            merged.core.set_instance(actor_id, 0);
+        }
         // Record the merge so `seamless_check` doesn't re-fire it every
         // position tick (C# `player.zone2` / the `zoneId2 != 0` guard).
         {
@@ -5436,6 +5448,95 @@ mod tests {
             .seamless_check(100, 42, Vector3::new(0.0, 0.0, 0.0))
             .await;
         assert_eq!(result, SeamlessResult::InsideZoneOne);
+    }
+
+    /// Zone 2 as a player left it by warping out of a duty there: their
+    /// row is gone but their copy tag stays (`remove_actor` keeps a
+    /// player's tag), beside one open-zone NPC at (100, 100).
+    async fn zone_left_mid_duty(wm: &WorldManager, player: u32, npc: u32) {
+        let zone = wm.zone(2).await.unwrap();
+        let mut z = zone.write().await;
+        let mut ob = crate::zone::outbox::AreaOutbox::new();
+        for (id, kind, x) in [
+            (npc, crate::zone::area::ActorKind::Npc, 100.0),
+            (player, crate::zone::area::ActorKind::Player, 300.0),
+        ] {
+            z.core.add_actor(
+                crate::zone::area::StoredActor {
+                    actor_id: id,
+                    kind,
+                    position: Vector3::new(x, 0.0, 100.0),
+                    grid: (0, 0),
+                    is_alive: true,
+                },
+                &mut ob,
+            );
+        }
+        z.core.set_instance(player, 7);
+        z.core.remove_actor(player, &mut ob);
+        assert_eq!(z.core.instance_of(player), 7, "the tag outlives the row");
+    }
+
+    /// Walking back into a zone you warped out of mid-duty puts you in
+    /// the open zone, where its own NPCs are in range (#705: Gcg701 in
+    /// the North Shroud, Return, then the road back in streamed nothing).
+    #[tokio::test]
+    async fn seamless_zone_change_drops_a_stale_copy_tag() {
+        let wm = WorldManager::new();
+        wm.register_zone(mk_zone(1, "central_shroud", 103)).await;
+        wm.register_zone(mk_zone(2, "north_shroud", 103)).await;
+        let mut s = Session::new(42);
+        s.current_zone_id = 1;
+        wm.upsert_session(s).await;
+        zone_left_mid_duty(&wm, 100, 0x4400_0001).await;
+
+        wm.do_seamless_zone_change(100, 42, 2, Vector3::new(100.0, 0.0, 104.0))
+            .await
+            .unwrap();
+
+        let zone = wm.zone(2).await.unwrap();
+        let z = zone.read().await;
+        assert_eq!(z.core.instance_of(100), 0);
+        let near: Vec<u32> = z
+            .core
+            .actors_around(100, 50.0)
+            .iter()
+            .map(|a| a.actor_id)
+            .collect();
+        assert!(
+            near.contains(&0x4400_0001),
+            "the zone's NPC is in range: {near:?}"
+        );
+    }
+
+    /// The same for the merged-zone projection on the strip.
+    #[tokio::test]
+    async fn merge_zones_drops_a_stale_copy_tag() {
+        let wm = WorldManager::new();
+        wm.register_zone(mk_zone(1, "central_shroud", 103)).await;
+        wm.register_zone(mk_zone(2, "north_shroud", 103)).await;
+        let mut s = Session::new(42);
+        s.current_zone_id = 1;
+        wm.upsert_session(s).await;
+        zone_left_mid_duty(&wm, 100, 0x4400_0001).await;
+
+        wm.merge_zones(100, 42, 2, Vector3::new(100.0, 0.0, 104.0))
+            .await
+            .unwrap();
+
+        let zone = wm.zone(2).await.unwrap();
+        let z = zone.read().await;
+        assert_eq!(z.core.instance_of(100), 0);
+        let near: Vec<u32> = z
+            .core
+            .actors_around(100, 50.0)
+            .iter()
+            .map(|a| a.actor_id)
+            .collect();
+        assert!(
+            near.contains(&0x4400_0001),
+            "the zone's NPC is in range: {near:?}"
+        );
     }
 
     #[tokio::test]
