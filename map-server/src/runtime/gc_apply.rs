@@ -124,25 +124,50 @@ pub async fn apply_set_gc_rank(
     tracing::info!(player = player_id, gc, rank, "SetGCRank applied");
 }
 
-pub async fn apply_add_seals(db: &Database, player_id: u32, gc: u8, amount: i32) {
+pub async fn apply_add_seals(
+    registry: &ActorRegistry,
+    db: &Database,
+    world: &WorldManager,
+    player_id: u32,
+    gc: u8,
+    amount: i32,
+) {
     if !crate::actor::gc::is_valid_gc(gc) {
         tracing::debug!(player = player_id, gc, "AddSeals: invalid gc id");
         return;
     }
     match db.add_seals(player_id, gc, amount).await {
-        Ok(total) => tracing::info!(
-            player = player_id,
-            gc,
-            delta = amount,
-            total,
-            "AddSeals applied",
-        ),
+        Ok(total) => {
+            tracing::info!(
+                player = player_id,
+                gc,
+                delta = amount,
+                total,
+                "AddSeals applied",
+            );
+            send_seal_update(registry, db, world, player_id, gc).await;
+        }
         Err(e) => tracing::warn!(
             player = player_id,
             gc,
             err = %e,
             "AddSeals: DB persist failed",
         ),
+    }
+}
+
+/// Push `gc`'s seal stack to the client so its own count (the officer's
+/// "You currently possess" line) follows the DB.
+async fn send_seal_update(
+    registry: &ActorRegistry,
+    db: &Database,
+    world: &WorldManager,
+    player_id: u32,
+    gc: u8,
+) {
+    if let Some(seal_id) = crate::actor::gc::seal_item_id(gc) {
+        crate::runtime::quest_apply::send_currency_update(player_id, seal_id, registry, world, db)
+            .await;
     }
 }
 
@@ -294,6 +319,7 @@ pub async fn apply_promote_gc(
         );
     }
     emit_grand_company_packet(&handle, world).await;
+    send_seal_update(registry, db, world, player_id, gc).await;
     // Rank-up animation broadcast — `eventDoRankUp` plays the
     // promotion fanfare on the promoting client itself, but
     // nearby players never hear / see it because `callClientFunction`

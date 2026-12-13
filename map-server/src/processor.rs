@@ -6722,7 +6722,15 @@ impl PacketProcessor {
     }
 
     async fn apply_add_seals(&self, player_id: u32, gc: u8, amount: i32) {
-        crate::runtime::gc_apply::apply_add_seals(&self.db, player_id, gc, amount).await;
+        crate::runtime::gc_apply::apply_add_seals(
+            &self.registry,
+            &self.db,
+            &self.world,
+            player_id,
+            gc,
+            amount,
+        )
+        .await;
     }
 
     async fn apply_promote_gc(&self, player_id: u32, gc: u8) {

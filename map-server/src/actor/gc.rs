@@ -141,26 +141,35 @@ pub fn next_rank(current: u8) -> Option<u8> {
     })
 }
 
-/// Per-rank seal cost to advance to the next rank. Values mirror the
-/// retail Maelstrom NPC dialogue lines in
-/// `mirke-menagerie-context.md` ("a promotion from Storm Private Third
-/// Class to Storm Private Second Class will cost you 100 seals" at
-/// rank 11 → 13; the next-rank quote of 2,500 seals at rank 13 → 15;
-/// 25,000 at the upper Sergeant tier). The Recruit → Private Third
-/// Class hop is gated at 100 seals to match the same in-game
-/// conversation. Returns `0` for ranks at or past the 1.23b cap, and
+/// Per-rank seal cost to advance to the next rank, as the 1.23b client
+/// quotes it. The officer's promotion window (`eventTalkJoined` →
+/// `eventRankUpChoice`) looks the price up in the client's own `gcRank`
+/// sheet, keyed by the current rank the script passes, and shows it in
+/// text 30-32 ("after you've paid the sum of N Flame Seals") and the
+/// "Hand over N company seals?" prompt (text 70, sheet 6797). That is
+/// what the player agrees to pay, so the server charges the same.
+///
+/// Read off the window in the client (Immortal Flames, 2026-12-13):
+/// 11 → 1,000, 13 → 1,500, 15 → 2,000, 17 → 2,500, 21 → 3,000,
+/// 23 → 3,500, 25 → 4,000. The client never shows a price at Recruit
+/// (no promotion menu) or at 27 (the officer only offers Gc?702, which
+/// promotes to 31 itself); those two keep the +500 step and the old
+/// Recruit price. Returns `0` for ranks at or past the 1.23b cap, and
 /// for unknown rank codes.
+///
+/// The earlier table (100 at 11, 1,000 at 13, ...) came from a retail
+/// dialogue note that predates 1.23b and disagreed with itself.
 pub fn gc_promotion_cost(current: u8) -> i32 {
     match current {
         RANK_RECRUIT => 100,
-        11 => 100,
-        13 => 1_000,
-        15 => 1_500,
+        11 => 1_000,
+        13 => 1_500,
+        15 => 2_000,
         17 => 2_500,
-        21 => 5_000,
-        23 => 10_000,
-        25 => 15_000,
-        27 => 25_000,
+        21 => 3_000,
+        23 => 3_500,
+        25 => 4_000,
+        27 => 4_500,
         _ => 0,
     }
 }
@@ -296,14 +305,21 @@ mod tests {
     }
 
     #[test]
-    fn promotion_cost_table_matches_dialogue_anchors() {
-        // The Recruit → Private Third Class hop is the cheapest
-        // (100 seals — Storm Lieutenant Guincum dialogue).
+    fn promotion_cost_table_matches_client_window() {
+        // Recruit has no promotion window; keeps the old price.
         assert_eq!(gc_promotion_cost(RANK_RECRUIT), 100);
-        // Storm Lieutenant Guincum: "from Private Third Class to
-        // Private Second Class will cost you 100 seals" (mirke
-        // line 16389).
-        assert_eq!(gc_promotion_cost(11), 100);
+        // The prices the 1.23b officer window quotes.
+        for (rank, cost) in [
+            (11, 1_000),
+            (13, 1_500),
+            (15, 2_000),
+            (17, 2_500),
+            (21, 3_000),
+            (23, 3_500),
+            (25, 4_000),
+        ] {
+            assert_eq!(gc_promotion_cost(rank), cost, "rank {rank}");
+        }
         // Past-cap and unknown ranks → 0.
         assert_eq!(gc_promotion_cost(31), 0);
         assert_eq!(gc_promotion_cost(0), 0);
