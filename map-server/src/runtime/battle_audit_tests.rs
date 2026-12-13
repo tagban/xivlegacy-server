@@ -620,8 +620,16 @@ async fn audit_command(
     let mut recast_ok = true;
     let mut last = Outcome::default();
     // Misses / resists / sub-1.0 status chances are random: press up to
-    // 12 times and take the best of them.
-    for _ in 0..12 {
+    // 12 times and take the best of them. A rolled status only rolls on a
+    // press that lands, so it can land on as few as ~40% of presses
+    // (Shoulder Tackle: 0.75 or 0.50 by enmity, times the hit), and 12
+    // presses missed it about once in 500 runs (#687). When the status is
+    // the only thing still missing, keep pressing up to 48 times: 0.6^48
+    // is ~2e-11. It must still land and expire.
+    for press in 0..48 {
+        if press >= 12 && !(wants_status && !saw_status && errors.is_empty()) {
+            break;
+        }
         // The audit asks whether a command fires, so meet the gates the
         // behavior tests cover: the proc it needs and a shield.
         if cmd.proc_requirement != 0 {
