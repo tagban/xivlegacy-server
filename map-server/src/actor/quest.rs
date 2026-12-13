@@ -376,6 +376,40 @@ impl QuestEnpc {
             || self.is_emote_enabled != other.is_emote_enabled
             || self.is_push_enabled != other.is_push_enabled
     }
+
+    /// One NPC's state when several quests set it: every enable any quest
+    /// turned on stays on, and the marker is the most urgent one (#716).
+    /// Sent one quest at a time, the last quest's state won: Gcg104's
+    /// plain talk on Fulke wiped Gcg701's salute emote.
+    pub fn merged_with(&self, other: &Self) -> Self {
+        let quest_flag_type =
+            if marker_rank(other.quest_flag_type) > marker_rank(self.quest_flag_type) {
+                other.quest_flag_type
+            } else {
+                self.quest_flag_type
+            };
+        Self {
+            actor_class_id: self.actor_class_id,
+            quest_flag_type,
+            is_spawned: self.is_spawned || other.is_spawned,
+            is_talk_enabled: self.is_talk_enabled || other.is_talk_enabled,
+            is_emote_enabled: self.is_emote_enabled || other.is_emote_enabled,
+            is_push_enabled: self.is_push_enabled || other.is_push_enabled,
+        }
+    }
+}
+
+/// How urgent a quest marker is (`QFLAG_*` in quest.lua): reward, talk,
+/// push, map only, hidden, off.
+const fn marker_rank(flag: u8) -> u8 {
+    match flag {
+        4 => 5,
+        2 => 4,
+        3 => 3,
+        5 => 2,
+        1 => 1,
+        _ => 0,
+    }
 }
 
 /// Tracks which ENPCs the current quest sequence has "activated". The
@@ -669,6 +703,18 @@ impl QuestJournal {
         Self::default()
     }
 
+    /// The state an NPC shows this player: every active quest's entry
+    /// for its class merged (`QuestEnpc::merged_with`), `None` when no
+    /// active quest sets it (#716).
+    pub fn merged_enpc(&self, actor_class_id: u32) -> Option<QuestEnpc> {
+        self.slots
+            .iter()
+            .flatten()
+            .filter_map(|q| q.state.current.get(&actor_class_id))
+            .copied()
+            .reduce(|a, b| a.merged_with(&b))
+    }
+
     pub fn get_free_slot(&self) -> Option<usize> {
         self.slots.iter().position(|s| s.is_none())
     }
@@ -820,6 +866,50 @@ impl GuildleveJournal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two quests on one NPC (#716): Gcg701 wants Fulke's salute emote and
+    /// the reward marker, Gcg104 a plain talk. The player sees both: the
+    /// emote stays on, the reward marker shows, and the quest that leaves
+    /// gives the NPC back to the other one.
+    #[test]
+    fn two_quests_on_one_npc_merge() {
+        const FULKE: u32 = 1_500_200;
+        let mut journal = QuestJournal::new();
+        let mut salute = Quest::new(quest_actor_id(111_628), "gc701");
+        salute
+            .state
+            .add_enpc(QuestEnpc::new(FULKE, 4, true, true, true, false));
+        let mut story = Quest::new(quest_actor_id(111_630), "gc104");
+        story
+            .state
+            .add_enpc(QuestEnpc::new(FULKE, 0, true, true, false, false));
+        journal.add(salute);
+        journal.add(story);
+
+        let m = journal.merged_enpc(FULKE).unwrap();
+        assert!(m.is_emote_enabled && m.is_talk_enabled && !m.is_push_enabled);
+        assert_eq!(m.quest_flag_type, 4);
+        assert!(journal.merged_enpc(1).is_none(), "no quest sets class 1");
+        // An NPC only one quest sets shows exactly that quest's state.
+        const KAN_E: u32 = 1_000_668;
+        let only = QuestEnpc::new(KAN_E, 2, true, true, false, true);
+        journal.slots[1].as_mut().unwrap().state.add_enpc(only);
+        assert_eq!(journal.merged_enpc(KAN_E), Some(only));
+
+        // Gcg701 done: only Gcg104's talk is left.
+        journal.slots[0] = None;
+        let m = journal.merged_enpc(FULKE).unwrap();
+        assert!(m.is_talk_enabled && !m.is_emote_enabled);
+        assert_eq!(m.quest_flag_type, 0);
+    }
+
+    #[test]
+    fn a_reward_marker_outranks_talk_and_push() {
+        let e = |f| QuestEnpc::new(7, f, true, false, false, false);
+        assert_eq!(e(2).merged_with(&e(4)).quest_flag_type, 4);
+        assert_eq!(e(3).merged_with(&e(2)).quest_flag_type, 2);
+        assert_eq!(e(0).merged_with(&e(1)).quest_flag_type, 1);
+    }
 
     #[test]
     fn quest_actor_id_roundtrip() {
