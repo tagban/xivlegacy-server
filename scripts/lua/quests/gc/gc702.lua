@@ -111,6 +111,10 @@ function onTalk(player, quest, npc)
 	if (sequence == SEQ_ACCEPT) then
 		if (not mayTakeQuest(player)) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEventHint");
+			-- the hint takes the officer's talk: offer the promotion menu after it
+			if (GetSwornGC(player) == n.company) then
+				GCOfficerPromotionTalk(player, n.company);
+			end
 		else
 			local accepted = callClientFunction(player, "delegateEvent", player, quest, "processEventStart");
 			if (accepted == 1) then

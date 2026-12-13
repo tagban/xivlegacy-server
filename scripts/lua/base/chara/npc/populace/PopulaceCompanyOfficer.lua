@@ -59,7 +59,7 @@ function onEventStarted(player, npc, triggerName)
     local sworn = GetSwornGC(player);
 
     if sworn == npcGC then
-        talkJoined(player, npcGC);
+        GCOfficerPromotionTalk(player, npcGC);
     elseif sworn ~= 0 then
         callClientFunction(player, "eventTalkExclusive");
     elseif IsGCRecruit(player, npcGC) then
@@ -73,45 +73,4 @@ function onEventStarted(player, npc, triggerName)
     end
     callClientFunction(player, "eventTalkStepBreak");
     player:EndEvent();
-end
-
--- A member of this officer's company: the promotion menu.
-function talkJoined(player, playerGC)
-    playerGCSeal = 1000200 + playerGC;
-    -- Pull the player's current rank from the snapshot rather than
-    -- the upstream Meteor hardcode. `playerGCRanks[playerGC]` resolves
-    -- to the right per-GC rank field so the same script works for
-    -- Maelstrom / Twin Adder / Immortal Flames officers.
-    local playerGCRanks = { player.gcRankLimsa, player.gcRankGridania, player.gcRankUldah };
-    playerCurrentRank = playerGCRanks[playerGC] or 0;
-    playerNextRank = GetNextGCRank(playerCurrentRank);
-    playerRankUpCost = GetGCPromotionCost(playerCurrentRank);
-    currentRankCap = 31; -- Second Lieutenant (1.23b cap)
-
-    if playerNextRank ~= 0 and playerCurrentRank < currentRankCap then
-        if player:GetItemPackage(INVENTORY_CURRENCY):HasItem(playerGCSeal, playerRankUpCost) then
-            -- Show Promotion window, allow paying
-            local choice = callClientFunction(player, "eventTalkJoined", playerCurrentRank, playerNextRank, true, true);
-
-            -- If promotion accepted
-            if choice == 1 then
-                callClientFunction(player, "eventDoRankUp", playerNextRank, playerNextRank);
-                -- Apply the promotion server-side: spend the seal
-                -- cost and bump the per-GC rank atomically. The
-                -- processor re-validates every precondition
-                -- (enrollment, cap, balance) so a desynced
-                -- script-side check can't promote past what the
-                -- player actually qualifies for.
-                player:PromoteGC(playerGC);
-            end
-
-        else
-            -- Show Promotion window, show dialog you can't afford promotion
-            callClientFunction(player, "eventTalkJoined", playerCurrentRank, playerNextRank, false, true);
-        end
-    else
-        callClientFunction(player, "eventTalkJoined", playerCurrentRank, playerNextRank);
-    end
-
-    callClientFunction(player, "eventTalkJoinedOnly");
 end
