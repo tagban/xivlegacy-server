@@ -3135,6 +3135,160 @@ mod tests {
             .any(|c| matches!(c, LuaCommand::EndEvent { .. }))
     }
 
+    /// Talk to an Adventurers' Guild receptionist (#665): her own script
+    /// runs Getting Started (trl0start.lua) and answers the client's
+    /// counter question with `replies`.
+    fn talk_to_receptionist(
+        script: &str,
+        zone_name: &str,
+        class_id: u32,
+        static_actors: &[(&str, u32)],
+        replies: &[Vec<common::luaparam::LuaParam>],
+    ) -> Vec<Vec<LuaCommand>> {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        for (name, id) in static_actors {
+            engine.catalogs().register_static_actor(*name, *id);
+        }
+        let npc_spec = LuaNpcSpec {
+            actor_id: 0x4578_0013,
+            name: "receptionist".to_string(),
+            class_name: "PopulaceStandard".to_string(),
+            class_path: "/Chara/Npc/Populace/PopulaceStandard".to_string(),
+            unique_id: script.to_string(),
+            zone_id: 175,
+            zone_name: zone_name.to_string(),
+            state: 0,
+            pos: (-74.9, 195.45, 81.1),
+            rotation: 0.0,
+            actor_class_id: class_id,
+            quest_graphic: 0,
+        };
+        let snapshot = userdata::PlayerSnapshot {
+            actor_id: 42,
+            zone_id: 175,
+            ..Default::default()
+        };
+        let started = engine.call_npc_on_event_started(
+            &root.join(format!("unique/{zone_name}/PopulaceStandard/{script}.lua")),
+            snapshot,
+            npc_spec,
+            "talkDefault".to_string(),
+            1,
+            Vec::new(),
+        );
+        assert!(started.error.is_none(), "{:?}", started.error);
+        let mut steps = vec![started.commands];
+        for reply in replies {
+            steps.push(
+                engine
+                    .fire_player_event_and_drain(42, reply)
+                    .expect("the receptionist waits on the client"),
+            );
+        }
+        steps
+    }
+
+    /// The `delegateEvent` target names (the client function, arg 2) in order.
+    fn delegated(steps: &[Vec<LuaCommand>]) -> Vec<String> {
+        steps
+            .iter()
+            .flatten()
+            .filter_map(|c| match c {
+                LuaCommand::RunEventFunction {
+                    function_name,
+                    args,
+                    ..
+                } if function_name == "delegateEvent" => match args.get(2) {
+                    Some(LuaCommandArg::String(s)) => Some(s.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    const TRL0U1: u32 = 2_700_193_342;
+    const TRL0L1: u32 = 2_700_193_340;
+    const TRL0G1: u32 = 2_700_193_341;
+
+    #[test]
+    fn momodi_runs_getting_started_and_plays_the_leve_guide() {
+        use common::luaparam::LuaParam;
+        let steps = talk_to_receptionist(
+            "momodi",
+            "wil0Town01",
+            1_000_841,
+            &[("Trl0u1", TRL0U1), ("DftWil", 0xA0F0_0001)],
+            &[vec![LuaParam::Int32(1)], vec![]],
+        );
+        assert_eq!(
+            delegated(&steps),
+            ["processEventMomodiStart", "processEvent235"]
+        );
+        // The quest argument is the Trl0u1 static actor.
+        let args = client_call(&steps[0], "delegateEvent").unwrap();
+        assert!(
+            matches!(args.get(1), Some(LuaCommandArg::ActorId(TRL0U1))),
+            "{args:?}"
+        );
+        assert!(ended(steps.last().unwrap()));
+    }
+
+    #[test]
+    fn baderon_and_miounne_play_the_retainer_guide() {
+        use common::luaparam::LuaParam;
+        let steps = talk_to_receptionist(
+            "baderon",
+            "sea0Town01",
+            1_000_137,
+            &[("Trl0l1", TRL0L1)],
+            &[vec![LuaParam::Int32(2)], vec![]],
+        );
+        assert_eq!(
+            delegated(&steps),
+            ["processEventBaderonStart", "processEvent650"]
+        );
+        let steps = talk_to_receptionist(
+            "miounne",
+            "fst0Town01",
+            1_000_230,
+            &[("Trl0g1", TRL0G1)],
+            &[vec![LuaParam::Int32(2)], vec![]],
+        );
+        assert_eq!(
+            delegated(&steps),
+            ["processEventMiounneStart", "processEvent230"]
+        );
+    }
+
+    #[test]
+    fn no_thanks_ends_the_talk() {
+        use common::luaparam::LuaParam;
+        let steps = talk_to_receptionist(
+            "momodi",
+            "wil0Town01",
+            1_000_841,
+            &[("Trl0u1", TRL0U1)],
+            &[vec![LuaParam::Int32(3)]],
+        );
+        assert_eq!(delegated(&steps), ["processEventMomodiStart"]);
+        assert!(ended(&steps[1]));
+    }
+
+    #[test]
+    fn without_the_static_actor_the_default_line_plays() {
+        let steps = talk_to_receptionist(
+            "momodi",
+            "wil0Town01",
+            1_000_841,
+            &[("DftWil", 0xA0F0_0001)],
+            &[vec![]],
+        );
+        assert_eq!(delegated(&steps), ["defaultTalkWithMomodi_001"]);
+        assert!(ended(steps.last().unwrap()));
+    }
+
     #[test]
     fn airship_counter_sells_a_flight_to_another_city() {
         use common::luaparam::LuaParam;

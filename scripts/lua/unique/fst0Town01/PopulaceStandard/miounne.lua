@@ -1,7 +1,7 @@
 require ("global")
+require ("trl0start")
 
+-- Getting Started (#665): the guild counters guide; see trl0start.lua.
 function onEventStarted(player, npc)
-    defaultFst = GetStaticActor("DftFst");
-	callClientFunction(player, "delegateEvent", player, defaultFst, "defaultTalkWithMiounne_001", nil, nil, nil);
-	player:EndEvent();
+	trl0StartTalk(player, npc);
 end

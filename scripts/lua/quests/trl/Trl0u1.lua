@@ -1,4 +1,5 @@
 require ("global")
+require ("trl0start")
 
 --[[
 
@@ -9,19 +10,12 @@ Code:	Trl0u1
 Id:		110142
 
 Enables the "Getting Started" option on Momodi.
-* NOTE: This quest is active for all players at all times.
+* NOTE: This quest is active for all players at all times. The receptionist's
+  own talk script runs it (trl0start.lua, #665).
 ]]
 
 function onTalk(player, quest, npc, eventName)
-	local choice = callClientFunction(player, "delegateEvent", player, quest, "processEventMomodiStart");	
-	
-	if (choice == 1) then
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent235");
-	elseif (choice == 2) then
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent240");
-	end
-	
-	player:EndEvent();
+	trl0StartTalk(player, npc, quest);
 end
 
 function IsQuestENPC(player, quest, npc)
