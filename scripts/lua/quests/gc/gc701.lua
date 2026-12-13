@@ -144,6 +144,10 @@ function onTalk(player, quest, npc)
 		if (sequence == SEQ_ACCEPT) then
 			if (not mayTakeQuest(player)) then
 				event(player, quest, "hint");
+				-- the hint takes the officer's talk: offer the promotion menu after it
+				if (GetSwornGC(player) == n.company) then
+					GCOfficerPromotionTalk(player, n.company);
+				end
 			elseif (event(player, quest, "offer") == 1) then
 				player:AcceptQuest(quest, true);
 			end
