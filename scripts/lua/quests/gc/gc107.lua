@@ -93,7 +93,7 @@ ARCHONS = {
 };
 
 -- Places
-LOTUS_STAND				= {206, -338.5, 6.82, -1701.0, -1.57};
+LOTUS_STAND				= {206, -344.0, 6.82, -1703.0, -1.57};
 
 -- Facing van Darnus: Disciples of War or Magic at level 45, as Cid tells
 -- it. The server has no party state for scripts yet, so only the level and
