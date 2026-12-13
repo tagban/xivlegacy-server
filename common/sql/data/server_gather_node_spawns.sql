@@ -1,6 +1,9 @@
 -- server_gather_node_spawns: game data, 288 rows. Reloaded whole when this file changes.
 -- 9180-9182: quest-only mining points for Min200 (our own rows, not retail; see server_gather_node_quests).
 -- Rows 9120-9122 are quest-only gathering points of our own (not retail): Hrv300's pine branch and nut, Hrv306's yarzon dung.
+-- Fishing points stand where the player can stand: the client offers a point's push circle only at about the point's own
+--   height, so a point down on the water under a cliff is never offered. 208, 210, 211, 214, 239, 348, 353 and 354 were
+--   moved up onto the edge above the water (#683).
 -- 9140: quest-only point for Fsh200's pixie remora (our own row, not retail; see server_gather_node_quests).
 --   It stands on the Cedarwood cliff edge above the water (the closest the player can get, 767.6, 41.4, 11.3): the client offers a point's push circle only at the point's own height, and at 762, 2.03, 2 down on the sea it was never offered (#681).
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
@@ -114,13 +117,13 @@ INSERT INTO `server_gather_node_spawns` (`id`, `actorClassId`, `uniqueId`, `zone
 (205, 1200054, 'log_the_fields_of_glory_1', 145, '', 0, 1532.33, 209.88, 812.6, -2.53, 2035, 22003),
 (206, 1200054, 'log_the_fields_of_glory_2', 145, '', 0, 1449.1, 209.79, 786.36, 1.92, 2035, 22003),
 (207, 1200054, 'log_the_fields_of_glory_3', 145, '', 0, 1450.93, 210.65, 744.3, 1.13, 2035, 22003),
-(208, 1200056, 'fish_bearded_rock_1', 128, '', 0, -213.67, 0.51, 19.27, -1.35, 2036, 22004),
+(208, 1200056, 'fish_bearded_rock_1', 128, '', 0, -206.37, 43.6, 1.59, -1.35, 2036, 22004),
 (209, 1200056, 'fish_skull_valley_1', 129, '', 0, -1370.0, 0.92, -600.0, 0.0, 2037, 22004),
-(210, 1200056, 'fish_bald_knoll_1', 129, '', 0, -2027.47, 1.91, -1204.68, 1.57, 2038, 22004),
-(211, 1200056, 'fish_bloodshore_1', 130, '', 0, 1303.3, 1.5, -890.4, 1.36, 2039, 22004),
+(210, 1200056, 'fish_bald_knoll_1', 129, '', 0, -2030.0, 38.8, -1185.69, 1.57, 2038, 22004),
+(211, 1200056, 'fish_bloodshore_1', 130, '', 0, 1295.5, 43.4, -895.03, 1.36, 2039, 22004),
 (212, 1200056, 'fish_iron_lake_1', 135, '', 0, -64.0, 62.85, -1949.9, 0.6, 2040, 22004),
 (213, 1200056, 'fish_iron_lake_2', 135, '', 0, -22.5, 63.75, -1942.6, 0.68, 2040, 22004),
-(214, 1200056, 'fish_cedarwood_1', 128, '', 0, 772.0, 2.03, 9.0, 1.52, 2041, 22004),
+(214, 1200056, 'fish_cedarwood_1', 128, '', 0, 769.13, 41.7, 12.62, 1.52, 2041, 22004),
 (215, 1200056, 'fish_limsa_lominsa_1', 230, '', 0, -640.0, 1.0, 405.0, -0.79, 2042, 22004),
 (216, 1200056, 'fish_limsa_lominsa_2', 230, '', 0, -586.0, 0.26, 375.0, 1.57, 2042, 22004),
 (217, 1200056, 'fish_mistbeard_cove_1', 131, '', 0, -2245.0, 31.61, -1594.0, -0.79, 2043, 22004),
@@ -145,7 +148,7 @@ INSERT INTO `server_gather_node_spawns` (`id`, `actorClassId`, `uniqueId`, `zone
 (236, 1200056, 'fish_halatali_1', 171, '', 0, 1679.0, 258.56, -253.0, -1.57, 2057, 22004),
 (237, 1200056, 'fish_halatali_2', 171, '', 0, 1719.0, 258.4, -181.0, 1.57, 2057, 22004),
 (238, 1200056, 'fish_nophica_s_wells_1', 172, '', 0, -834.6, 90.4, 324.3, 2.6, 2058, 22004),
-(239, 1200056, 'fish_nophica_s_wells_2', 172, '', 0, -1019.3, 90.4, 321.6, -1.91, 2058, 22004),
+(239, 1200056, 'fish_nophica_s_wells_2', 172, '', 0, -1018.87, 101.8, 321.2, -1.91, 2058, 22004),
 (240, 1200056, 'fish_ul_dah_1', 209, '', 0, -177.44, 229.0, 236.03, 2.36, 2059, 22004),
 (241, 1200056, 'fish_the_fields_of_glory_1', 145, '', 0, 1124.78, 217.36, 1447.55, 1.57, 2061, 22004),
 (242, 1200056, 'fish_the_fields_of_glory_2', 145, '', 0, 2088.78, 122.57, 243.55, 1.57, 2061, 22004),
@@ -254,13 +257,13 @@ INSERT INTO `server_gather_node_spawns` (`id`, `actorClassId`, `uniqueId`, `zone
 (345, 1200054, 'harvest_the_fields_of_glory_3', 145, '', 0, 1537.87, 205.29, 708.18, -0.56, 2096, 22003),
 (346, 1200056, 'spearfish_bearded_rock_1', 128, '', 0, -46.03, 1.9, 216.53, 1.57, 2097, 22004),
 (347, 1200056, 'spearfish_bearded_rock_2', 128, '', 0, -302.03, 1.66, -87.47, 1.57, 2097, 22004),
-(348, 1200056, 'spearfish_skull_valley_1', 129, '', 0, -1059.88, 0.31, -596.79, 1.57, 2098, 22004),
+(348, 1200056, 'spearfish_skull_valley_1', 129, '', 0, -1038.9, 43.6, -577.22, 1.57, 2098, 22004),
 (349, 1200056, 'spearfish_bloodshore_1', 130, '', 0, 1263.29, 0.24, -824.69, 1.57, 2099, 22004),
 (350, 1200056, 'spearfish_bloodshore_2', 130, '', 0, 1263.29, 0.23, -768.69, 1.57, 2099, 22004),
 (351, 1200056, 'spearfish_iron_lake_1', 135, '', 0, -40.5, 63.95, -1951.6, 1.57, 2100, 22004),
 (352, 1200056, 'spearfish_iron_lake_2', 135, '', 0, -31.5, 63.41, -1924.6, -0.79, 2100, 22004),
-(353, 1200056, 'spearfish_cedarwood_1', 128, '', 0, 778.47, 1.57, 54.8, 1.57, 2101, 22004),
-(354, 1200056, 'spearfish_cedarwood_2', 128, '', 0, 742.47, 0.94, 102.8, 1.57, 2101, 22004),
+(353, 1200056, 'spearfish_cedarwood_1', 128, '', 0, 793.88, 22.2, 63.09, 1.57, 2101, 22004),
+(354, 1200056, 'spearfish_cedarwood_2', 128, '', 0, 736.63, 54.8, 83.24, 1.57, 2101, 22004),
 (355, 1200056, 'spearfish_bentbranch_1', 150, '', 0, 316.0, -4.0, -439.93, 2.36, 2102, 22004),
 (356, 1200056, 'spearfish_bentbranch_2', 150, '', 0, 428.0, -0.7, -455.93, 1.57, 2102, 22004),
 (357, 1200056, 'spearfish_nine_ivies_1', 151, '', 0, 1596.1, 15.2, -763.1, 2.36, 2103, 22004),
