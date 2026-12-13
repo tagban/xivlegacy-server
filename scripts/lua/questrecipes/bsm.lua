@@ -33,12 +33,14 @@ QuestRecipes.add({
 	materials = { 10002011, 10002011, 10002011 },
 });
 
--- Earplug mold: two bronze ingots around an iron core.
+-- Earplug mold: two bronze ingots, as the quest has it (the sound-proofing
+-- rubber from Mimidoa is a key item and can't go in the grid). An iron core
+-- nobody mentions left players with only the retail bronze heads (#673).
 QuestRecipes.add({
 	quest = 110322, sequences = { 5 },
 	resultItemID = 11000050, resultQuantity = 1,
 	classId = 30, level = 35,
 	crystalId1 = 1000003, crystalQuantity1 = 5,
 	crystalId2 = 1000006, crystalQuantity2 = 4,
-	materials = { 10002011, 10002011, 10002012 },
+	materials = { 10002011, 10002011 },
 });

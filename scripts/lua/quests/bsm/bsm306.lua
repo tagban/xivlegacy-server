@@ -145,10 +145,14 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_005 and npcClassId == ENPC_MIMIDOA) then
 		if (player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_EARPLUG_MOLD, 1)) then
 			-- bsm30610 (out to Hope's Bourn), bsm30620 (the sirens) and
-			-- bsm30630 (awake at the forge). Ends on an after-warp fade.
+			-- bsm30630 (awake at the forge). 010 and 030 each end on an
+			-- after-warp fade: the client waits for a warp after 010 before
+			-- anything else plays, or the player is left unable to move
+			-- (#675). 020 fades out with no fade-in, and 030 picks up from it.
 			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_EARPLUG_MOLD, 1);
 			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_RUBBER, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
+			warpTo(player, MIMIDOA_SPOT);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
 			quest:StartSequence(SEQ_030);
