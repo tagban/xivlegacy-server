@@ -101,7 +101,7 @@ DUNGEONS = {
 	castrum = {
 		zone = 251, name = "CastrumNovum", content = "SimpleContentCastrumNovum",
 		director = "InstanceRaid/InstanceRaidBeaconBattle",
-		entry = {0.0, 2.0, 1.5, 0.0},				-- the tower's south approach
+		entry = {0.0, 8.5, 1.5, 0.0},				-- the tower's south approach
 		exit = {190, -360.0, -15.5, -38.0, -1.57},	-- Jagged Crest Cave, Mor Dhona
 	},
 	-- Nael van Darnus's battle for the Grand Companies' To Kill a Raven
