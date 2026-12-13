@@ -11801,7 +11801,7 @@ async fn gc_promotion_helpers_drive_officer_logic_end_to_end() {
     assert_eq!(g.get::<i64>("_next_rank_pvt3").unwrap(), 13);
     assert_eq!(g.get::<i64>("_next_rank_cap").unwrap(), 0);
     assert_eq!(g.get::<i64>("_cost_recruit").unwrap(), 100);
-    assert_eq!(g.get::<i64>("_cost_pvt3").unwrap(), 100);
+    assert_eq!(g.get::<i64>("_cost_pvt3").unwrap(), 1_000);
     assert_eq!(g.get::<i64>("_cost_capped").unwrap(), 0);
     assert_eq!(g.get::<i64>("_seal_cap_pvt3").unwrap(), 10_000);
 

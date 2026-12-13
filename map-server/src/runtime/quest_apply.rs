@@ -89,7 +89,8 @@ pub async fn apply_runtime_lua_command(
             gc,
             amount,
         } => {
-            crate::runtime::gc_apply::apply_add_seals(db, player_id, gc, amount).await;
+            crate::runtime::gc_apply::apply_add_seals(registry, db, world, player_id, gc, amount)
+                .await;
             true
         }
         LC::PromoteGC { player_id, gc } => {
@@ -6592,6 +6593,55 @@ pub async fn apply_set_title(
     tracing::info!(actor = actor_id, title = title_id, "SetTitle applied");
 }
 
+/// Re-send one currency-bag row (gil, a company seal, a crystal) to its
+/// owner so the client's own count follows a server-side change. The
+/// client reads these counts itself (the GC officer's "You currently
+/// possess" line calls `getGrandCompanySealCount`), so a change that only
+/// reaches the DB leaves it showing the login value. Returns false when
+/// nothing was sent (no live session, or the player holds no such row).
+pub(crate) async fn send_currency_update(
+    actor_id: u32,
+    item_id: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+) -> bool {
+    let Some(handle) = registry.get(actor_id).await else {
+        return false;
+    };
+    let session_id = handle.session_id;
+    if session_id == 0 {
+        return false;
+    }
+    let Some(client) = world.client(session_id).await else {
+        return false;
+    };
+    let rows = db
+        .get_item_package(actor_id, crate::inventory::PKG_CURRENCY_CRYSTALS as u32)
+        .await
+        .unwrap_or_default();
+    let Some(row) = rows.into_iter().find(|i| i.item_id == item_id) else {
+        return false;
+    };
+    use crate::packets::send::actor_inventory as inv;
+    let subs = vec![
+        inv::build_inventory_begin_change(actor_id, false),
+        inv::build_inventory_set_begin(
+            actor_id,
+            crate::inventory::CAP_CURRENCY,
+            crate::inventory::PKG_CURRENCY_CRYSTALS,
+        ),
+        inv::build_inventory_list_x01(actor_id, &row),
+        inv::build_inventory_set_end(actor_id),
+        inv::build_inventory_end_change(actor_id),
+    ];
+    for mut sub in subs {
+        sub.set_target_id(session_id);
+        client.send_bytes(sub.to_bytes()).await;
+    }
+    true
+}
+
 /// Push the player's post-grant gil balance to their client as a
 /// currency-package delta bracket, then (for positive deltas) the
 /// retail "You obtain [item]." toast.
@@ -6620,39 +6670,16 @@ async fn send_gil_update(
     db: &Database,
 ) {
     const GIL_ITEM_ID: u32 = 1_000_001;
+    if !send_currency_update(actor_id, GIL_ITEM_ID, registry, world, db).await {
+        return;
+    }
     let Some(handle) = registry.get(actor_id).await else {
         return;
     };
     let session_id = handle.session_id;
-    if session_id == 0 {
-        return;
-    }
     let Some(client) = world.client(session_id).await else {
         return;
     };
-    let rows = db
-        .get_item_package(actor_id, crate::inventory::PKG_CURRENCY_CRYSTALS as u32)
-        .await
-        .unwrap_or_default();
-    let Some(gil_row) = rows.into_iter().find(|i| i.item_id == GIL_ITEM_ID) else {
-        return;
-    };
-    use crate::packets::send::actor_inventory as inv;
-    let subs = vec![
-        inv::build_inventory_begin_change(actor_id, false),
-        inv::build_inventory_set_begin(
-            actor_id,
-            crate::inventory::CAP_CURRENCY,
-            crate::inventory::PKG_CURRENCY_CRYSTALS,
-        ),
-        inv::build_inventory_list_x01(actor_id, &gil_row),
-        inv::build_inventory_set_end(actor_id),
-        inv::build_inventory_end_change(actor_id),
-    ];
-    for mut sub in subs {
-        sub.set_target_id(session_id);
-        client.send_bytes(sub.to_bytes()).await;
-    }
     // "You obtain [1,000,001 = gil] x[delta]." — worldMaster sheet 25246
     // with `(itemId, quantity)` params, the exact shape pmeteor's quest
     // scripts use for item grants (`etc1u2.lua: SendGameMessage(
