@@ -180,7 +180,7 @@ function onTalk(player, quest, npc, eventName)
 	elseif (npcClassId == ENPC_SOILEINE and seq == SEQ_070) then
 		-- cnj30690: you have heard the elementals, and your pay.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent095");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 2);
+		-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_LEATHER_BAG, 1);
 		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);

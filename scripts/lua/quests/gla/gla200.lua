@@ -123,7 +123,7 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_020) then
 		if (npcClassId == ENPC_LULUTSU) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 2);
+			-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(ITEM_IRON_SHORTSWORD, 1, 1);
 			player:AddGil(REWARD_GIL);

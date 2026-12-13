@@ -9,10 +9,13 @@
 //! asks for more than five.
 //!
 //! The guard keeps rows in 1..=16, drops repeats, keeps at most five, and
-//! logs a warning for anything it drops. It doesn't check which slots a
-//! quest's sheet row fills: which slots the client treats as in use isn't
-//! decoded yet (a "first column is 100" test wrongly dropped rows from 52
-//! of 199 shipped calls whose windows draw fine).
+//! logs a warning for anything it drops.
+//!
+//! A slot the sheet leaves empty draws as "-1 gil" (#664). The guild 200,
+//! 300 and 306 quests, Exc/Pgl 300/306 and Spl0i2 have no filled slots at
+//! all (`NO_REWARD_ROWS`), and the 1.23b client keeps their rewards nowhere
+//! else, so their scripts open no reward window. Spl0i3 and Spl0i4 fill
+//! only slots 9-10 and 9 (their items), so they ask for those.
 
 use crate::lua::command::LuaCommandArg;
 
@@ -21,6 +24,18 @@ pub const SLOTS: i64 = 16;
 /// The most rows the window is asked for (the most any shipped script
 /// uses); more crashed the client in testing.
 pub const MAX_ROWS: usize = 5;
+
+/// Quests whose row in the client's reward sheet fills none of its 16
+/// slots (every slot is the empty pattern, which draws "-1 gil"). Their
+/// scripts must not open the reward window (#664). Read from the 1.23b
+/// client's sheet (data/01/03/05); only the ids are kept here.
+pub const NO_REWARD_ROWS: &[u32] = &[
+    110061, 110062, 110080, 110081, 110082, 110101, 110102, 110160, 110161, 110162, 110180, 110181,
+    110182, 110240, 110241, 110242, 110260, 110261, 110262, 110300, 110301, 110302, 110320, 110321,
+    110322, 110360, 110361, 110362, 110380, 110381, 110382, 110400, 110401, 110402, 110420, 110421,
+    110422, 110440, 110441, 110442, 110460, 110461, 110462, 110480, 110481, 110482, 110500, 110501,
+    110502, 110800,
+];
 
 /// Rows to keep, and the rows dropped.
 pub fn keep_rows(rows: &[i64]) -> (Vec<i64>, Vec<i64>) {
@@ -78,6 +93,48 @@ pub fn guard_reward_window(function_name: &str, args: &mut Vec<LuaCommandArg>) {
 mod tests {
     use super::*;
 
+    /// Every `.lua` file under `dir`.
+    fn lua_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                lua_files(&p, out);
+            } else if p.extension().is_some_and(|x| x == "lua") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// No shipped quest opens the reward window when the client has no
+    /// reward rows for it: the window would draw "-1 gil" (#664).
+    #[test]
+    fn quests_without_reward_rows_open_no_window() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua/quests");
+        let mut files = Vec::new();
+        lua_files(&root, &mut files);
+        let mut seen = Vec::new();
+        for f in files {
+            let src = std::fs::read_to_string(&f).unwrap();
+            let Some(id) = src
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("Id:"))
+                .and_then(|v| v.trim().parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if NO_REWARD_ROWS.contains(&id) {
+                seen.push(id);
+                assert!(
+                    !src.contains("\"sqrwa\""),
+                    "{} (quest {id}) opens the reward window, but the client has no reward rows for it",
+                    f.display()
+                );
+            }
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, NO_REWARD_ROWS, "every listed quest has a script");
+    }
+
     fn call(quest: u32, rows: &[i64]) -> Vec<LuaCommandArg> {
         let mut a = vec![
             LuaCommandArg::ActorId(2),
@@ -96,7 +153,7 @@ mod tests {
 
     #[test]
     fn ordinary_calls_keep_their_rows() {
-        // Guild quests ask for [1, 2]; Spl0i2 asks for [1]; Gc?702 [1, 5].
+        // Shipped shapes: [1, 2] (Man*), [9, 10] (Spl0i3), [1, 5] (Gc?702).
         for rows in [&[1, 2][..], &[1], &[1, 5], &[1, 2, 3, 4, 5]] {
             let mut a = call(110080, rows);
             guard_reward_window("delegateEvent", &mut a);

@@ -101,7 +101,7 @@ function onTalk(player, quest, npc, eventName)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent04");
 		elseif (seq == SEQ_001) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", S.SPL0I4_EXP, 1, 1);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", S.SPL0I4_EXP, 1, 9);
 			player:AddExp(S.SPL0I4_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(S.SPL0I4_REWARD, 1, 1);
 			player:CompleteQuest(quest);
