@@ -64,7 +64,8 @@ airshipDepartures = {
 -- beside each city's arrivals counter).
 airshipLandings = {
 	[1] = {133, -442.0, 21.0, 179.0, 1.57},		-- Limsa Lominsa, Zanthael's lift
-	[2] = {155, 60.0, -7.0, -1206.0, 0.0},		-- Gridania, by Hida
+	[2] = {155, 60.0, 4.0, -1206.0, 0.0},		-- Gridania, by Hida (the Roost floor; y -7 is a
+												-- closed-off deck below it, #714)
 	[3] = {209, -114.0, 271.2, 160.0, -1.57},	-- Ul'dah, by Lunnie
 };
 
