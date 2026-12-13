@@ -1,4 +1,5 @@
 require ("global")
+require ("trl0start")
 
 --[[
 
@@ -9,19 +10,12 @@ Code:	Trl0l1
 Id:		110140
 
 Enables the "Getting Started" option on Baderon.
-* NOTE: This quest is active for all players at all times.
+* NOTE: This quest is active for all players at all times. The receptionist's
+  own talk script runs it (trl0start.lua, #665).
 ]]
 
 function onTalk(player, quest, npc, eventName)
-	local choice = callClientFunction(player, "delegateEvent", player, quest, "processEventBaderonStart");	
-	
-	if (choice == 1) then
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent640");
-	elseif (choice == 2) then
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent650");
-	end
-	
-	player:EndEvent();
+	trl0StartTalk(player, npc, quest);
 end
 
 function IsQuestENPC(player, quest, npc)
