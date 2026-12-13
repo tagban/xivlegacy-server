@@ -29,8 +29,9 @@ officer's name in two of them). Seed 190 adds the great buffalo; Haughtpox
 and the elder mosshorns are already world monsters (seed 101). Retail asked for
 the company's petty officer medal (bought with seals) before the offer; no
 shop sells it here yet, so the rank of Chief Sergeant does as well. The
-quest card says the quarry shows only in daylight (Eorzea time); here it is
-always out.
+quest card says the quarry shows only in daylight (Eorzea time). The server
+keeps it spawned around the clock, but the client itself draws the elder
+mosshorns only by day: at night they stream in yet can't be seen or tabbed.
 
 ]]
 
