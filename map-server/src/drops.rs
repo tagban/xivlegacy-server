@@ -171,6 +171,28 @@ pub fn without_shards_and_crystals(entries: &[DropEntry]) -> Vec<DropEntry> {
         .collect()
 }
 
+/// Items that drop only while a seasonal event (`settings/events.toml`)
+/// runs: the event's name for `item_id`, or `None` for an all-year item.
+/// The Hatching-tide eggs (10012001 Archon .. 10012012 umbral) are on the
+/// spriggans' lists; out of season they don't drop (#667).
+pub fn seasonal_event_of(item_id: u32) -> Option<&'static str> {
+    match item_id {
+        10_012_001..=10_012_012 => Some("hatchingtide"),
+        _ => None,
+    }
+}
+
+/// `entries` without the rows of seasonal events that aren't running.
+/// `running(name)` says whether an event runs (`crate::seasonal::is_active`
+/// in play).
+pub fn in_season(entries: &[DropEntry], running: impl Fn(&str) -> bool) -> Vec<DropEntry> {
+    entries
+        .iter()
+        .filter(|e| seasonal_event_of(e.item_id).is_none_or(&running))
+        .copied()
+        .collect()
+}
+
 /// Roll a kill's shards and crystal of `element` (none for element 0).
 /// `roll(n)` returns a number in `0..n`.
 pub fn roll_crystals(
@@ -233,6 +255,33 @@ pub fn list(id: u32) -> Vec<DropEntry> {
 
 #[cfg(test)]
 mod tests {
+
+    fn entry(item_id: u32) -> DropEntry {
+        DropEntry {
+            item_id,
+            quantity_min: 1,
+            quantity_max: 1,
+            chance: 200,
+            rarity: RARITY_RARE,
+            hq_chance: 0,
+        }
+    }
+
+    #[test]
+    fn hatching_tide_eggs_drop_only_in_season() {
+        // A scurrying spriggan's list: two eggs and an all-year item.
+        let list = [entry(10_012_006), entry(10_012_012), entry(2_001_001)];
+        let out = in_season(&list, |_| false);
+        assert_eq!(out, vec![entry(2_001_001)], "out of season: no eggs");
+        let out = in_season(&list, |name| name == "hatchingtide");
+        assert_eq!(out, list.to_vec(), "in season: everything");
+        // The edges of the egg range.
+        assert_eq!(seasonal_event_of(10_012_000), None);
+        assert_eq!(seasonal_event_of(10_012_001), Some("hatchingtide"));
+        assert_eq!(seasonal_event_of(10_012_012), Some("hatchingtide"));
+        assert_eq!(seasonal_event_of(10_012_013), None);
+    }
+
     use super::*;
 
     const ORE: DropEntry = DropEntry {

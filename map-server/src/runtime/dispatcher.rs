@@ -5401,14 +5401,18 @@ pub(crate) async fn check_content_battle_complete(
 }
 
 /// A fallen monster's drops: its drop list (`crate::drops`) rolled once,
-/// less the list's own shard and crystal rows, and the shards and crystal
+/// less the list's own shard and crystal rows and any seasonal rows whose
+/// event isn't running (#667), and the shards and crystal
 /// of `element` (#516; 0 drops none).
 fn roll_kill_drops(drop_list_id: u32, element: u8, mob_level: i16) -> Vec<crate::drops::Drop> {
     let g = crate::gameplay::current();
     let entries = if drop_list_id == 0 {
         Vec::new()
     } else {
-        crate::drops::without_shards_and_crystals(&crate::drops::list(drop_list_id))
+        crate::drops::in_season(
+            &crate::drops::without_shards_and_crystals(&crate::drops::list(drop_list_id)),
+            crate::seasonal::is_active,
+        )
     };
     let mut got = crate::drops::roll(&entries, &g, |n| rand::random_range(0..n.max(1)));
     got.extend(crate::drops::roll_crystals(element, mob_level, &g, |n| {

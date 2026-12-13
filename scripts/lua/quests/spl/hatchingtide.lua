@@ -12,14 +12,19 @@ The Dreamer's Gospel (Spl0u1, Spl0g1, Spl0l1): a Dreamer in each city
 (Kikina in Ul'dah, Jihli Aliapoh in Gridania, Motte in Limsa Lominsa) sings
 that heroes will gather the Archon eggs. She gives an Archon egg, and
 another (a random one) every EGG_WAIT_MINUTES; spriggans in the field
-(shuffling, scrambling and scurrying) also drop aspected eggs. Her helper
+(shuffling, scrambling and scurrying) also drop aspected eggs, and per
+ZAM's 1.0 drop data one fancy egg each (Archon, colored, painted; their
+drop lists in common/sql/data/server_drop_lists.sql, 2106210-2106212). All
+Hatching-tide eggs drop only while the event runs (map-server
+src/drops.rs, in_season). Her helper
 (Wadard, Bricot, Fhlae) trades an Archon egg plus lightning, earth and
 water eggs for the Pristine Egg Cap. One Gospel per adventurer.
 
 The Dreamer's Dilemma (Spl0u2, Spl0g2, Spl0l2): the city's spriggan thief
 (Ziggy, Twiggy, Iggy) ran off with the Dreamer's eggs. The fancy eggs
 (Archon, colored, painted, darkened) come from Sprinting Spriggans in the
-cave the hint spriggan (Figgy, Diggy, Wiggy) names; the thief hides in
+cave the hint spriggan (Figgy, Diggy, Wiggy) names, and all but the
+darkened egg from the field spriggans too; the thief hides in
 another cave. The helper trades each fancy egg plus aspected eggs for a
 cap, and the thief trades all four fancy eggs for the Chocobo Egg Cap.
 The first cap completes the quest; trading goes on while the event runs.
