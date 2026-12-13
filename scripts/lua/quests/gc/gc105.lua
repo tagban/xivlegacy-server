@@ -101,7 +101,7 @@ LEADERS = {
 	[RAUBAHN] = { door = MUMUTANO, doorEvent = "processEventMumutano01", place = {209, -102.0, 223.8, 201.0, 0.0},
 		terms = "processEventRaubahn1", termsAfter = "processEventRaubahn2",
 		council = "processEventRaubahn3", councilAfter = "processEventRaubahn4" },
-	[KAN_E_SENNA] = { place = {206, -338.5, 6.82, -1701.0, -1.57},
+	[KAN_E_SENNA] = { place = {206, -344.0, 6.82, -1703.0, -1.57},
 		council = "processEventSenna05", councilAfter = "processEventSenna06" },
 };
 
@@ -112,7 +112,7 @@ MESSENGER = {
 };
 
 -- Places
-LOTUS_STAND				= {206, -338.5, 6.82, -1701.0, -1.57};
+LOTUS_STAND				= {206, -344.0, 6.82, -1703.0, -1.57};
 
 -- Triggers
 STRONGBOX				= 1090341;	-- by the fallen warship in Mor Dhona

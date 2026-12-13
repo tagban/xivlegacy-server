@@ -73,7 +73,7 @@ NATIONS = {
 	[2] = {	-- the Order of the Twin Adder
 		officer = 1500200, hint = "processEvent_GridaniaHint_Fulke_01",
 		navi = QUINQUEROL,
-		door = KINNISON, doorEvent = "processEvent_GridaniaWarp_Kinnison_01", place = {206, -338.5, 6.82, -1701.0, -1.57},
+		door = KINNISON, doorEvent = "processEvent_GridaniaWarp_Kinnison_01", place = {206, -344.0, 6.82, -1703.0, -1.57},
 		leader = KAN_E_SENNA, leaderEvent = "processEvent_GridaniaInstance_Shinkan_01", leaderAfter = "processEvent_GridaniaInstance_Shinkan_02",
 		marshal = 1060025, marshalBefore = "processEvent_GridaniaInstance_Swethryk_01", marshalEvent = "processEvent_GridaniaInstance_Swethryk_02",
 		flavor = { [PESI] = { "processEvent_GridaniaInstance_Pesi_01", "processEvent_GridaniaInstance_Pesi_02" } },

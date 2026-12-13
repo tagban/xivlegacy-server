@@ -60,7 +60,7 @@ NATIONS = {
 		officer = 1500200, hint = "processEventHintGur", toCid = "processEventFulke01", finish = "processEventFulke03",
 		leader = 1001569, leaderEvent = "processEventNQG",			-- Kan-E-Senna
 		after = { [1001569] = "processEventSenna", [1060025] = "processEventSwethryk" },
-		back = {206, -338.5, 6.82, -1701.0, -1.57},
+		back = {206, -344.0, 6.82, -1703.0, -1.57},
 		company = 2,
 	},
 	[3] = {	-- the Immortal Flames
