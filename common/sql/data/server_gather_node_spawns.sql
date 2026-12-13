@@ -2,6 +2,7 @@
 -- 9180-9182: quest-only mining points for Min200 (our own rows, not retail; see server_gather_node_quests).
 -- Rows 9120-9122 are quest-only gathering points of our own (not retail): Hrv300's pine branch and nut, Hrv306's yarzon dung.
 -- 9140: quest-only point for Fsh200's pixie remora (our own row, not retail; see server_gather_node_quests).
+--   It stands on the Cedarwood cliff edge above the water (the closest the player can get, 767.6, 41.4, 11.3): the client offers a point's push circle only at the point's own height, and at 762, 2.03, 2 down on the sea it was never offered (#681).
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_gather_node_spawns`;
 INSERT INTO `server_gather_node_spawns` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `harvestNodeId`, `harvestType`) VALUES
@@ -292,4 +293,4 @@ INSERT INTO `server_gather_node_spawns` (`id`, `actorClassId`, `uniqueId`, `zone
 (9120, 1200054, 'quest_hrv300_bowing_pine_branch', 150, '', 0, 300.0, 32.15, -470.0, 0.6, 9120, 22003),
 (9121, 1200054, 'quest_hrv300_foul_smelling_nut', 150, '', 0, 270.0, 4.63, -540.0, -1.2, 9121, 22003),
 (9122, 1200054, 'quest_hrv306_yarzon_dung', 150, '', 0, -130.0, 8.86, -520.0, 2.0, 9122, 22003),
-(9140, 1200056, 'quest_fsh200_remora', 128, '', 0, 762.0, 2.03, 2.0, 1.52, 9140, 22004);
+(9140, 1200056, 'quest_fsh200_remora', 128, '', 0, 766.5, 41.4, 10.0, 1.52, 9140, 22004);
