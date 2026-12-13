@@ -1,5 +1,6 @@
 require ("global")
 require ("modifiers")
+require ("dungeon")
 
 -- Thornmarch (zone 238, dungeon.lua "thornmarch") for Louisoix's A Feast of
 -- Fools (Sum6m0): Good King Moggle Mog XII and seven corrupted moogles in
@@ -9,6 +10,7 @@ require ("modifiers")
 COURT = {1925, 1926, 1927, 1928, 1929, 1930, 1931, 1932};	-- the seven moogles, then the king
 
 function onCreate(player, contentArea, director)
+	startRaidClock(contentArea, "thornmarch");	-- the duty timer (#710)
 	director:AddMember(player);
 	for _, id in ipairs(COURT) do
 		director:AddMember(GetWorldManager().SpawnBattleNpcById(id, contentArea));
@@ -43,6 +45,7 @@ MEMENTO = {23424, 23451, 23452, 23453};
 court = {};
 
 function onUpdate(tick, area)
+	checkRaidClock(area);
 	local king = nil;
 	local now = {};
 	local standing = 0;

@@ -1,5 +1,6 @@
 require ("global")
 require ("modifiers")
+require ("dungeon")
 
 -- A copy of Rivenroad (zone 257, dungeon.lua) for the Grand Companies' To
 -- Kill a Raven (Gc?107): Nael van Darnus on the Allagan dais at the heart of
@@ -10,6 +11,7 @@ require ("modifiers")
 NAEL_VAN_DARNUS = 3533;
 
 function onCreate(player, contentArea, director)
+	startRaidClock(contentArea, "rivenroad");	-- the duty timer (#710)
 	director:AddMember(player);
 	local nael = GetWorldManager().SpawnBattleNpcById(NAEL_VAN_DARNUS, contentArea);
 	director:AddMember(nael);
@@ -21,6 +23,7 @@ function onZoneIn(player, contentArea, director)
 end
 
 function onUpdate(tick, area)
+	checkRaidClock(area);
 end
 
 function onAbort(player, contentArea, director)

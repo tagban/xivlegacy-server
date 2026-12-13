@@ -11,7 +11,7 @@ require ("dungeon")
 IN_FOR_GARUDA_WAKENING = { 111430, 111630, 111830 };
 
 CONTENT_ID		= 12;		-- the Howling Eye in the client's raid list (timer widget)
-TIME_LIMIT		= 30;		-- minutes, as the briefing tells it
+TIME_LIMIT		= 30;		-- minutes, as the briefing tells it (retail; RaidLimitSeconds scales it by [raids] time_limit_multiplier)
 
 local function garudaQuest(player)
 	for _, id in ipairs(IN_FOR_GARUDA_WAKENING) do
@@ -28,7 +28,7 @@ function onEventStarted(player, actor, triggerName)
 	local now = os.time();
 	-- The trailing argument has the client's processStartEvent play the
 	-- primal's descent before the timer opens.
-	callClientFunction(player, "startEvent", "none", 0, 0, CONTENT_ID, now, now + TIME_LIMIT * 60, 0, 1);
+	callClientFunction(player, "startEvent", "none", 0, 0, CONTENT_ID, now, now + RaidLimitSeconds(TIME_LIMIT), 0, 1);
 	player:EndEvent();
 
 	-- A battle that ends any other way purges this coroutine with the content.

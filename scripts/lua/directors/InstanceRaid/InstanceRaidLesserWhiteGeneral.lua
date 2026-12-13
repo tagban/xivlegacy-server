@@ -13,7 +13,7 @@ require ("dungeon")
 TO_KILL_A_RAVEN = { 111433, 111633, 111833 };
 
 CONTENT_ID		= 15;		-- Rivenroad in the client's raid list (timer widget)
-TIME_LIMIT		= 60;		-- minutes
+TIME_LIMIT		= 60;		-- minutes (retail; RaidLimitSeconds scales it by [raids] time_limit_multiplier)
 
 local function ravenQuest(player)
 	for _, id in ipairs(TO_KILL_A_RAVEN) do
@@ -32,7 +32,7 @@ function onEventStarted(player, actor, triggerName)
 	-- is named (GC010720), then fades back in. The owner after each name must
 	-- be nil (the director) or an actor: a number crashes the client. So no
 	-- trailing argument, which processStartEvent hands to gc010715 as owner.
-	callClientFunction(player, "startEvent", "GC010720", nil, true, CONTENT_ID, now, now + TIME_LIMIT * 60, 0);
+	callClientFunction(player, "startEvent", "GC010720", nil, true, CONTENT_ID, now, now + RaidLimitSeconds(TIME_LIMIT), 0);
 	player:EndEvent();
 
 	-- A battle that ends any other way purges this coroutine with the content.

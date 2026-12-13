@@ -11,7 +11,7 @@ require ("dungeon")
 A_FEAST_OF_FOOLS	= 110816;
 
 CONTENT_ID		= 5;		-- Thornmarch in the client's raid list (timer widget)
-TIME_LIMIT		= 30;		-- minutes, as Pukwa Pika tells it
+TIME_LIMIT		= 30;		-- minutes, as Pukwa Pika tells it (retail; RaidLimitSeconds scales it by [raids] time_limit_multiplier)
 
 function init()
 	return "/Director/InstanceRaid/InstanceRaidDarkMoogle";
@@ -19,7 +19,7 @@ end
 
 function onEventStarted(player, actor, triggerName)
 	local now = os.time();
-	callClientFunction(player, "startEvent", "none", 0, 0, CONTENT_ID, now, now + TIME_LIMIT * 60, 0, 0);
+	callClientFunction(player, "startEvent", "none", 0, 0, CONTENT_ID, now, now + RaidLimitSeconds(TIME_LIMIT), 0, 0);
 	player:EndEvent();
 
 	-- A battle that ends any other way purges this coroutine with the content.

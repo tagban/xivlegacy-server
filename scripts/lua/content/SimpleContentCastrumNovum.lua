@@ -1,5 +1,6 @@
 require ("global")
 require ("modifiers")
+require ("dungeon")
 
 -- A copy of Castrum Novum's transmission tower (zone 251, dungeon.lua) for
 -- the Grand Companies' United We Stand (Gc?106): its defenders, a magitek
@@ -11,6 +12,7 @@ require ("modifiers")
 DEFENDERS = { 3528, 3529, 3530, 3531, 3532 };
 
 function onCreate(player, contentArea, director)
+	startRaidClock(contentArea, "castrum");	-- the duty timer (#710)
 	director:AddMember(player);
 	for _, id in ipairs(DEFENDERS) do
 		director:AddMember(GetWorldManager().SpawnBattleNpcById(id, contentArea));
@@ -23,6 +25,7 @@ function onZoneIn(player, contentArea, director)
 end
 
 function onUpdate(tick, area)
+	checkRaidClock(area);
 end
 
 function onAbort(player, contentArea, director)

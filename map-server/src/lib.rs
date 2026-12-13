@@ -72,6 +72,7 @@ mod packets;
 mod processor;
 mod quest_cast;
 pub mod quest_rewards;
+mod raids;
 mod runtime;
 mod seasonal;
 mod server;
@@ -212,6 +213,7 @@ pub async fn run() -> Result<()> {
 
     crate::runtime::anima::configure(&config.anima);
     crate::atomos::configure(&config.atomos);
+    crate::raids::configure(&config.raids);
     let world = Arc::new(WorldManager::new().with_world_settings(
         crate::world_manager::WorldSettings {
             dalamud_phase: config.world.dalamud_phase,
