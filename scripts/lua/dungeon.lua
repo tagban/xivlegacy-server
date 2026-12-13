@@ -51,6 +51,7 @@ DUNGEONS = {
 	embers = {
 		zone = 240, name = "BowlOfEmbers", content = "SimpleContentBowlOfEmbers",
 		director = "InstanceRaid/InstanceRaidLesserIfrit",
+		limit = 30,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {2483.0, 248.3, 2194.0, 0.0},		-- the west edge of the Bowl, from cut scene GC010110
 		exit = {206, 14.0, 22.2, -1552.0, 0.0},		-- Apkallus Falls, Gridania
 	},
@@ -63,6 +64,7 @@ DUNGEONS = {
 	embers_hard = {
 		zone = 240, name = "BowlOfEmbers", content = "SimpleContentBowlOfEmbersHard",
 		director = "InstanceRaid/InstanceRaidNormalIfrit", second = true,
+		limit = 30,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {2483.0, 248.3, 2194.0, 0.0},		-- the west edge of the Bowl, as the GC battle
 		exit = {174, 1650.0, 251.9, 1070.0, 1.57},	-- the beastman aetheryte's cave, Southern Thanalan
 	},
@@ -72,6 +74,7 @@ DUNGEONS = {
 	howling = {
 		zone = 239, name = "HowlingEye", content = "SimpleContentHowlingEye",
 		director = "InstanceRaid/InstanceRaidLesserGaruda",
+		limit = 30,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {1508.0, 302.0, -274.0, -1.16},	-- the bowl's east rim
 		exit = {143, 1027.0, 290.8, -137.0, 0.0},	-- Feathergorge, Coerthas Central Highlands
 	},
@@ -82,6 +85,7 @@ DUNGEONS = {
 	howling_hard = {
 		zone = 239, name = "HowlingEye", content = "SimpleContentHowlingEyeHard",
 		director = "InstanceRaid/InstanceRaidNormalGaruda", second = true,
+		limit = 30,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {1508.0, 302.0, -274.0, -1.16},	-- the bowl's east rim, as the GC battle
 		exit = {143, 1196.0, 297.7, -130.0, 3.14},	-- the beastman aetheryte's cave, Coerthas Central Highlands
 	},
@@ -92,6 +96,7 @@ DUNGEONS = {
 	thornmarch = {
 		zone = 238, name = "Thornmarch", content = "SimpleContentThornmarch",
 		director = "InstanceRaid/InstanceRaidDarkMoogle",
+		limit = 30,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {-2368.0, -23.2, -860.0, 3.14},	-- the moogle ring's north side (layout isgrp_mog_ring)
 		exit = {153, -1342.0, -16.0, 350.0, 3.14},	-- before Pukwa Pika, south of Turning Leaf
 	},
@@ -101,6 +106,7 @@ DUNGEONS = {
 	castrum = {
 		zone = 251, name = "CastrumNovum", content = "SimpleContentCastrumNovum",
 		director = "InstanceRaid/InstanceRaidBeaconBattle",
+		limit = 60,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {0.0, 8.5, 1.5, 0.0},				-- the tower's south approach
 		exit = {190, -360.0, -15.5, -38.0, -1.57},	-- Jagged Crest Cave, Mor Dhona
 	},
@@ -110,6 +116,7 @@ DUNGEONS = {
 	rivenroad = {
 		zone = 257, name = "Rivenroad", content = "SimpleContentRivenroad",
 		director = "InstanceRaid/InstanceRaidLesserWhiteGeneral",
+		limit = 60,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {0.0, 0.0, -8.0, 0.0},				-- the Allagan dais's south side
 		exit = {206, -202.0, 22.4, -1608.5, 1.57},	-- the clearing before the Lotus Stand, Gridania
 	},
@@ -120,6 +127,7 @@ DUNGEONS = {
 	rivenroad_hard = {
 		zone = 257, name = "Rivenroad", content = "SimpleContentRivenroadHard",
 		director = "InstanceRaid/InstanceRaidNormalWhiteGeneral", second = true,
+		limit = 30,								-- minutes on the duty timer (the director's TIME_LIMIT)
 		entry = {0.0, 0.0, -8.0, 0.0},				-- the Allagan dais's south side, as the GC battle
 		exit = {155, 61.5, -7.0, -1212.0, 0.0},		-- between Serpent Privates Hodder and Dauremant, Adventurers' Guild, Gridania
 	},
@@ -217,6 +225,30 @@ function leaveDungeon(player, key)
 	player:LeaveContent();
 	if d ~= nil then
 		GetWorldManager():DoZoneChange(player, d.exit[1], nil, 0, 15, d.exit[2], d.exit[3], d.exit[4], d.exit[5]);
+	end
+end
+
+-- Raid duty timers (#710). The director's startEvent hands the client the
+-- limit, and the client counts it down; when it runs out, the duty has failed.
+-- The party is put out of the copy without the clear, and the quest stays at
+-- its step before the fight, so it can be tried again. A raid's content
+-- script starts the clock in onCreate and checks it in onUpdate.
+RAID_GRACE = 5;		-- seconds; the client's countdown starts a moment after onCreate
+raidClock = {};
+
+function startRaidClock(player, key)
+	raidClock[player.actorId] = { key = key, deadline = os.time() + DUNGEONS[key].limit * 60 + RAID_GRACE };
+end
+
+function checkRaidClock(area)
+	local now = os.time();
+	for player in area:GetPlayers() do
+		local clock = player and raidClock[player.actorId];
+		if clock ~= nil and now >= clock.deadline then
+			raidClock[player.actorId] = nil;
+			player:SetMod(modifiersGlobal.MinimumHpLock, 0);
+			leaveDungeon(player, clock.key);
+		end
 	end
 end
 

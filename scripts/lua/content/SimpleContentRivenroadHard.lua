@@ -1,5 +1,6 @@
 require ("global")
 require ("modifiers")
+require ("dungeon")
 
 -- A copy of Rivenroad (zone 257, dungeon.lua "rivenroad_hard") for
 -- The Raven, Nevermore (Sum6w0): Nael van Darnus, fought again. His fall
@@ -9,6 +10,7 @@ require ("modifiers")
 NAEL_VAN_DARNUS = 1933;
 
 function onCreate(player, contentArea, director)
+	startRaidClock(player, "rivenroad_hard");	-- the duty timer (#710)
 	director:AddMember(player);
 	local nael = GetWorldManager().SpawnBattleNpcById(NAEL_VAN_DARNUS, contentArea);
 	director:AddMember(nael);
@@ -20,6 +22,7 @@ function onZoneIn(player, contentArea, director)
 end
 
 function onUpdate(tick, area)
+	checkRaidClock(area);
 end
 
 function onAbort(player, contentArea, director)

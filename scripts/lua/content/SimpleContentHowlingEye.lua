@@ -1,5 +1,6 @@
 require ("global")
 require ("modifiers")
+require ("dungeon")
 
 -- A copy of the Howling Eye (zone 239, dungeon.lua) for the Grand Companies'
 -- In for Garuda Wakening (Gc?104): Garuda, reached through the beastman
@@ -10,6 +11,7 @@ require ("modifiers")
 GARUDA = 3524;
 
 function onCreate(player, contentArea, director)
+	startRaidClock(player, "howling");	-- the duty timer (#710)
 	director:AddMember(player);
 	local garuda = GetWorldManager().SpawnBattleNpcById(GARUDA, contentArea);
 	director:AddMember(garuda);
@@ -21,6 +23,7 @@ function onZoneIn(player, contentArea, director)
 end
 
 function onUpdate(tick, area)
+	checkRaidClock(area);
 end
 
 function onAbort(player, contentArea, director)

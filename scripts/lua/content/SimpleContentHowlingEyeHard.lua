@@ -1,5 +1,6 @@
 require ("global")
 require ("modifiers")
+require ("dungeon")
 
 -- A copy of the Howling Eye (zone 239, dungeon.lua "howling_hard") for
 -- Louisoix's Taming the Tempest (Sum6g0): Garuda grown stronger. Her fall
@@ -9,6 +10,7 @@ require ("modifiers")
 GARUDA = 1915;
 
 function onCreate(player, contentArea, director)
+	startRaidClock(player, "howling_hard");	-- the duty timer (#710)
 	director:AddMember(player);
 	local garuda = GetWorldManager().SpawnBattleNpcById(GARUDA, contentArea);
 	director:AddMember(garuda);
@@ -20,6 +22,7 @@ function onZoneIn(player, contentArea, director)
 end
 
 function onUpdate(tick, area)
+	checkRaidClock(area);
 end
 
 function onAbort(player, contentArea, director)
