@@ -21817,3 +21817,91 @@ async fn gate_of_nald_lets_a_player_walk_back_in_from_the_field() {
         .position();
     assert_eq!((pos.x, pos.y, pos.z), (-51.2, 192.0, 1.5));
 }
+
+#[tokio::test]
+async fn resumed_event_reads_the_bag_as_it_is_now() {
+    // #678: a LuaPlayer keeps the bag from the start of its event, so two
+    // syntheses in one craft window resolved the second grid against the
+    // first one's bag. A resume given the bag read fresh must answer
+    // `GetItemAtSlot` / `HasItem` from it; one given none keeps the
+    // start-of-event bag.
+    use crate::lua::command::{CommandQueue, LuaCommand};
+    use crate::lua::userdata::{LuaQuestHandle, PlayerSnapshot};
+    use crate::lua::{LuaEngine, LuaNpcSpec, QuestHookArg};
+
+    let dir = std::env::temp_dir().join(format!("xiv-freshbag-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("freshbag.lua");
+    std::fs::write(
+        &script,
+        r#"
+function onTalk(player, quest, npc, eventName)
+    local a = player:GetItemPackage(0):GetItemAtSlot(5);
+    player:RunEventFunction("ask");
+    coroutine.yield("_WAIT_EVENT", player);
+    local b = player:GetItemPackage(0):GetItemAtSlot(5);
+    local c = player:GetItemPackage(0):HasItem(222, 1);
+    player:SendMessage(32, "", tostring(a and a.itemId) .. "/" .. tostring(b and b.itemId) .. "/" .. tostring(c));
+end
+"#,
+    )
+    .unwrap();
+    let engine = LuaEngine::new(&dir);
+
+    let run = |player_id: u32, bag: Option<crate::lua::userdata::BagView>| -> String {
+        let player = PlayerSnapshot {
+            actor_id: player_id,
+            inventory: vec![(111, 1)],
+            inventory_slots: vec![(0, 5, 111)],
+            ..Default::default()
+        };
+        let quest = LuaQuestHandle {
+            player_id,
+            quest_id: 110_001,
+            has_quest: true,
+            sequence: 0,
+            flags: 0,
+            counters: [0; 4],
+            npc_ls_from: 0,
+            npc_ls_msg_step: 0,
+            queue: CommandQueue::new(),
+        };
+        let npc = QuestHookArg::Npc(LuaNpcSpec {
+            actor_id: 0x4730_0001,
+            name: "npc".to_string(),
+            class_name: "PopulaceStandard".to_string(),
+            class_path: "/Chara/Npc/Populace/PopulaceStandard".to_string(),
+            unique_id: "npc".to_string(),
+            zone_id: 230,
+            zone_name: "sea0Town01".to_string(),
+            state: 0,
+            pos: (0.0, 0.0, 0.0),
+            rotation: 0.0,
+            actor_class_id: 1_000_001,
+            quest_graphic: 0,
+        });
+        let first = engine.call_quest_hook(&script, "onTalk", player, quest, vec![npc]);
+        assert!(first.error.is_none(), "onTalk errored: {:?}", first.error);
+        let cmds = engine
+            .fire_player_event_and_drain_with_bag(player_id, &[], bag)
+            .expect("onTalk must be parked on the client reply");
+        cmds.iter()
+            .find_map(|c| match c {
+                LuaCommand::SendMessage { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no SendMessage in {cmds:?}"))
+    };
+
+    assert_eq!(
+        run(0x0250_6781, Some((vec![(222, 1)], vec![(0, 5, 222)]))),
+        "111/222/true",
+        "the resumed slice must see the bag it was given",
+    );
+    assert_eq!(
+        run(0x0250_6782, None),
+        "111/111/false",
+        "with no fresh bag the event keeps its start-of-event bag",
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
