@@ -41,6 +41,15 @@ EXTRA_ROWS = [
     (99000001, 3020537, 1, 1, 3000, 0, 0),
 ]
 
+# ZAM rows left out: (dropListId, itemId). The field spriggans' fancy
+# Hatching-tide eggs (Archon, colored, painted): fancy eggs come only from
+# the cave Sprinting Spriggans (scripts/lua/quests/spl/hatchingtide.lua, #667).
+DROPPED_ROWS = {
+    (2106210, 10012001),
+    (2106211, 10012002),
+    (2106212, 10012003),
+}
+
 
 def known_ids(path, table_re):
     ids = set()
@@ -71,7 +80,7 @@ def main():
     )
     mobs = json.load(open(parsed, encoding="utf-8"))["mob"]
     rows = []
-    skipped = {"class only": 0, "unknown item": 0, "unknown monster": 0}
+    skipped = {"class only": 0, "unknown item": 0, "unknown monster": 0, "dropped": 0}
     for mob_id, mob in sorted(mobs.items(), key=lambda kv: int(kv[0])):
         table = (mob.get("tabs") or {}).get("Drops")
         if not table:
@@ -91,6 +100,9 @@ def main():
                 skipped["unknown item"] += 1
                 continue
             seen.add(item_id)
+            if (int(mob_id), item_id) in DROPPED_ROWS:
+                skipped["dropped"] += 1
+                continue
             # ZAM shows a shard's count before its name ("6 6 6 6 6 Earth
             # Shard"): one count per rank column, all the same.
             counts = re.match(r"^((?:\d+ )+)", label)
@@ -110,7 +122,9 @@ def main():
             "-- hqChance follow the rule in that tool, by item category, not retail data.\n"
             "-- chance and hqChance are per 10000; rarity 0 common, 1 uncommon, 2 rare.\n"
             "-- Server-made lists (tools/drops/zam_drops.py EXTRA_ROWS) come last: 99000001,\n"
-            "-- the Atomos camps' voidsent (map-server src/atomos.rs).\n"
+            "-- the Atomos camps' voidsent (map-server src/atomos.rs). DROPPED_ROWS there are left\n"
+            "-- out. Hatching-tide eggs (10012001-10012012) drop only while the event runs\n"
+            "-- (map-server src/drops.rs, in_season).\n"
             "SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';\n"
             "DELETE FROM `server_drop_lists`;\n"
             "INSERT INTO `server_drop_lists` (`dropListId`, `itemId`, `quantityMin`, `quantityMax`, `chance`, `rarity`, `hqChance`) VALUES\n"
