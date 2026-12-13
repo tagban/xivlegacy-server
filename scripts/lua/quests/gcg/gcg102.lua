@@ -45,7 +45,7 @@ EBRELNAUX				= 1060011;
 BARDO					= 1001580;
 
 -- Places
-BATTLEWARRENS			= {151, 1635.0, 64.0, -604.4, 3.14};
+BATTLEWARRENS			= {151, 1625.0, 36.41, -553.0, 3.14};	-- the foot of the rock (#685)
 
 -- Key items
 MIST_EMITTER			= 11000422;
