@@ -51,6 +51,11 @@ ENPC_DACA_JINJAHL	= 1000202;
 ENPC_SKOEFMYND		= 1000662;
 
 ITEM_NAUTILUS	= 3011203; -- the catch the guild asks for (ZAM)
+-- Says 27 and 101 name the catch with a switch on their second parameter:
+-- 1 Rothlyt Oyster, 2 Nautilus, 3 Bianaq Bream, 4 Ash Tuna, 5 Hammerhead
+-- Shark. Without it the client names the oyster; an item id is outside
+-- the switch and hangs the line.
+CATCH_NAUTILUS	= 2;
 SALE_GIL		= 1000;
 
 REWARD_GIL	= 36000;
@@ -166,18 +171,15 @@ function onTalk(player, quest, npc, eventName)
 		warpTo(player, GUILD_SPOT);
 		return;
 	elseif (seq == SEQ_010 and npcClassId == ENPC_NNMULIKA) then
-		-- Which catch to bring in. Its line names the catch with an item
-		-- macro, but given an item id (any id, not only the nautilus) the
-		-- client's macro times out with a script error and the event never
-		-- returns: no input until a relog. Without it the line still plays.
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
+		-- Which catch to bring in (CATCH_NAUTILUS picks its name).
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent015", CATCH_NAUTILUS);
 		quest:StartSequence(SEQ_015);
 	elseif (seq == SEQ_015 and npcClassId == ENPC_NNMULIKA) then
 		if (player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_NAUTILUS, 1)) then
 			-- Bought for the sale, then fsh30620: the sale closes. It ends
 			-- on an after-warp fade.
 			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_NAUTILUS, 1);
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent015_3", nil, 1); -- no item id: see SEQ_010
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent015_3", CATCH_NAUTILUS, 1);
 			player:AddGil(SALE_GIL);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			quest:StartSequence(SEQ_020);
