@@ -1580,7 +1580,8 @@ const KNOCKBACK_MOVE_STATE: u16 = 2;
 /// straight away from the attacker (along `facing` if they stand on the
 /// same spot), walked in short steps over `ground` (the floor under a
 /// point nearest a height, `None` off the mesh, `Err` when unknown), and
-/// stopped at the last step a wall or cliff doesn't block.
+/// stopped at the last step a wall or cliff doesn't block. Unknown terrain
+/// leaves the actor where it is.
 pub(crate) fn knockback_destination(
     from: common::Vector3,
     at: common::Vector3,
@@ -1603,8 +1604,10 @@ pub(crate) fn knockback_destination(
         let d = (KNOCKBACK_STEP_YALMS * k as f32).min(distance);
         let (x, z) = (at.x + dx * d, at.z + dz * d);
         match ground(x, z, pos.y) {
-            // No terrain for this zone: keep the height.
-            Err(()) => pos = common::Vector3::new(x, pos.y, z),
+            // No terrain for this zone (no 1.23b install, or a zone the
+            // terrain doesn't cover): a blind push can end inside a wall or
+            // past an edge and under the floor (#720), so don't move.
+            Err(()) => return at,
             Ok(Some(y)) if y - pos.y <= KNOCKBACK_MAX_CLIMB && pos.y - y <= KNOCKBACK_MAX_DROP => {
                 pos = common::Vector3::new(x, y, z);
             }
@@ -6327,9 +6330,9 @@ mod knockback_tests {
             Ok(knockback_floor(&floors_at(z), near))
         });
         assert!((to.z - 2.0).abs() < 1e-4 && to.y == 10.0, "{to:?}");
-        // No terrain for the zone: full push, same height.
+        // No terrain for the zone: no push at all (the hit still lands).
         let to = knockback_destination(from, at, 0.0, 1, |_, _, _| Err(()));
-        assert!((to.z - 3.0).abs() < 1e-4 && to.y == 10.0, "{to:?}");
+        assert_eq!(to, at, "{to:?}");
     }
 }
 

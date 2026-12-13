@@ -340,7 +340,9 @@ The Lua side settles the status a command applies; Rust does the rolls.
   over 2 yalms, or leaves the mesh, or lands under another floor 0.75-2.5
   yalms above (inside a ledge or raised rim, which the client drops the player
   through: #720). Without a 1.23b install
-  (`XIVLEGACY_CLIENT_DIR` or `XIV_CLIENT`) it keeps the height. The player is
+  (`XIVLEGACY_CLIENT_DIR` or `XIV_CLIENT`), or in a zone the terrain doesn't
+  cover, the hit lands without the push: a blind push can end inside a wall or
+  past an edge and under the floor (#720). The player is
   sent the in-zone warp SetActorPosition; others see a 0x00CF move.
   KnockbackImmune (Tempered Will, Enduring March) stops both the push and
   the hit-effect bits.

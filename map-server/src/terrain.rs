@@ -499,10 +499,17 @@ fn collect_dats(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
 fn terrain() -> Option<&'static Arc<Terrain>> {
     static T: OnceLock<Option<Arc<Terrain>>> = OnceLock::new();
     T.get_or_init(|| {
-        let dir = std::env::var_os("XIVLEGACY_CLIENT_DIR").or_else(|| std::env::var_os("XIV_CLIENT"))?;
+        let Some(dir) =
+            std::env::var_os("XIVLEGACY_CLIENT_DIR").or_else(|| std::env::var_os("XIV_CLIENT"))
+        else {
+            tracing::warn!(
+                "terrain: XIVLEGACY_CLIENT_DIR (or XIV_CLIENT) not set; knockback hits won't push"
+            );
+            return None;
+        };
         let data = PathBuf::from(dir).join("data");
         if !data.is_dir() {
-            tracing::warn!(path = %data.display(), "terrain: no 1.23b data folder; knockback keeps height");
+            tracing::warn!(path = %data.display(), "terrain: no 1.23b data folder; knockback hits won't push");
             return None;
         }
         tracing::info!(path = %data.display(), "terrain: ground heights from the client install");
@@ -519,6 +526,12 @@ fn terrain() -> Option<&'static Arc<Terrain>> {
 /// while it loads (the first call starts the load on a blocking thread)
 /// and where no answer is possible.
 pub fn floors(zone_name: &str, x: f32, z: f32) -> Floors {
+    // The runtime tests' zone ("test"): flat ground at y 0 everywhere.
+    #[cfg(test)]
+    if zone_name == "test" {
+        let _ = (x, z);
+        return Floors::Known(vec![0.0]);
+    }
     let Some(t) = terrain() else {
         return Floors::Unknown;
     };
