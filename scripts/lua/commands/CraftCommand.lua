@@ -185,7 +185,12 @@ function onEventStarted(player, commandactor, triggerName, arg1, arg2, arg3, arg
     	
 	callClientFunction(player, "delegateCommand", craftJudge, "loadTextData", commandactor);      
 
-	player:ChangeState(30); 
+	-- No ChangeState(30/31/32) for the synthesis, as with gathering's state
+	-- 50 (DummyCommand.lua): in those main states the 1.23b client roots
+	-- the player, and the ChangeState(0) at the end doesn't lift it, so after
+	-- the window closed W/A/S/D and turning did nothing until a relog (#661).
+	-- The client showed no kneel or tool for them either; the event-mode
+	-- widgets keep the player in place while the windows are open.
 	
 	while operationMode ~= 0 do
         
@@ -392,7 +397,6 @@ function onEventStarted(player, commandactor, triggerName, arg1, arg2, arg3, arg
     end	
 	
     player:ResetMusic();
-    player:ChangeState(0);
     player:EndEvent();	
 end
 
@@ -559,7 +563,6 @@ function startCrafting(player, commandactor, craftJudge, hand, recipe, quest)
     -- Synthesis action command ids for this class and hand (CraftJudge.getAvailableStandardCraftCommand).
     local actionBase = 22550 + 6 * (classId - 29) + ((hand == 2) and 3 or 0);
 
-    player:ChangeState(30 + hand);  -- Craft kneeling w/ appropriate tool out
     player:ChangeMusic(73);
     callClientFunction(player, "delegateCommand", craftJudge, "openCraftProgressWidget", commandactor, synth.durability, synth.quality, synth:hqChance());
 
@@ -636,6 +639,5 @@ function startCrafting(player, commandactor, craftJudge, hand, recipe, quest)
     end
 
     player:ResetMusic();
-    player:ChangeState(30);
     return success;
 end
