@@ -4559,6 +4559,14 @@ impl WorldManager {
 
         let bounds = self.seamless_boundaries_for(region_id).await;
         for b in &bounds {
+            // Only the boundaries of the zone the player stands in. A
+            // dungeon or interior shares its region with the field zones
+            // (Shposhae is region 101 like Limsa and La Noscea), and its
+            // own coordinates can fall inside a field boundary's box: the
+            // check then moved the player out of the dungeon (#699).
+            if current_zone_id != b.zone_id_1 && current_zone_id != b.zone_id_2 {
+                continue;
+            }
             if check_pos_in_bounds(
                 position.x, position.z, b.zone1_x1, b.zone1_y1, b.zone1_x2, b.zone1_y2,
             ) {
@@ -5472,6 +5480,55 @@ mod tests {
         // And the session now reflects the new primary zone.
         let updated = wm.session(42).await.unwrap();
         assert_eq!(updated.current_zone_id, 2);
+    }
+
+    /// A zone sharing the region but not named by a boundary (a dungeon
+    /// under the field zones) is never moved by that boundary's boxes
+    /// (#699: Shposhae's corridor at x -49, z 149 sat in the Limsa /
+    /// La Noscea boundary's zone-2 box).
+    #[tokio::test]
+    async fn seamless_check_ignores_boundaries_of_other_zones_in_the_region() {
+        let wm = WorldManager::new();
+        wm.register_zone(mk_zone(1, "east", 103)).await;
+        wm.register_zone(mk_zone(2, "central", 103)).await;
+        wm.register_zone(mk_zone(3, "dungeon", 103)).await;
+
+        let mut s = Session::new(42);
+        s.current_zone_id = 3;
+        wm.upsert_session(s).await;
+
+        let boundary = SeamlessBoundary {
+            id: 1,
+            region_id: 103,
+            zone_id_1: 1,
+            zone_id_2: 2,
+            zone1_x1: -10.0,
+            zone1_y1: -10.0,
+            zone1_x2: 10.0,
+            zone1_y2: 10.0,
+            zone2_x1: 100.0,
+            zone2_y1: 100.0,
+            zone2_x2: 110.0,
+            zone2_y2: 110.0,
+            merge_x1: 20.0,
+            merge_y1: 20.0,
+            merge_x2: 30.0,
+            merge_y2: 30.0,
+        };
+        wm.seamless_boundaries
+            .write()
+            .await
+            .entry(103)
+            .or_default()
+            .push(boundary);
+
+        for (x, z) in [(0.0, 0.0), (105.0, 105.0), (25.0, 25.0)] {
+            let result = wm.seamless_check(100, 42, Vector3::new(x, 0.0, z)).await;
+            assert_eq!(result, SeamlessResult::None, "at ({x}, {z})");
+        }
+        let s = wm.session(42).await.unwrap();
+        assert_eq!(s.current_zone_id, 3);
+        assert_eq!(s.merged_zone_id, None);
     }
 
     #[tokio::test]
