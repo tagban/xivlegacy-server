@@ -55,8 +55,10 @@ RANK_SERGEANT_THIRD		= 21;
 
 MERIT_GOAL				= 1000;
 
--- Rewards
-REWARD_SEALS			= 2000;
+-- Rewards. The client's reward sheet for Gc?701 has one row, the
+-- experience; rows 2-5 are empty and read "-1 gil" in the reward window,
+-- and asking for a row past the last crashes the client (#654). The
+-- officer's lines name no stipend (Gc?702's do), so no seals here.
 REWARD_EXP				= 4400;
 
 NATIONS = {
@@ -204,8 +206,7 @@ function onEmote(player, quest, npc, eventName)
 	local oldRank = GetGCRank(player, n.company);
 	event(player, quest, "promote", oldRank);
 	player:SetGCRank(n.company, RANK_SERGEANT_THIRD);
-	player:AddSeals(n.company, REWARD_SEALS);
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
 	player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:EndEvent();
 	player:CompleteQuest(quest);
