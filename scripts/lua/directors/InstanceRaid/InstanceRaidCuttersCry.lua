@@ -12,9 +12,13 @@ end
 -- on the boss chest or any other NPC does nothing. reloginEvent(contentId,
 -- startTime, finishTime, eventType, clearFlag): no start time means no
 -- countdown, and clearFlag true leaves the timer widget closed (this server
--- sends no time limit).
+-- sends no time limit). The content id is the copy's raid list entry: the
+-- director's clearEvent on the way out names it in its notice
+-- (worldMaster 52021), and with 0 the text never expands (#679).
+CONTENT_ID		= 7;		-- Cutter's Cry in the client's raid list (dungeon.lua OPEN_RAIDS)
+
 function onEventStarted(player, actor, triggerName)
-	callClientFunction(player, "reloginEvent", 0, 0, 0, 0, true);
+	callClientFunction(player, "reloginEvent", CONTENT_ID, 0, 0, 0, true);
 	player:EndEvent();
 end
 
