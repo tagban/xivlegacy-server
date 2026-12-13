@@ -77,7 +77,7 @@ NATIONS = {
 	[2] = {	-- the Order of the Twin Adder: the Ixali clearing, North Shroud
 		questId = 111628, officer = 1500200, commander = 1001835, medal = 2001010, company = 2,
 		salute = { animId = 51, descId = 21429 },	-- Serpent Salute (emote 147)
-		content = "Gcg70101", home = {152, -1219.0, 35.1, -2244.0, -1.57},
+		content = "Gcg70101", home = {152, -1219.0, 22.06, -2244.0, -1.57},
 		merit = { [2206409] = 100, [2206410] = 150, [2206411] = 300 },	-- limbcutter, soilseer, cloudwalker
 		events = {
 			offer = "processEventFULKEStart", hint = "processEventFULKEhint", sent = "processEventFULKEhint2",
