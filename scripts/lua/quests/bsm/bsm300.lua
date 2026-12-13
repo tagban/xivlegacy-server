@@ -67,10 +67,12 @@ REWARD_EXP	= 3000;
 LIMSA_ZONE = 230;
 MIMIDOA_SPOT = { -482.25, 44.5, 405.92, -2.35 };
 FERRY_DOCKS = { -838.0, 6.0, 238.0, 1.57 };
--- Nanawa Mines: the zone-in point and the rubble.
+-- Nanawa Mines: the zone-in point and the rubble. The rubble spot stands on
+-- the floor in front of the rock wall; (86, 168, -1275) was inside the rock
+-- and out of reach of the 3-yalm push circle (#669).
 MINES_ZONE = 176;
 MINES_ENTRANCE = { 109.0, 174.54, -1125.0, 2.622 };
-MINES_RUBBLE = { 86.0, 168.0, -1275.0, 3.14 };
+MINES_RUBBLE = { 86.5, 167.7, -1271.5, 3.14 };
 
 -- The forge's chatter. No speaker is named; the slots go to the same smiths
 -- as in Bsm200 (the "_7_1" variant is the smith's, "_7_2" the armorer's).
