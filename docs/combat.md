@@ -337,7 +337,9 @@ The Lua side settles the status a command applies; Rust does the rolls.
   path in 0.5-yalm steps over the client's own collision floors
   (`map-server/src/terrain.rs`, a port of `tools/terrain/xivterrain.py`;
   field zones only) and stops before a step that climbs over 0.75 or drops
-  over 2 yalms, or leaves the mesh. Without a 1.23b install
+  over 2 yalms, or leaves the mesh, or lands under another floor 0.75-2.5
+  yalms above (inside a ledge or raised rim, which the client drops the player
+  through: #720). Without a 1.23b install
   (`XIVLEGACY_CLIENT_DIR` or `XIV_CLIENT`) it keeps the height. The player is
   sent the in-zone warp SetActorPosition; others see a 0x00CF move.
   KnockbackImmune (Tempered Will, Enduring March) stops both the push and

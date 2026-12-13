@@ -1564,6 +1564,11 @@ const KNOCKBACK_STEP_YALMS: f32 = 0.5;
 /// Most a step may climb, and drop, onto the next floor.
 const KNOCKBACK_MAX_CLIMB: f32 = 0.75;
 const KNOCKBACK_MAX_DROP: f32 = 2.0;
+/// A second floor this little above a step's floor means the step is inside
+/// something solid (a ledge, a rim, a raised edge), not under open sky: the
+/// client drops a player put there through the floor (#720, the Rivenroad
+/// rim). Ceilings face down and aren't floors, so they never count.
+const KNOCKBACK_HEADROOM: f32 = 2.5;
 /// The in-zone quick move a player's client accepts (the GM warp's
 /// SetActorPosition: spawn type 0x11, embedded id 0xC0000000).
 const KNOCKBACK_SPAWN_TYPE: u16 = 0x11;
@@ -1610,6 +1615,20 @@ pub(crate) fn knockback_destination(
     pos
 }
 
+/// The floor a knockback step lands on among `floors` (low to high): the one
+/// nearest `near`, or None (stop) when there is none or another floor sits
+/// within [`KNOCKBACK_HEADROOM`] above it.
+pub(crate) fn knockback_floor(floors: &[f32], near: f32) -> Option<f32> {
+    let y = floors
+        .iter()
+        .copied()
+        .min_by(|a, b| (a - near).abs().total_cmp(&(b - near).abs()))?;
+    let buried = floors
+        .iter()
+        .any(|&f| f - y > KNOCKBACK_MAX_CLIMB && f - y <= KNOCKBACK_HEADROOM);
+    (!buried).then_some(y)
+}
+
 /// Push `target_id` away from `attacker_id` (a landed knockback hit).
 async fn apply_knockback(
     attacker_id: u32,
@@ -1644,9 +1663,7 @@ async fn apply_knockback(
             facing,
             level,
             |x, z, near| match crate::terrain::floors(&zone_name, x, z) {
-                crate::terrain::Floors::Known(f) => Ok(f
-                    .into_iter()
-                    .min_by(|a, b| (a - near).abs().total_cmp(&(b - near).abs()))),
+                crate::terrain::Floors::Known(f) => Ok(knockback_floor(&f, near)),
                 crate::terrain::Floors::Unknown => Err(()),
             },
         );
@@ -6228,6 +6245,22 @@ mod knockback_tests {
     use common::Vector3;
 
     #[test]
+    fn floor_nearest_the_height_unless_something_solid_is_right_above() {
+        // Open ground, and a bridge deck high overhead: the ground.
+        assert_eq!(knockback_floor(&[0.0], 0.0), Some(0.0));
+        assert_eq!(knockback_floor(&[0.0, 21.2], 0.0), Some(0.0));
+        // Standing on the bridge: the deck, nothing above it.
+        assert_eq!(knockback_floor(&[0.0, 21.2], 20.0), Some(21.2));
+        // Rivenroad's rim (z -12 to -18): ledge tops 1.6-2.7 over the floor.
+        assert_eq!(knockback_floor(&[0.0, 1.63, 2.16, 2.34], 0.0), None);
+        assert_eq!(knockback_floor(&[0.0, 2.16, 2.64], 0.0), None);
+        // A low step within the climb is the same floor, not a ledge.
+        assert_eq!(knockback_floor(&[0.0, 0.5], 0.0), Some(0.0));
+        // Off the mesh.
+        assert_eq!(knockback_floor(&[], 0.0), None);
+    }
+
+    #[test]
     fn pushes_straight_away_from_the_attacker() {
         let to = knockback_destination(
             Vector3::new(0.0, 0.0, 0.0),
@@ -6281,6 +6314,19 @@ mod knockback_tests {
         // Off the mesh: stops at the edge.
         let to = knockback_destination(from, at, 0.0, 2, |_, z, _| Ok((z <= 2.5).then_some(10.0)));
         assert!((to.z - 2.5).abs() < 1e-4, "{to:?}");
+        // Into a raised rim (Rivenroad, #720): the ground goes on at the same
+        // height, but from z 2 a ledge top 2.2 above covers it. Stops short.
+        let floors_at = |z: f32| -> Vec<f32> {
+            if z > 2.0 {
+                vec![10.0, 12.2, 12.6]
+            } else {
+                vec![10.0]
+            }
+        };
+        let to = knockback_destination(from, at, 0.0, 3, |_, z, near| {
+            Ok(knockback_floor(&floors_at(z), near))
+        });
+        assert!((to.z - 2.0).abs() < 1e-4 && to.y == 10.0, "{to:?}");
         // No terrain for the zone: full push, same height.
         let to = knockback_destination(from, at, 0.0, 1, |_, _, _| Err(()));
         assert!((to.z - 3.0).abs() < 1e-4 && to.y == 10.0, "{to:?}");
