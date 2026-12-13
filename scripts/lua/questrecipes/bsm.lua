@@ -21,14 +21,16 @@ QuestRecipes.add({
 	materials = { 10002011, 10002011, 10008205 },
 });
 
--- Trembler: a bronze ingot and two nuggets for the hammer and clapper.
+-- Trembler: three bronze ingots, as Iofa says when she hands over the
+-- recipe ("the three bronze ingots needed to make it"). Bronze Ingots are
+-- sold at the forge (Smydhaemr); nuggets are not sold anywhere.
 QuestRecipes.add({
 	quest = 110320, sequences = { 15 },
 	resultItemID = 11000005, resultQuantity = 1,
 	classId = 30, level = 20,
 	crystalId1 = 1000003, crystalQuantity1 = 3,
 	crystalId2 = 1000005, crystalQuantity2 = 2,
-	materials = { 10002011, 10002001, 10002001 },
+	materials = { 10002011, 10002011, 10002011 },
 });
 
 -- Earplug mold: two bronze ingots around an iron core.
