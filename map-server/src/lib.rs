@@ -71,6 +71,7 @@ mod npc;
 mod packets;
 mod processor;
 mod quest_cast;
+pub mod quest_rewards;
 mod runtime;
 mod seasonal;
 mod server;
