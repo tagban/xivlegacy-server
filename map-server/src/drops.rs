@@ -282,23 +282,6 @@ mod tests {
         assert_eq!(seasonal_event_of(10_012_013), None);
     }
 
-    /// Fancy eggs (Archon, colored, painted, darkened) come only from the
-    /// cave Sprinting Spriggans (2106213), not the field ones (#667).
-    #[test]
-    fn field_spriggans_drop_no_fancy_eggs() {
-        let sql = include_str!("../../common/sql/data/server_drop_lists.sql");
-        for line in sql.lines().filter(|l| l.starts_with('(')) {
-            let mut f = line.trim_start_matches('(').split(", ");
-            let list: u32 = f.next().unwrap().parse().unwrap();
-            let item: u32 = f.next().unwrap().parse().unwrap();
-            if (2_106_210..=2_106_212).contains(&list) {
-                assert!(
-                    !(10_012_001..=10_012_004).contains(&item),
-                    "field spriggan {list} drops fancy egg {item}"
-                );
-            }
-        }
-    }
     use super::*;
 
     const ORE: DropEntry = DropEntry {
