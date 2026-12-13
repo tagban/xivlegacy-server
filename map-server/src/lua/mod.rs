@@ -6262,7 +6262,12 @@ mod tests {
         let real = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
         let root = tmpdir();
         std::fs::create_dir_all(root.join("content")).unwrap();
-        for f in ["global.lua", "modifiers.lua", "dungeon.lua", "dungeon_spawns.lua"] {
+        for f in [
+            "global.lua",
+            "modifiers.lua",
+            "dungeon.lua",
+            "dungeon_spawns.lua",
+        ] {
             std::fs::copy(real.join(f), root.join(f)).unwrap();
         }
         let script_path = root.join("content/TestRaidClock.lua");
@@ -6300,7 +6305,11 @@ end
             let mut ids: Vec<u32> = cmds
                 .iter()
                 .filter_map(|c| match c {
-                    LuaCommand::DoZoneChange { player_id, zone_id: 174, .. } => Some(*player_id),
+                    LuaCommand::DoZoneChange {
+                        player_id,
+                        zone_id: 174,
+                        ..
+                    } => Some(*player_id),
                     _ => None,
                 })
                 .collect();
@@ -6322,7 +6331,8 @@ end
         }
 
         // Copy 1 holds the opener 42 and a party member 44: both go.
-        let r = engine.call_content_on_update(&script_path, 1, copy(1, &[42, 44], CommandQueue::new()));
+        let r =
+            engine.call_content_on_update(&script_path, 1, copy(1, &[42, 44], CommandQueue::new()));
         assert!(r.error.is_none(), "update copy 1: {:?}", r.error);
         assert_eq!(put_out(&r.commands), vec![42, 44], "got {:?}", r.commands);
         let left = r
@@ -6333,17 +6343,20 @@ end
         assert_eq!(left, 2, "both leave the copy; got {:?}", r.commands);
 
         // The clock is gone: the next tick of copy 1 does nothing.
-        let r = engine.call_content_on_update(&script_path, 2, copy(1, &[42, 44], CommandQueue::new()));
+        let r =
+            engine.call_content_on_update(&script_path, 2, copy(1, &[42, 44], CommandQueue::new()));
         assert!(r.error.is_none());
         assert!(put_out(&r.commands).is_empty(), "got {:?}", r.commands);
 
         // Copy 2 still has 30 minutes: its players stay, 44 included.
-        let r = engine.call_content_on_update(&script_path, 3, copy(2, &[43, 44], CommandQueue::new()));
+        let r =
+            engine.call_content_on_update(&script_path, 3, copy(2, &[43, 44], CommandQueue::new()));
         assert!(r.error.is_none());
         assert!(
-            !r.commands
-                .iter()
-                .any(|c| matches!(c, LuaCommand::DoZoneChange { .. } | LuaCommand::LeaveContent { .. })),
+            !r.commands.iter().any(|c| matches!(
+                c,
+                LuaCommand::DoZoneChange { .. } | LuaCommand::LeaveContent { .. }
+            )),
             "copy 2 is not due; got {:?}",
             r.commands,
         );
