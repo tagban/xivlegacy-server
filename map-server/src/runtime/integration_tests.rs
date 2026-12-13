@@ -5259,6 +5259,25 @@ async fn every_fishing_pool_spawns_and_a_cast_catches_its_fish() {
     let result = cast_with(41, fish_command, *zone, unique, Some((crow_fly, 1, true)));
     assert!(result.error.is_none(), "{:?}", result.error);
     assert!(gathered(&result.commands));
+
+    // The window opens with fishing's own words (#684): HarvestJudge line 26
+    // with choice 3, "You prepare to cast into the fishable waters", not
+    // choice 1, the mining words.
+    let opening: Vec<&Vec<i64>> = result
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            LuaCommand::SendGameMessage {
+                text_id: 26,
+                params,
+                ..
+            } => Some(params),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opening.len(), 1, "{opening:?}");
+    assert_eq!(opening[0].first(), Some(&3), "{opening:?}");
+    assert_eq!(opening[0].get(2), Some(&3), "{opening:?}");
     assert!(
         bait_used(&result.commands).is_empty(),
         "a lure isn't used by a cast"

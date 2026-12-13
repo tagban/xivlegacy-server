@@ -254,7 +254,10 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
         or harvestType == commandSpearfish;
 
     if isValidHarvestType then
-        player:SendGameMessage(harvestJudge, 26, MESSAGE_TYPE_SYSTEM, 1, harvestGrade);
+        -- "You prepare to <verb> the <place>. (Grade N)" in its own words per
+        -- gathering type (#684): the line and the choice from PREPARE_TEXT.
+        local prep = PREPARE_TEXT[harvestType] or PREPARE_TEXT[commandMine];
+        player:SendGameMessage(harvestJudge, prep[1], MESSAGE_TYPE_SYSTEM, prep[2], harvestGrade, prep[2]);
 
         callClientFunction(player, "delegateCommand", harvestJudge, "openInputWidget", commandActor, harvestType, harvestGrade);
         callClientFunction(player, "delegateCommand", harvestJudge, "orderInputWidget", commandActor, nodeRemainder, nil, harvestType);
@@ -539,6 +542,22 @@ HARVEST_UI = {
     [22003] = {begin = 22704, strike = 22705, cancel = 22706},          -- Log (Chop)
     -- Fishing's Aim button is Wait (22711: cast at the chosen depth); 22707 is unused by 1.23b.
     [22004] = {begin = 22711, strike = 22708, cancel = 22709, wait = 22711}, -- Fish (Jig)
+};
+
+-- The opening line per gathering command, from the HarvestJudge sheet
+-- (client data/03/A2/08/2D): {line, choice}. Line 26 is "You prepare to
+-- {mine|log|cast into} the {mineral deposit|mature tree|fishable waters}.
+-- (Grade N)" and line 27 is "You {quarry|harvest|spearfish} the {rocky
+-- outcrop|lush vegetation|shallow waters}. (Grade N)". The choice picks the
+-- words: the first parameter picks the place, the third the verb, and the
+-- second is the grade, so the choice goes in both the first and third.
+PREPARE_TEXT = {
+    [22002] = {26, 1},  -- Mine
+    [22003] = {26, 2},  -- Log
+    [22004] = {26, 3},  -- Fish
+    [22006] = {27, 1},  -- Quarry
+    [22007] = {27, 2},  -- Harvest
+    [22008] = {27, 3},  -- Spearfish
 };
 
 -- Fishing lines of the HarvestJudge sheet (client data/03/A2/08/2D).
