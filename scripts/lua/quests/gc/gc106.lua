@@ -1,5 +1,6 @@
 require ("global")
 require ("quest")
+require ("gcseals")
 require ("dungeon")
 
 --[[
@@ -163,6 +164,15 @@ local function mayEnter(player)
 		and player:GetHighestLevel() >= ENTRY_LEVEL;
 end
 
+-- The officer's promotion window. This quest holds the officer from start
+-- to finish, which skips the officer's own script (and its promotion
+-- talk), so his story line is followed by it here (#723).
+function promotionTalk(player, n)
+	if (GetSwornGC(player) == n.company) then
+		GCOfficerPromotionTalk(player, n.company);
+	end
+end
+
 function onTalk(player, quest, npc)
 	local sequence = quest:GetSequence();
 	local classId = npc:GetActorClassId();
@@ -176,6 +186,7 @@ function onTalk(player, quest, npc)
 		end
 	elseif (classId == n.officer) then
 		callClientFunction(player, "delegateEvent", player, quest, n.hint);
+		promotionTalk(player, n);
 
 	-- Jagged Crest Cave
 	elseif (classId == YARBOROUGH and sequence <= SEQ_010) then
