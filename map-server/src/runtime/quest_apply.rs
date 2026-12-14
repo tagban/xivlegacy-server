@@ -639,6 +639,10 @@ pub async fn apply_runtime_lua_command(
             crate::runtime::anima::spend(player_id, amount, registry, db).await;
             true
         }
+        LC::GainAnima { player_id, amount } => {
+            crate::runtime::anima::gain(player_id, amount, registry, db).await;
+            true
+        }
         LC::StartBattleleve {
             player_id,
             guildleve_id,

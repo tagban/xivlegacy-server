@@ -1717,6 +1717,26 @@ impl UserData for LuaPlayer {
             );
             Ok(true)
         });
+        // `player:GainAnima(n)`: Living on a Prayer's marks give 1 anima per
+        // prayer. Returns the anima held after it (what the client's
+        // "X anima recovered. You currently have Y." shows).
+        methods.add_method("GainAnima", |_, this, amount: u8| {
+            if !crate::runtime::anima::rules().enabled {
+                return Ok(crate::runtime::anima::max());
+            }
+            push(
+                &this.queue,
+                LuaCommand::GainAnima {
+                    player_id: this.snapshot.actor_id,
+                    amount,
+                },
+            );
+            Ok(crate::runtime::anima::gain_to(
+                this.snapshot.anima,
+                amount,
+                crate::runtime::anima::max(),
+            ))
+        });
         methods.add_method("GetGuildleve", |_, this, _: ()| {
             Ok(match crate::leve::battle::current(this.snapshot.actor_id) {
                 Some((id, difficulty)) => (Some(id), Some(difficulty)),

@@ -1,4 +1,4 @@
--- server_spawn_locations: game data, 2105 rows. Reloaded whole when this file changes.
+-- server_spawn_locations: game data, 2118 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_spawn_locations`;
 INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `actorState`, `animationId`, `customDisplayName`) VALUES
@@ -2113,4 +2113,17 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31936, 5900015, 'copperbell_door_2661', 178, '', 0, -448.0, 107.0, 144.0, 0.0, 0, 0, NULL),
 (31960, 1090238, 'gc_hq_exit_maelstrom', 232, '', 0, 160.0, 0.0, -144.5, 0.0, 0, 0, NULL),
 (31961, 1090265, 'gc_hq_exit_flames', 233, '', 0, 160.0, 0.0, -144.5, 0.0, 0, 0, NULL),
-(31962, 1090264, 'gc_hq_exit_adders', 234, '', 0, 160.0, 0.0, -144.5, 0.0, 0, 0, NULL);
+(31962, 1090264, 'gc_hq_exit_adders', 234, '', 0, 160.0, 0.0, -144.5, 0.0, 0, 0, NULL),
+(31963, 1080134, 'etc304_mark_matron', 206, '', 0, -234.82, 19.86, -1635.33, 0.0, 0, 0, NULL),
+(31964, 1080135, 'etc304_mark_keeper', 151, '', 0, 1480.0, 31.8, -1548.0, 0.0, 0, 0, NULL),
+(31965, 1080129, 'etc304_mark_builder', 153, '', 0, -2309.53, -31.5, -805.16, 0.0, 0, 0, NULL),
+(31966, 1080130, 'etc304_mark_destroyer', 171, '', 0, 1276.19, 261.37, 178.54, 0.0, 0, 0, NULL),
+(31967, 1080131, 'etc304_mark_warden', 171, '', 0, 2382.01, 246.88, -116.8, 0.0, 0, 0, NULL),
+(31968, 1080132, 'etc304_mark_dawn_trader', 209, '', 0, 5.64, 206.51, 302.17, 0.0, 0, 0, NULL),
+(31969, 1080133, 'etc304_mark_dusk_trader', 209, '', 0, -306.22, 206.51, 234.17, 0.0, 0, 0, NULL),
+(31970, 1080123, 'etc304_mark_fury', 148, '', 0, -2584.0, 270.1, -92.0, 0.0, 0, 0, NULL),
+(31971, 1080124, 'etc304_mark_lover', 144, '', 0, 640.0, 303.15, -1388.0, 0.0, 0, 0, NULL),
+(31972, 1080128, 'etc304_mark_wanderer', 135, '', 0, -490.56, 78.33, -2673.39, 0.0, 0, 0, NULL),
+(31973, 1080127, 'etc304_mark_navigator', 230, '', 0, -739.17, 44.0, 435.81, 0.0, 0, 0, NULL),
+(31974, 1080126, 'etc304_mark_spinner', 128, '', 0, 449.58, 46.5, 638.73, 0.0, 0, 0, NULL),
+(31975, 1080125, 'etc304_mark_scholar', 190, '', 0, -536.0, -40.0, 224.0, 0.0, 0, 0, NULL);

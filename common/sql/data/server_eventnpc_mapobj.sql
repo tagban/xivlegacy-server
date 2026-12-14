@@ -1,4 +1,4 @@
--- server_eventnpc_mapobj: game data, 93 rows. Reloaded whole when this file changes.
+-- server_eventnpc_mapobj: game data, 106 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_eventnpc_mapobj`;
 INSERT INTO `server_eventnpc_mapobj` (`id`, `layoutId`, `instanceId`) VALUES
@@ -94,4 +94,17 @@ INSERT INTO `server_eventnpc_mapobj` (`id`, `layoutId`, `instanceId`) VALUES
 (30944, 131, 7238),
 (30945, 131, 7239),
 (30946, 131, 7240),
-(30947, 131, 7242);
+(30947, 131, 7242),
+(31963, 321, 655),
+(31964, 302, 10409),
+(31965, 304, 9404),
+(31966, 402, 19773),
+(31967, 402, 19774),
+(31968, 431, 3549),
+(31969, 431, 3550),
+(31970, 205, 19306),
+(31971, 202, 16758),
+(31972, 104, 100),
+(31973, 121, 3284),
+(31974, 101, 23408),
+(31975, 501, 19325);
