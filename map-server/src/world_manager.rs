@@ -4555,6 +4555,50 @@ impl WorldManager {
         Ok(())
     }
 
+    /// For a player in a duty copy run in a field zone (where
+    /// `seamless_check` is skipped): whether `position` stands in a
+    /// neighbouring zone's seamless box, i.e. past the edge of the duty's
+    /// zone (#708). Read-only.
+    pub async fn duty_step_leaves_zone(&self, session_id: u32, position: Vector3) -> bool {
+        let Some(s) = self.session(session_id).await else {
+            return false;
+        };
+        let Some(zone) = self.zone(s.current_zone_id).await else {
+            return false;
+        };
+        let region_id = zone.read().await.core.region_id as u32;
+        let bounds = self.seamless_boundaries_for(region_id).await;
+        crate::data::in_neighbouring_zone_box(&bounds, s.current_zone_id, position.x, position.z)
+    }
+
+    /// Records (or clears) the player's last spot inside a field duty's
+    /// zone; see `Session::duty_inside_position`.
+    pub async fn set_duty_inside_position(
+        &self,
+        session_id: u32,
+        at: Option<(f32, f32, f32, f32)>,
+    ) {
+        let mut sessions = self.sessions.write().await;
+        if let Some(s) = sessions.get_mut(&session_id) {
+            s.duty_inside_position = at;
+        }
+    }
+
+    /// Whether to tell the player again they're about to leave their duty:
+    /// once per `DUTY_EDGE_TELL_MS` (#708). Records the time when it says yes.
+    pub async fn duty_edge_tell_due(&self, session_id: u32, now_ms: u64) -> bool {
+        const DUTY_EDGE_TELL_MS: u64 = 5_000;
+        let mut sessions = self.sessions.write().await;
+        let Some(s) = sessions.get_mut(&session_id) else {
+            return false;
+        };
+        if s.duty_edge_told_ms != 0 && now_ms < s.duty_edge_told_ms + DUTY_EDGE_TELL_MS {
+            return false;
+        }
+        s.duty_edge_told_ms = now_ms;
+        true
+    }
+
     /// `SeamlessCheck(player)` port. Drives all three possible outcomes:
     ///
     /// * Inside zone-1 box but primary zone isn't zone 1 → fire
