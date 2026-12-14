@@ -692,11 +692,13 @@ impl AIContainer {
                     "battle: monster readies a TP move",
                 );
                 let command_id = cmd.id;
+                let knockback = cmd.knockback;
                 if self.internal_weapon_skill(target_actor_id, cmd, now_ms) {
                     outbox.push(BattleEvent::SkillReady {
                         owner_actor_id: owner_id,
                         target_actor_id,
                         command_id,
+                        knockback,
                     });
                 }
             }

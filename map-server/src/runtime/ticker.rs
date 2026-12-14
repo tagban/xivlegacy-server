@@ -3017,7 +3017,7 @@ mod tests {
     /// carries the client's knockback hit-effect bits; a target with
     /// KnockbackImmune gets the damage without them.
     #[tokio::test]
-    async fn knockback_move_sets_hit_effect_unless_immune() {
+    async fn knockback_move_pushes_unless_immune_without_client_bits() {
         for immune in [false, true] {
             let (ticker, _zone, mut rx) = setup_engaged_npc_vs_player(2.0, |_| {}).await;
             let (catalog, _) = ticker.db.load_global_battle_command_list().await.unwrap();
@@ -3136,20 +3136,14 @@ mod tests {
                 let h = ticker.registry.get(1).await.unwrap();
                 assert_eq!(h.character.read().await.knockback_speed_until_ms, 0);
             }
+            // Never the client's own knockback bits (#720): with them the
+            // client pushes its player again, past the server's spot.
             let kb = crate::runtime::dispatcher::knockback_hit_effect(1);
-            if immune {
-                assert_ne!(
-                    effect & kb,
-                    kb,
-                    "immune target: no knockback bits, effect {effect:#x}"
-                );
-            } else {
-                assert_eq!(
-                    effect & kb,
-                    kb,
-                    "knockback bits on the hit, effect {effect:#x}"
-                );
-            }
+            assert_ne!(
+                effect & kb,
+                kb,
+                "no knockback bits on the hit, effect {effect:#x}"
+            );
         }
     }
 

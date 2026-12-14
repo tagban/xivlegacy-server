@@ -108,6 +108,9 @@ pub enum BattleEvent {
         owner_actor_id: u32,
         target_actor_id: u32,
         command_id: u16,
+        /// The move's knockback level (0 = none): a knockback move starts
+        /// loading the zone's terrain now, so the push has it (#720).
+        knockback: u8,
     },
     CastComplete {
         owner_actor_id: u32,
