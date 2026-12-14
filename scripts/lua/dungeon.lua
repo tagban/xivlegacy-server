@@ -240,6 +240,11 @@ end
 -- out again starts over with a fresh clock.
 RAID_GRACE = 5;		-- seconds; the client's countdown starts a moment after onCreate
 RAID_STALE = 60;	-- seconds past its deadline before an unchecked clock is dropped
+-- The client's own "There are <N> minutes remaining." Before the fight the
+-- NPCs name the retail limit, built into the client's text (Pukwa Pika's
+-- "30 minutes" ignores the number it's given), so when [raids]
+-- time_limit_multiplier isn't 1 each player gets this line once on arrival.
+RAID_TEXT_TIME_REMAINING = 25018;
 raidClock = {};
 
 function startRaidClock(contentArea, key)
@@ -253,7 +258,22 @@ end
 function checkRaidClock(area)
 	local id = area:GetId();
 	local clock = raidClock[id];
-	if clock == nil or os.time() < clock.deadline then return end
+	if clock == nil then return end
+	local now = os.time();
+	if now < clock.deadline then
+		-- RaidLimitSeconds(1) is 60 only at the retail multiplier.
+		if RaidLimitSeconds(1) ~= 60 then
+			clock.told = clock.told or {};
+			local left = math.max(1, math.ceil((clock.deadline - RAID_GRACE - now) / 60));
+			for player in area:GetPlayers() do
+				if player and not clock.told[player.actorId] then
+					clock.told[player.actorId] = true;
+					player:SendGameMessage(GetWorldMaster(), RAID_TEXT_TIME_REMAINING, 0x20, left);
+				end
+			end
+		end
+		return;
+	end
 	raidClock[id] = nil;
 	for player in area:GetPlayers() do
 		if player then
