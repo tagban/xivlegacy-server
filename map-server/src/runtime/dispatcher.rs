@@ -460,7 +460,13 @@ pub async fn dispatch_battle_event(
             owner_actor_id,
             target_actor_id,
             command_id,
+            knockback,
         } => {
+            // The terrain loads on first use; a knockback without it doesn't
+            // push, so start the load during the wind-up (#720).
+            if *knockback > 0 {
+                crate::terrain::preload(&zone.read().await.core.zone_name);
+            }
             // Client text 30126 (English: "<name> readies <command>.",
             // the line beside 30128 "begins casting"). No animation:
             // which 0x0139 animation 1.0 played here is unknown, so only

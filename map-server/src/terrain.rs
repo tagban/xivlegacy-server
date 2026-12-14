@@ -522,6 +522,11 @@ fn terrain() -> Option<&'static Arc<Terrain>> {
     .as_ref()
 }
 
+/// Starts loading `zone_name`'s terrain if it isn't loaded (no-op otherwise).
+pub fn preload(zone_name: &str) {
+    let _ = floors(zone_name, 0.0, 0.0);
+}
+
 /// Every floor under (x, z) in the zone named `zone_name`, or `Unknown`
 /// while it loads (the first call starts the load on a blocking thread)
 /// and where no answer is possible.
