@@ -198,6 +198,18 @@ const BATTLE_REQUIRES_SHIELD: u16 = 16;
 /// How long after a hostile action pressed in passive mode (past its cast
 /// time) the client's follow-up "auto-attack off" 0x00CD is ignored.
 const KEEP_ATTACK_AFTER_PASSIVE_PRESS_MS: u64 = 1_500;
+/// The longest a login window stays open waiting for the client's
+/// `/_init` and the 0x0007 after it (#585).
+pub(crate) const LOGIN_SETTLE_LIMIT_MS: u64 = 15_000;
+
+/// Whether a session's client is still in its login load: the login window
+/// is open, the deadline hasn't passed, and the `/_init` hasn't come in.
+pub(crate) fn login_still_loading(s: &crate::data::Session, now_ms: u64) -> bool {
+    s.defer_warps_until_zone_in_ack
+        && s.login_settle_deadline_ms != 0
+        && !s.login_init_seen
+        && now_ms < s.login_settle_deadline_ms
+}
 /// The in-zone warp that puts a player back inside a field duty's zone
 /// (#708): the quests' own bounce-back (`DoPlayerMoveInZone(..., 0x11)`).
 const DUTY_EDGE_SPAWN_TYPE: u8 = 0x11;
@@ -363,6 +375,8 @@ impl PacketProcessor {
         // `reload_in_flight` / deferred-warp latch from a crashed
         // predecessor session.
         session.defer_warps_until_zone_in_ack = true;
+        session.login_settle_deadline_ms =
+            crate::runtime::clock::server_now_ms() + LOGIN_SETTLE_LIMIT_MS;
         self.world.upsert_session(session).await;
 
         // 3. Build a Character from the loaded row and register it.
@@ -8108,6 +8122,13 @@ impl PacketProcessor {
                     event = %event_name,
                     "RX 0x0133 group-created",
                 );
+                if event_name == "/_init"
+                    && let Some(mut snap) = self.world.session(source).await
+                    && snap.defer_warps_until_zone_in_ack
+                {
+                    snap.login_init_seen = true;
+                    self.world.upsert_session(snap).await;
+                }
                 // Reply with the content-group `/_init` SynchGroupWorkValues
                 // packet. Mirrors pmeteor's `WorldManager.SendGroupInit` →
                 // `ContentGroup.SendInitWorkValues` (Map Server/
@@ -11065,12 +11086,22 @@ impl PacketProcessor {
     /// zone-in echo directly.
     pub(crate) async fn handle_zone_in_complete(&self, session_id: u32) {
         crate::zone_in_trace::close(session_id, "RX 0x0007");
+        let now_ms = crate::runtime::clock::server_now_ms();
         let (deferred_warp, parked_kick) =
             if let Some(mut snap) = self.world.session(session_id).await {
                 snap.reload_in_flight = false;
                 snap.warp_position_pending = false;
-                snap.defer_warps_until_zone_in_ack = false;
-                let deferred = snap.deferred_login_warp.take();
+                // A login's first 0x0007 burst doesn't end the login window:
+                // the client loads on until its `/_init` (#585).
+                let still_loading = login_still_loading(&snap, now_ms);
+                let deferred = if still_loading {
+                    None
+                } else {
+                    snap.defer_warps_until_zone_in_ack = false;
+                    snap.login_settle_deadline_ms = 0;
+                    snap.login_init_seen = false;
+                    snap.deferred_login_warp.take()
+                };
                 // #46 escort R1 — release the content-director kick parked by
                 // the KickEvent appliers (a 0x012F that would have ridden the
                 // content-warp flush AFTER DeleteAllActors is dropped
