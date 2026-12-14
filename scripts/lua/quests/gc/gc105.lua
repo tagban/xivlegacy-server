@@ -1,5 +1,6 @@
 require ("global")
 require ("quest")
+require ("gcseals")
 
 --[[
 
@@ -206,6 +207,15 @@ function onStateChange(player, quest, sequence)
 	end
 end
 
+-- The officer's promotion window. This quest holds the officer from start
+-- to finish, which skips the officer's own script (and its promotion
+-- talk), so his story line is followed by it here (#723).
+function promotionTalk(player, n)
+	if (GetSwornGC(player) == n.company) then
+		GCOfficerPromotionTalk(player, n.company);
+	end
+end
+
 function onTalk(player, quest, npc)
 	local sequence = quest:GetSequence();
 	local classId = npc:GetActorClassId();
@@ -218,6 +228,7 @@ function onTalk(player, quest, npc)
 		end
 	elseif (classId == n.officer) then
 		callClientFunction(player, "delegateEvent", player, quest, n.follow);
+		promotionTalk(player, n);
 
 	elseif (classId == KINNISON and sequence == SEQ_000) then
 		-- "Proceed to the Lotus Stand?" (1 = yes)
