@@ -241,6 +241,15 @@ pub struct Session {
     /// `merge_zones` doesn't re-fire every position tick. (Garlemald-
     /// Server #46 live test.)
     pub merged_zone_id: Option<u32>,
+    /// In a duty copy run in a field zone: the player's last spot that
+    /// wasn't in a neighbouring zone's seamless box (x, y, z, rotation).
+    /// A step into such a box puts them back here (#708). `None` outside
+    /// duties, and until a duty that starts inside a box (the Zephyr Gate
+    /// escort) has been walked out of it.
+    pub duty_inside_position: Option<(f32, f32, f32, f32)>,
+    /// When the player was last told they're about to leave the duty
+    /// (server clock ms), so holding forward at the edge isn't a flood.
+    pub duty_edge_told_ms: u64,
     /// Actor ids the client currently holds in its instance view (C#
     /// `Session.actorInstanceList`). Seeded by `send_zone_in_bundle`
     /// from the zone-in spawn set; grown by `send_instance_update` as
@@ -585,6 +594,21 @@ pub struct SeamlessBoundary {
 
 /// `CheckPosInBounds(x, y, x1, y1, x2, y2)` — matches the C# axis-order-
 /// agnostic bounding-box check (either `x1 < x < x2` or `x1 > x > x2`).
+/// Whether (x, z) stands in a neighbouring zone's box of one of `zone`'s
+/// seamless boundaries: the step that would move a player in the open
+/// world into that zone. Merge strips don't count (they keep the player in
+/// `zone`), nor other zones' boundaries.
+pub fn in_neighbouring_zone_box(bounds: &[SeamlessBoundary], zone: u32, x: f32, z: f32) -> bool {
+    bounds.iter().any(|b| {
+        (b.zone_id_1 == zone
+            && b.zone_id_2 != zone
+            && check_pos_in_bounds(x, z, b.zone2_x1, b.zone2_y1, b.zone2_x2, b.zone2_y2))
+            || (b.zone_id_2 == zone
+                && b.zone_id_1 != zone
+                && check_pos_in_bounds(x, z, b.zone1_x1, b.zone1_y1, b.zone1_x2, b.zone1_y2))
+    })
+}
+
 pub fn check_pos_in_bounds(x: f32, y: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> bool {
     let x_ok = (x1 < x && x < x2) || (x1 > x && x > x2);
     let y_ok = (y1 < y && y < y2) || (y1 > y && y > y2);
@@ -687,6 +711,71 @@ mod seamless_data_tests {
                 )
             })
             .collect()
+    }
+
+    /// The seam table as the server loads it (region ids aren't needed here).
+    fn boundaries() -> Vec<super::SeamlessBoundary> {
+        seam_rows()
+            .into_iter()
+            .enumerate()
+            .map(|(i, (z1, z2, b1, b2, m))| super::SeamlessBoundary {
+                id: i as u32,
+                region_id: 0,
+                zone_id_1: z1,
+                zone_id_2: z2,
+                zone1_x1: b1[0],
+                zone1_y1: b1[1],
+                zone1_x2: b1[2],
+                zone1_y2: b1[3],
+                zone2_x1: b2[0],
+                zone2_y1: b2[1],
+                zone2_x2: b2[2],
+                zone2_y2: b2[3],
+                merge_x1: m[0],
+                merge_y1: m[1],
+                merge_x2: m[2],
+                merge_y2: m[3],
+            })
+            .collect()
+    }
+
+    /// #708: a field duty in the North Shroud (152) ends at Central
+    /// Shroud's (150) box on the road north (x -930 to -870, z -1436 to
+    /// -1423: the strip that, in the open world, moves the player into 150); the duty's own ground, 152's
+    /// own box and other zones' boundaries don't count.
+    #[test]
+    fn duty_edge_is_the_neighbouring_zones_box() {
+        let b = boundaries();
+        let leaves = |zone, x, z| super::in_neighbouring_zone_box(&b, zone, x, z);
+        assert_eq!(seam_zone(-900.0, -1430.0), Some(150));
+        assert!(
+            leaves(152, -900.0, -1430.0),
+            "Central Shroud past the road seam"
+        );
+        assert!(!leaves(152, -1219.0, -2245.0), "Gcg701's Ixal clearing");
+        assert!(
+            !leaves(150, -900.0, -1400.0),
+            "150's own ground, for a 150 duty"
+        );
+        // A point in 152's own box of that boundary stays inside.
+        let own = b
+            .iter()
+            .find(|r| r.zone_id_1 == 152 || r.zone_id_2 == 152)
+            .map(|r| {
+                if r.zone_id_1 == 152 {
+                    (
+                        (r.zone1_x1 + r.zone1_x2) / 2.0,
+                        (r.zone1_y1 + r.zone1_y2) / 2.0,
+                    )
+                } else {
+                    (
+                        (r.zone2_x1 + r.zone2_x2) / 2.0,
+                        (r.zone2_y1 + r.zone2_y2) / 2.0,
+                    )
+                }
+            })
+            .unwrap();
+        assert!(!leaves(152, own.0, own.1), "152's own box at {own:?}");
     }
 
     /// Which zone the seam table hands a player at (x, z) to, if any.

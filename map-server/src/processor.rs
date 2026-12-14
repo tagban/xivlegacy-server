@@ -198,6 +198,14 @@ const BATTLE_REQUIRES_SHIELD: u16 = 16;
 /// How long after a hostile action pressed in passive mode (past its cast
 /// time) the client's follow-up "auto-attack off" 0x00CD is ignored.
 const KEEP_ATTACK_AFTER_PASSIVE_PRESS_MS: u64 = 1_500;
+/// The in-zone warp that puts a player back inside a field duty's zone
+/// (#708): the quests' own bounce-back (`DoPlayerMoveInZone(..., 0x11)`).
+const DUTY_EDGE_SPAWN_TYPE: u8 = 0x11;
+/// How far inside the last good spot a player is put back (#708).
+const DUTY_EDGE_BACK_YALMS: f32 = 1.0;
+/// WorldMaster 34109, "You are about to leave the instance." (the quests
+/// call it TEXT_LEAVING_AREA).
+const TEXT_LEAVING_INSTANCE: u32 = 34109;
 
 impl PacketProcessor {
     pub async fn process_packet(
@@ -11322,16 +11330,87 @@ impl PacketProcessor {
         //    the cross-zone load and hanging "Now Loading". A content instance
         //    is an isolated copy, not the open world, so public-zone seamless
         //    boundaries must not apply inside it. (Garlemald-Server #46.)
-        let in_content_instance = match self.world.session(session_id).await {
-            Some(s) => s
-                .active_content_script
-                .as_ref()
-                .is_some_and(|a| a.parent_zone_id == s.current_zone_id),
-            None => false,
+        let (in_content_instance, duty_inside) = match self.world.session(session_id).await {
+            Some(s) => (
+                s.active_content_script
+                    .as_ref()
+                    .is_some_and(|a| a.parent_zone_id == s.current_zone_id),
+                s.duty_inside_position,
+            ),
+            None => (false, None),
         };
         let seamless = if in_content_instance {
+            // Still, a duty copy has no ground past its zone's edge: the
+            // neighbouring zone's NPCs and zone lines don't stream into it.
+            // A step into the neighbour's box puts the player back on their
+            // last spot inside, with the client's "You are about to leave
+            // the instance." (#708). A duty that starts inside such a box (the
+            // Zephyr Gate escort) isn't held until it's been walked out of.
+            let here = Vector3::new(pkt.x, pkt.y, pkt.z);
+            if self.world.duty_step_leaves_zone(session_id, here).await {
+                if let Some((ix, y, iz, rot)) = duty_inside {
+                    // A yalm further back the way they came, so the client
+                    // doesn't land right on the box's edge.
+                    let (dx, dz) = (ix - pkt.x, iz - pkt.z);
+                    let len = (dx * dx + dz * dz).sqrt();
+                    let (x, z) = if len > 0.01 {
+                        (
+                            ix + dx / len * DUTY_EDGE_BACK_YALMS,
+                            iz + dz / len * DUTY_EDGE_BACK_YALMS,
+                        )
+                    } else {
+                        (ix, iz)
+                    };
+                    self.world
+                        .update_actor_position(actor_id, session_id, Vector3::new(x, y, z))
+                        .await;
+                    crate::runtime::quest_apply::apply_warp_to_position_runtime(
+                        actor_id,
+                        x,
+                        y,
+                        z,
+                        rot,
+                        DUTY_EDGE_SPAWN_TYPE,
+                        &self.registry,
+                        &self.world,
+                    )
+                    .await;
+                    if self
+                        .world
+                        .duty_edge_tell_due(session_id, crate::runtime::clock::server_now_ms())
+                        .await
+                    {
+                        crate::runtime::quest_apply::apply_send_game_message(
+                            actor_id,
+                            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+                            TEXT_LEAVING_INSTANCE,
+                            0x20,
+                            &[],
+                            &self.registry,
+                            &self.world,
+                        )
+                        .await;
+                    }
+                    tracing::info!(
+                        actor = actor_id,
+                        x = pkt.x,
+                        z = pkt.z,
+                        back_x = x,
+                        back_z = z,
+                        "duty edge: step past the zone's seamless edge, put back (#708)"
+                    );
+                    return Ok(());
+                }
+            } else {
+                self.world
+                    .set_duty_inside_position(session_id, Some((pkt.x, pkt.y, pkt.z, pkt.rot)))
+                    .await;
+            }
             crate::world_manager::SeamlessResult::None
         } else {
+            if duty_inside.is_some() {
+                self.world.set_duty_inside_position(session_id, None).await;
+            }
             self.world
                 .seamless_check(actor_id, session_id, Vector3::new(pkt.x, pkt.y, pkt.z))
                 .await
