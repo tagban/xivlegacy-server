@@ -1,8 +1,8 @@
--- server_seamless_zonechange_bounds: game data, 36 rows. Reloaded whole when this file changes.
+-- server_seamless_zonechange_bounds: game data, 37 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_seamless_zonechange_bounds`;
 INSERT INTO `server_seamless_zonechange_bounds` (`id`, `regionId`, `zoneId1`, `zoneId2`, `zone1_boundingbox_x1`, `zone1_boundingbox_y1`, `zone1_boundingbox_x2`, `zone1_boundingbox_y2`, `zone2_boundingbox_x1`, `zone2_boundingbox_x2`, `zone2_boundingbox_y1`, `zone2_boundingbox_y2`, `merge_boundingbox_x1`, `merge_boundingbox_y1`, `merge_boundingbox_x2`, `merge_boundingbox_y2`) VALUES
-(1, 103, 155, 206, 115.0, -1219.0, 55.0, -1217.0, 33.0, 95.0, -1279.0, -1261.0, 55.0, -1219.0, 95.0, -1261.0),
+(1, 103, 155, 206, 115.0, -1219.0, 55.0, -1209.0, 33.0, 95.0, -1279.0, -1261.0, 55.0, -1219.0, 95.0, -1261.0),
 (3, 101, 133, 230, -457.0, 131.0, -436.0, 142.0, -460.0, -439.0, 92.0, 100.0, -454.0, 101.0, -439.0, 128.0),
 (4, 101, 133, 230, -486.0, 228.0, -501.0, 218.0, -482.0, -503.0, 255.0, 242.0, -490.0, 238.0, -501.0, 229.0),
 (5, 101, 133, 128, -85.0, 165.0, -79.0, 185.0, -51.0, -47.0, 149.0, 167.0, -71.0, 160.0, -69.0, 174.0),
@@ -37,4 +37,5 @@ INSERT INTO `server_seamless_zonechange_bounds` (`id`, `regionId`, `zoneId1`, `z
 (34, 102, 143, 145, 764.0, 676.0, 790.0, 692.0, 784.0, 830.0, 708.0, 724.0, 764.0, 692.0, 830.0, 708.0),
 (35, 102, 143, 145, 1096.0, 297.0, 1140.0, 312.0, 1096.0, 1140.0, 328.0, 343.0, 1096.0, 312.0, 1140.0, 328.0),
 (36, 102, 143, 147, -248.0, 900.0, -233.0, 952.0, -279.0, -264.0, 900.0, 952.0, -264.0, 900.0, -248.0, 952.0),
-(37, 102, 143, 148, -1272.0, -48.0, -1257.0, 48.0, -1303.0, -1288.0, -48.0, 48.0, -1288.0, -48.0, -1272.0, 48.0);
+(37, 102, 143, 148, -1272.0, -48.0, -1257.0, 48.0, -1303.0, -1288.0, -48.0, 48.0, -1288.0, -48.0, -1272.0, 48.0),
+(38, 103, 155, 206, 96.0, -1300.0, 140.0, -1219.0, 33.0, 95.0, -1279.0, -1261.0, 55.0, -1261.0, 95.0, -1219.0);

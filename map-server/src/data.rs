@@ -720,6 +720,24 @@ mod seamless_data_tests {
         }
     }
 
+    /// Leaving the Roost / 206 strip by its east side (toward the Roost
+    /// door or the streets east of it) enters Gridania (155), and the
+    /// strip's north edge is deep enough that a walk can't step over it.
+    /// Before, a player from 206 stayed in 206 on Gridania's streets (#722).
+    #[test]
+    fn roost_strip_east_side_is_gridania() {
+        for (x, z, zone) in [
+            (100.0, -1237.0, 155),
+            (105.0, -1227.0, 155),
+            (130.0, -1280.0, 155),
+            (75.0, -1212.0, 155),
+            (64.0, -1270.0, 206),
+        ] {
+            assert_eq!(seam_zone(x, z), Some(zone), "at ({x}, {z})");
+        }
+        assert_eq!(seam_zone(75.0, -1240.0), None, "the strip itself merges");
+    }
+
     /// Central Shroud (150) and South Shroud (154) meet along z 352, from
     /// x 175 to 480, at matching heights (#477).
     #[test]
