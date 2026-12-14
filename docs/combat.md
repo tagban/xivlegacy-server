@@ -338,14 +338,15 @@ The Lua side settles the status a command applies; Rust does the rolls.
   (`map-server/src/terrain.rs`, a port of `tools/terrain/xivterrain.py`;
   field zones only) and stops before a step that climbs over 0.75 or drops
   over 2 yalms, or leaves the mesh, or lands under another floor 0.75-2.5
-  yalms above (inside a ledge or raised rim, which the client drops the player
-  through: #720). Without a 1.23b install
+  yalms above (inside a ledge or raised rim, like Rivenroad's: #720). Without a 1.23b install
   (`XIVLEGACY_CLIENT_DIR` or `XIV_CLIENT`), or in a zone the terrain doesn't
   cover, the hit lands without the push: a blind push can end inside a wall or
   past an edge and under the floor (#720). The player is
   sent the in-zone warp SetActorPosition; others see a 0x00CF move.
-  KnockbackImmune (Tempered Will, Enduring March) stops both the push and
-  the hit-effect bits.
+  KnockbackImmune (Tempered Will, Enduring March) stops the push. The hit
+  carries no knockback hit-effect bits: with them the 1.0 client knocks its
+  player back again by itself, 7-10 yalms past the server's landing spot with
+  no edge check (off Rivenroad's arena, #720).
 - **Command scripts can add a status to the caster**
   (`caster.statusEffects.AddStatusEffect`): Cover gives the paladin Cover,
   so Enhanced Cover's MP on damage taken works.

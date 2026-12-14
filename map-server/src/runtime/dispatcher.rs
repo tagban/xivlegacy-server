@@ -621,7 +621,9 @@ pub async fn dispatch_battle_event(
     }
 }
 
-/// Client hit-effect bits for knockback level 1-5 (0 = none).
+/// Client hit-effect bits for knockback level 1-5 (0 = none). Never sent
+/// (see resolve_action, #720); the tests check that.
+#[cfg(test)]
 pub(crate) fn knockback_hit_effect(level: u8) -> u32 {
     use crate::battle::effects::HitEffect as H;
     match level {
@@ -1571,9 +1573,9 @@ const KNOCKBACK_STEP_YALMS: f32 = 0.5;
 const KNOCKBACK_MAX_CLIMB: f32 = 0.75;
 const KNOCKBACK_MAX_DROP: f32 = 2.0;
 /// A second floor this little above a step's floor means the step is inside
-/// something solid (a ledge, a rim, a raised edge), not under open sky: the
-/// client drops a player put there through the floor (#720, the Rivenroad
-/// rim). Ceilings face down and aren't floors, so they never count.
+/// something solid (a ledge, a rim, a raised edge such as Rivenroad's, #720),
+/// not under open sky. Ceilings face down and aren't floors, so they never
+/// count.
 const KNOCKBACK_HEADROOM: f32 = 2.5;
 /// The in-zone quick move a player's client accepts (the GM warp's
 /// SetActorPosition: spawn type 0x11, embedded id 0xC0000000).
@@ -3039,7 +3041,10 @@ async fn resolve_action(
             }
         }
         // Knockback: a landed hit from a knockback move pushes the target
-        // (client hit-effect bits; the player's client moves itself).
+        // (apply_knockback, over the terrain). No knockback hit-effect bits:
+        // with them the 1.0 client knocks its player back again by itself,
+        // 7-10 yalms past the server's landing spot with no edge check, off
+        // Rivenroad's arena and under its floor (#720).
         if command.knockback > 0
             && target_id != attacker_actor_id
             && dmg_request.is_some_and(|dr| dr.amount > 0)
@@ -3048,13 +3053,11 @@ async fn resolve_action(
                 .mods
                 .get(crate::actor::modifier::Modifier::KnockbackImmune)
                 <= 0.0
-            && let Some(row) = container
+            && container
                 .main_results
-                .iter_mut()
-                .rev()
-                .find(|r| r.target_actor_id == target_id)
+                .iter()
+                .any(|r| r.target_actor_id == target_id)
         {
-            row.effect_id |= knockback_hit_effect(command.knockback);
             knockbacks.push((target_id, command.knockback));
         }
         if is_heal && let (Some(root), Some(atk)) = (&root, &attacker_side) {
