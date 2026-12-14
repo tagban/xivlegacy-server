@@ -46,7 +46,7 @@ BARRACUDA_KNIGHT		= 1000095;	-- "What a speech!"
 CLEARING				= 1090327;
 
 -- Places
-CLEARING_ROAD			= {130, 1043.0, 70.0, -850.0, -1.57};
+CLEARING_ROAD			= {130, 1043.0, 51.9, -850.0, -1.57};	-- on the ground (#728)
 MAELSTROM_HALL			= {232, 163.0, 0.0, -178.0, -1.57};
 
 -- Rewards (the client's reward sheet row: an EXP tier in slot 1, seals in slot 5)
