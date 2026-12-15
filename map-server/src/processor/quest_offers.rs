@@ -76,6 +76,7 @@ const ANY_OF_PREREQUISITES: &[(u32, &[u32])] = &[
     (110859, HATCHING_DILEMMAS),
     (110860, &[110799]),
     (110810, &[110728, 110737, 110746]),
+    (110869, &[111433, 111633, 111833]),
 ];
 
 /// The Dreamer's Gospel in Ul'dah, Gridania and Limsa Lominsa.
@@ -262,15 +263,25 @@ fn rank_gate_hint_only(script_name: &str, chara: &crate::actor::CharaState) -> b
 }
 
 /// The story lines: the main scenario (Man), the company joining quests
-/// (Com) and the Grand Company story (Gc?). At a giver they share with side
+/// (Com), the Grand Company story (Gc?) and the story quests filed as side
+/// quests ([`STORY_SIDE_QUESTS`]). At a giver they share with side
 /// quests they go first: Louisoix gives Ifrit Bleeds (Sum6a0) and A Feast of
 /// Fools (Sum6m0) after It Kills with Fire, and their lower ids held In for
 /// Garuda Wakening (Gc?104), and the company story after it, until both
 /// were done.
 fn is_story_quest(script_name: &str) -> bool {
     let name = script_name.to_ascii_lowercase();
-    name.starts_with("man") || name.starts_with("com") || name.starts_with("gc")
+    name.starts_with("man")
+        || name.starts_with("com")
+        || name.starts_with("gc")
+        || STORY_SIDE_QUESTS.contains(&name.as_str())
 }
+
+/// Quests filed as side quests (`Etc`) that carry the story on after the
+/// Grand Company arc: Living on a Prayer (Etc304) is the 1.23 story's next
+/// step, shared with Louisoix's Hard primal quests, and opens The Raven,
+/// Nevermore.
+const STORY_SIDE_QUESTS: &[&str] = &["etc304"];
 
 /// Quest flag a quest puts on the NPC that takes its hand-in.
 const QFLAG_REWARD: u8 = 4;
@@ -730,6 +741,11 @@ mod tests {
     }
 
     #[test]
+    fn living_on_a_prayer_follows_any_companys_to_kill_a_raven() {
+        assert_eq!(prerequisites(110869, 0), vec![111433, 111633, 111833]);
+    }
+
+    #[test]
     fn the_usual_suspect_follows_any_nations_first_hildibrand_quest() {
         assert_eq!(prerequisites(110849, 0), vec![110828, 110838, 110848]);
     }
@@ -743,6 +759,8 @@ mod tests {
         assert!(!is_story_quest("Sum6a0"));
         assert!(!is_story_quest("Etc1u9"));
         assert!(!is_story_quest("Pgl200"));
+        assert!(is_story_quest("Etc304"));
+        assert!(!is_story_quest("Etc303"));
         // The sort key: story first, then the lowest id.
         let mut keys = [
             (!is_story_quest("Sum6a0"), 110627),

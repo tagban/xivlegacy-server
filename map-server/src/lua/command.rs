@@ -529,6 +529,12 @@ pub enum LuaCommand {
         player_id: u32,
         amount: u8,
     },
+    /// `player:GainAnima(n)`: give `amount` anima, up to the most a player
+    /// can hold (crate::runtime::anima).
+    GainAnima {
+        player_id: u32,
+        amount: u8,
+    },
     /// `player:StartGuildleve(id, difficulty)` at a camp aetheryte.
     StartBattleleve {
         player_id: u32,

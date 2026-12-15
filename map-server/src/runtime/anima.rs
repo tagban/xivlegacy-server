@@ -301,9 +301,50 @@ pub async fn spend(
     Some(left)
 }
 
+/// `anima` plus `amount`, held to `max`.
+pub fn gain_to(anima: u8, amount: u8, max: u8) -> u8 {
+    anima.saturating_add(amount).min(max)
+}
+
+/// Give the player `amount` anima (`player:GainAnima`), up to the most they
+/// can hold, and store it. The amount held after, or `None` when the player
+/// is not here.
+pub async fn gain(
+    player_id: u32,
+    amount: u8,
+    registry: &ActorRegistry,
+    db: &Database,
+) -> Option<u8> {
+    if !rules().enabled {
+        return Some(max());
+    }
+    let handle = registry.get(player_id).await?;
+    let now = now();
+    let (have, stamp) = {
+        let mut c = handle.character.write().await;
+        let (held_now, stamp) = held(c.chara.anima, c.chara.anima_stamp, now);
+        let have = gain_to(held_now, amount, max());
+        c.chara.anima = have;
+        c.chara.anima_stamp = stamp;
+        (have, stamp)
+    };
+    if let Err(e) = db.save_anima(player_id, have, stamp).await {
+        tracing::warn!(player = player_id, error = %e, "anima: save failed");
+    }
+    tracing::info!(player = player_id, amount, have, "anima gained");
+    Some(have)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gain_adds_up_to_the_most_held() {
+        assert_eq!(gain_to(2, 1, 200), 3);
+        assert_eq!(gain_to(199, 3, 200), 200);
+        assert_eq!(gain_to(255, 1, 255), 255);
+    }
 
     const T: i64 = 1_800_000_000;
     const MAX: u8 = RETAIL_MAX;

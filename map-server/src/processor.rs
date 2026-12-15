@@ -2143,6 +2143,9 @@ impl PacketProcessor {
             LC::SpendAnima { player_id, amount } => {
                 crate::runtime::anima::spend(player_id, amount, &self.registry, &self.db).await;
             }
+            LC::GainAnima { player_id, amount } => {
+                crate::runtime::anima::gain(player_id, amount, &self.registry, &self.db).await;
+            }
             LC::SpendLeveAllowance { player_id } => {
                 crate::leve::allowance::spend(player_id, &self.registry, &self.db).await;
             }
