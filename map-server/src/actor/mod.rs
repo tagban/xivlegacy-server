@@ -593,6 +593,9 @@ pub struct Character {
     /// a quest reward, a GM grant) leaves it behind, and the next position
     /// update rebuilds the offers so a level-gated quest shows up.
     pub quest_offers_level: Option<i16>,
+    /// The quests in `quest_offers` that are story quests
+    /// (`quest::is_story_quest`), for `offer_shows_at`.
+    pub quest_offers_story: std::collections::HashSet<u32>,
     /// The food or medicine buff riding the Well Fed status
     /// (`processor/items.rs`); the stat recalc applies it while it lasts.
     /// One per buff status (Well Fed, Medicated, Bloodwall...).
@@ -629,6 +632,34 @@ pub struct Character {
 }
 
 impl Character {
+    /// Whether the quest offered at this NPC shows (marker, talk) over the
+    /// taken quests that use it: always when none do, otherwise as
+    /// `quest::offer_beats_claims` says.
+    pub fn offer_shows_at(&self, actor_class_id: u32) -> bool {
+        let Some((offer, _)) = self.quest_offers.get(&actor_class_id) else {
+            return false;
+        };
+        let claims = self.quest_journal.claims_at(actor_class_id);
+        claims.is_empty()
+            || crate::actor::quest::offer_beats_claims(
+                self.quest_offers_story.contains(offer),
+                &claims,
+            )
+    }
+
+    /// What the player's client shows at an NPC: the quest on offer there
+    /// when it goes ahead of the taken quests (`offer_shows_at`, #725),
+    /// otherwise the taken quests' merged state (#716).
+    pub fn npc_marker(&self, actor_class_id: u32) -> Option<crate::actor::quest::QuestEnpc> {
+        if self.offer_shows_at(actor_class_id) {
+            return self
+                .quest_offers
+                .get(&actor_class_id)
+                .map(|(_, enpc)| *enpc);
+        }
+        self.quest_journal.merged_enpc(actor_class_id)
+    }
+
     /// Classes of the NPCs the player's quests answer for: the givers of
     /// quests on offer and the NPCs taken quests have marked.
     pub fn quest_npc_classes(&self) -> Vec<u32> {
@@ -657,6 +688,7 @@ impl Character {
             quest_journal: crate::actor::quest::QuestJournal::default(),
             quest_offers: Default::default(),
             quest_offers_level: None,
+            quest_offers_story: Default::default(),
             food: Vec::new(),
             status_mods: Default::default(),
             speed_sent: 1.0,
@@ -857,6 +889,27 @@ mod tests {
         assert_eq!(state.hpp(), 100);
         state.hp = -10;
         assert_eq!(state.hpp(), 0);
+    }
+
+    #[test]
+    fn npc_marker_shows_a_story_offer_over_a_story_quests_follow_line() {
+        use crate::actor::quest::{Quest, QuestEnpc, quest_actor_id};
+        const AUBREY: u32 = 1_500_198;
+        let mut c = Character::new(1);
+        // Gcu105 at SEQ_000 leaves Aubrey with no flag (#725).
+        let mut gcu105 = Quest::new(quest_actor_id(111_831), "gcu105");
+        let follow = QuestEnpc::new(AUBREY, 0, true, true, false, false);
+        gcu105.state.add_enpc(follow);
+        c.quest_journal.add(gcu105);
+        assert_eq!(c.npc_marker(AUBREY), Some(follow));
+        // Gcu702 on offer there goes ahead of it.
+        let offer = QuestEnpc::new(AUBREY, 2, true, true, false, false);
+        c.quest_offers.insert(AUBREY, (111_834, offer));
+        c.quest_offers_story.insert(111_834);
+        assert_eq!(c.npc_marker(AUBREY), Some(offer));
+        // A side offer doesn't.
+        c.quest_offers_story.clear();
+        assert_eq!(c.npc_marker(AUBREY), Some(follow));
     }
 
     #[test]
