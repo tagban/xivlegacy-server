@@ -746,9 +746,6 @@ impl QuestJournal {
         Self::default()
     }
 
-    /// The state an NPC shows this player: every active quest's entry
-    /// for its class merged (`QuestEnpc::merged_with`), `None` when no
-    /// active quest sets it (#716).
     /// The taken quests that use this NPC, each as (is a story quest, its
     /// flag there), for [`offer_beats_claims`].
     pub fn claims_at(&self, actor_class_id: u32) -> Vec<(bool, u8)> {
@@ -764,6 +761,9 @@ impl QuestJournal {
             .collect()
     }
 
+    /// The state an NPC shows this player: every active quest's entry
+    /// for its class merged (`QuestEnpc::merged_with`), `None` when no
+    /// active quest sets it (#716).
     pub fn merged_enpc(&self, actor_class_id: u32) -> Option<QuestEnpc> {
         self.slots
             .iter()
