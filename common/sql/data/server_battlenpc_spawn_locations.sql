@@ -4413,7 +4413,7 @@ INSERT INTO `server_battlenpc_spawn_locations` (`bnpcId`, `customDisplayName`, `
 (3742, 'pld0j6_sultansworn_elite', 31327, -110.0, 282.0, -1605.0, 0.0),
 (3743, 'brd0j1_qiqirn_shirrer', 31328, 830.0, -12.2, 1080.0, 0.0),
 (3744, 'brd0j2_bardi', 31329, -173.0, 168.7, -1323.0, 0.0),
-(3745, 'brd0j3_phaia', 31330, -170.0, -4.4, -330.0, 0.0),
+(3745, 'brd0j3_phaia', 31330, -166.0, -7.2, -346.0, 0.0),
 (3746, 'brd0j4_ixali_limbcutter', 31331, -1125.0, 20.21, -1962.0, 0.0),
 (3747, 'brd0j4_ixali_limbcutter', 31331, -1120.0, 20.58, -1970.0, 0.0),
 (3748, 'brd0j6_ixali_cloudwalker', 31332, -1225.0, 21.7, -2245.0, 0.0),

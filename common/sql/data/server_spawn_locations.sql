@@ -1885,7 +1885,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (30157, 1001936, 'brd_pukno_poki_tranquil', 154, '', 0, 890.0, -12.4, 1090.0, -1.6, 0, 0, NULL),
 (30158, 1090947, 'brd0j1_shirrer_trigger', 154, '', 0, 850.0, -12.6, 1080.0, 0.0, 0, 0, NULL),
 (30159, 1090948, 'brd0j2_bardi_trigger', 176, '', 0, -159.0, 167.5, -1299.0, 0.0, 0, 0, NULL),
-(30160, 1090949, 'brd0j3_phaia_trigger', 150, '', 0, -144.8, 2.3, -333.4, 0.0, 0, 0, NULL),
+(30160, 1090949, 'brd0j3_phaia_trigger', 150, '', 0, -153.0, -6.4, -342.0, 0.0, 0, 0, NULL),
 (30161, 1090950, 'brd0j4_hyrstmill_north_trigger', 152, '', 0, -1115.0, 20.04, -1950.0, 0.0, 0, 0, NULL),
 (30162, 1090951, 'brd0j5_cutters_cry_attire', 173, '', 0, -700.0, 279.6, -2232.0, 0.0, 0, 0, NULL),
 (30163, 1090952, 'brd0j5_zahar_ak_attire', 174, '', 0, 2400.0, 247.8, 1540.0, 0.0, 0, 0, NULL),

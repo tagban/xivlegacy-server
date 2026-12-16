@@ -5,7 +5,9 @@ require ("questbattle")
 -- When every foe is down the content has no hostiles left, which fires
 -- "battleComplete" to the director (jobQuest.runFightDirector).
 
-local BNPCS = { 3750, 3751 };
+-- One wolf: two level 30 foes are too much for a lone Lancer 30, the
+-- quest's gate (#764). Spawn 3751 is left unused.
+local BNPCS = { 3750 };
 local FIGHT_LIMIT_SECONDS = 480;
 -- Where a loss sets the player down (outside the trigger circle).
 local SPOT = { 151, 1680.0, 26.6, -900.0, 1.6 };
