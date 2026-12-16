@@ -70,7 +70,8 @@ function onStateChange(player, quest, sequence)
 
 	if (sequence == SEQ_000) then
 		quest:SetENpc(MERLWYB, QFLAG_TALK);
-	elseif (sequence == SEQ_005) then
+	elseif (sequence == SEQ_005 or sequence == SEQ_010) then
+		-- at SEQ_010 the trigger stays so a duty lost to a logout can be entered again
 		quest:SetENpc(ALEPORT, QFLAG_PUSH, false, true);
 	end
 	quest:SetENpc(GUINCUM);
@@ -103,12 +104,19 @@ function onTalk(player, quest, npc)
 end
 
 function onPush(player, quest, npc)
-	if (npc:GetActorClassId() == ALEPORT and quest:getSequence() == SEQ_005 and player:GetDirector() == nil) then
-		-- the betrayal and the machina (false: fade back in where you stand)
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent005_NQ", false);
-		quest:StartSequence(SEQ_010);
-		startGcl103Content(player, quest);
-		return;
+	local sequence = quest:getSequence();
+	if (npc:GetActorClassId() == ALEPORT and player:GetDirector() == nil) then
+		if (sequence == SEQ_005) then
+			-- the betrayal and the machina (false: fade back in where you stand)
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_NQ", false);
+			quest:StartSequence(SEQ_010);
+			startGcl103Content(player, quest);
+			return;
+		elseif (sequence == SEQ_010) then
+			-- the duty was left unfinished (logout, disconnect): straight back in
+			startGcl103Content(player, quest);
+			return;
+		end
 	end
 	player:EndEvent();
 end
