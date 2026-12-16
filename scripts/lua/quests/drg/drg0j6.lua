@@ -34,7 +34,9 @@ local BRIDGE_TRIGGER	= 1090965;
 
 local DRACHEN_MAIL = 8032704;
 
-local FIGHT = { 145, 1515.0, 229.0, 490.0, 1.6 };
+-- On the open slope east of the bridge: the ground at the bridge itself is
+-- a pocket with no way in (#766).
+local FIGHT = { 145, 1645.0, 210.59, 670.0, 1.6 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
