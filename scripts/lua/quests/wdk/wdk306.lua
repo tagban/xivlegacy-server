@@ -25,7 +25,8 @@ experience.
 
 Marcelloix ships stripped in 1.23b; the data gives him a class path and a
 spot in the Oak Atrium. The bank of the Mirror (1091107) is a ???
-object; the orchard is Wdk200's push circle (1091100). In the client the
+object on the ledge above the water (the shore itself can't be walked to,
+#746); the orchard is Wdk200's push circle (1091100). In the client the
 fetish is a requested-items synthesis; here it is a quest recipe
 (questrecipes/wdk.lua), and Nicoliaux checks for the fetish and takes it. Wybir's fight while you craft arrows (says 142-146) was a
 duty; it is not run here, and her briefing moves straight on. The
@@ -69,7 +70,9 @@ REWARD_EXP	= 3600;
 ORCHARD_SPOT = { 206, -36.0, 8.0, -1256.0, 0.0 };
 MARCELLOIX_SPOT = { 206, 1.5, 8.75, -1259.5, -1.57 };
 WYBIR_SPOT = { 154, 1443.0, -13.32, 878.0, -0.7 };
-MIRROR_SPOT = { 150, 262.0, 5.46, -398.0, 0.0 };
+-- On the ledge above the Mirror, by the ???: the water's edge below is a
+-- closed hollow nobody can walk into (#746).
+MIRROR_SPOT = { 150, 202.0, 16.38, -403.0, 1.53 };
 ATRIUM_SPOT = { 206, 13.5, 8.75, -1265.2, -1.5 };
 
 -- Guild chatter, speakers picked by the lines' content.
