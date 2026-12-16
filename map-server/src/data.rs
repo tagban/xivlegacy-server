@@ -245,6 +245,9 @@ pub struct Session {
     /// The client's `/_init` group-created (`RX 0x0133`) has arrived since
     /// login: its next 0x0007 closes the login window.
     pub login_init_seen: bool,
+    /// Server clock ms of the last `RX 0x0007` after `/_init` (0: none
+    /// yet); the login window closes once these have gone quiet.
+    pub login_last_ack_ms: u64,
     /// Secondary zone the player is currently *merged* with at a
     /// seamless boundary strip (C# `Player.zone2`). `Some(z)` while
     /// straddling the merge box of the `current_zone_id`↔`z` boundary;

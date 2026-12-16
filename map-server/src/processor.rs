@@ -202,13 +202,26 @@ const KEEP_ATTACK_AFTER_PASSIVE_PRESS_MS: u64 = 1_500;
 /// `/_init` and the 0x0007 after it (#585).
 pub(crate) const LOGIN_SETTLE_LIMIT_MS: u64 = 15_000;
 
-/// Whether a session's client is still in its login load: the login window
-/// is open, the deadline hasn't passed, and the `/_init` hasn't come in.
-pub(crate) fn login_still_loading(s: &crate::data::Session, now_ms: u64) -> bool {
-    s.defer_warps_until_zone_in_ack
-        && s.login_settle_deadline_ms != 0
-        && !s.login_init_seen
-        && now_ms < s.login_settle_deadline_ms
+/// How long the client's 0x0007s must have stopped, after its `/_init`,
+/// before the login window closes (#585). The second burst is ~7 packets
+/// inside 100 ms; the first of them used to replay a parked exit-line warp
+/// and the rest closed that warp's zone-in window before its bundle went.
+pub(crate) const LOGIN_SETTLE_QUIET_MS: u64 = 1_500;
+
+/// Whether a login window is one the ticker closes (set at login with a
+/// deadline): its 0x0007s only note the time, they never close it.
+pub(crate) fn login_window_held(s: &crate::data::Session) -> bool {
+    s.defer_warps_until_zone_in_ack && s.login_settle_deadline_ms != 0
+}
+
+/// Whether a held login window should close now: the client has had its
+/// `/_init` and its 0x0007s have gone quiet, or the deadline has passed.
+pub(crate) fn login_window_due(s: &crate::data::Session, now_ms: u64) -> bool {
+    login_window_held(s)
+        && (now_ms >= s.login_settle_deadline_ms
+            || (s.login_init_seen
+                && s.login_last_ack_ms != 0
+                && now_ms >= s.login_last_ack_ms + LOGIN_SETTLE_QUIET_MS))
 }
 /// The in-zone warp that puts a player back inside a field duty's zone
 /// (#708): the quests' own bounce-back (`DoPlayerMoveInZone(..., 0x11)`).
@@ -11091,15 +11104,16 @@ impl PacketProcessor {
             if let Some(mut snap) = self.world.session(session_id).await {
                 snap.reload_in_flight = false;
                 snap.warp_position_pending = false;
-                // A login's first 0x0007 burst doesn't end the login window:
-                // the client loads on until its `/_init` (#585).
-                let still_loading = login_still_loading(&snap, now_ms);
-                let deferred = if still_loading {
+                // A login window isn't closed by its 0x0007s: the client loads
+                // on until its `/_init` and the burst after it; the ticker
+                // closes the window once they have gone quiet (#585).
+                let deferred = if login_window_held(&snap) {
+                    if snap.login_init_seen {
+                        snap.login_last_ack_ms = now_ms;
+                    }
                     None
                 } else {
                     snap.defer_warps_until_zone_in_ack = false;
-                    snap.login_settle_deadline_ms = 0;
-                    snap.login_init_seen = false;
                     snap.deferred_login_warp.take()
                 };
                 // #46 escort R1 — release the content-director kick parked by
@@ -12961,5 +12975,33 @@ mod home_point_snapshot_tests {
         let s = build_player_snapshot_from_character(&c);
         assert_eq!(s.homepoint, 1_280_031);
         assert_eq!(s.homepoint_inn, 2);
+    }
+}
+
+#[cfg(test)]
+mod login_settle_tests {
+    use super::*;
+
+    /// #585: neither the login burst's 0x0007s nor the burst after `/_init`
+    /// may close the login window early; it closes once they go quiet.
+    #[test]
+    fn login_window_closes_when_acks_go_quiet_or_at_deadline() {
+        let mut s = crate::data::Session {
+            defer_warps_until_zone_in_ack: true,
+            login_settle_deadline_ms: 15_000,
+            ..crate::data::Session::default()
+        };
+        assert!(login_window_held(&s));
+        assert!(!login_window_due(&s, 1_000), "before /_init it stays open");
+        s.login_init_seen = true;
+        assert!(!login_window_due(&s, 4_000), "/_init alone doesn't close it");
+        s.login_last_ack_ms = 4_500;
+        assert!(!login_window_due(&s, 4_600), "mid-burst it stays open");
+        assert!(login_window_due(&s, 6_000), "quiet after the burst closes it");
+        s.login_init_seen = false;
+        s.login_last_ack_ms = 0;
+        assert!(login_window_due(&s, 15_000), "the deadline closes it");
+        s.login_settle_deadline_ms = 0;
+        assert!(!login_window_held(&s), "no deadline: the old 0x0007 close");
     }
 }

@@ -359,29 +359,30 @@ impl GameTicker {
                 false
             }
         };
-        // A login window whose `/_init` never came: close it at its deadline
-        // and apply the zone change it held (#585).
+        // Close login windows once the client has finished loading (its
+        // `/_init`, then 0x0007s gone quiet) or at the deadline, and apply
+        // the zone change each held (#585).
         {
             let now_ms = crate::runtime::clock::server_now_ms();
             for session in self.world.all_sessions().await {
-                if !session.defer_warps_until_zone_in_ack
-                    || session.login_settle_deadline_ms == 0
-                    || now_ms < session.login_settle_deadline_ms
-                {
+                if !crate::processor::login_window_due(&session, now_ms) {
                     continue;
                 }
+                let at_deadline = now_ms >= session.login_settle_deadline_ms;
                 let Some(mut snap) = self.world.session(session.id).await else {
                     continue;
                 };
                 snap.defer_warps_until_zone_in_ack = false;
                 snap.login_settle_deadline_ms = 0;
                 snap.login_init_seen = false;
+                snap.login_last_ack_ms = 0;
                 let held = snap.deferred_login_warp.take();
                 self.world.upsert_session(snap).await;
                 tracing::info!(
                     session = session.id,
                     held_warp = held.is_some(),
-                    "login window closed at its deadline (no /_init then 0x0007)",
+                    at_deadline,
+                    "login window closed (client done loading, #585)",
                 );
                 if let Some(w) = held {
                     crate::runtime::quest_apply::apply_do_zone_change(
