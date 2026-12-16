@@ -8,7 +8,7 @@ require ("questbattle")
 local BNPCS = { 3745 };
 local FIGHT_LIMIT_SECONDS = 480;
 -- Where a loss sets the player down (outside the trigger circle).
-local SPOT = { 150, -159.7, -0.1, -330.1, 1.6 };
+local SPOT = { 150, -166.0, -7.2, -346.0, 1.6 };
 
 function onCreate(player, contentArea, director)
 	questBattle.create(player, contentArea, director, BNPCS);

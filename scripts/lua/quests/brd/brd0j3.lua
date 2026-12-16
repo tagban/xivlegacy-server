@@ -26,7 +26,9 @@ local SEQ_000 = 0;	-- Defeat Phaia in the Central Shroud.
 local ENPC_JEHANTEL	= 1060039;
 local FIGHT_TRIGGER		 = 1090949;
 
-local FIGHT = { 150, -159.7, -0.1, -330.1, 1.6 };
+-- In the basin below Phaia's retail spawn points: those sit on a bank no
+-- one can walk onto, and the fight leaves you where it started (#760).
+local FIGHT = { 150, -158.0, -6.1, -340.0, 1.6 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
