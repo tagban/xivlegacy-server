@@ -67,7 +67,9 @@ FLAG_WALKED	= 0;	-- wore the armor to the stables
 REWARD_GIL	= 20000;
 REWARD_EXP	= 2000;
 
-LALATTA_SPOT = { 206, 187.5, 27.7, -1394.5, -1.8 };
+-- On the walkway in front of her stall, facing her: her own spot drops
+-- you into a closed pocket under the stall (#748).
+LALATTA_SPOT = { 206, 192.3, 27.7, -1394.2, -1.45 };
 
 -- Guild chatter, speakers picked by the lines' content.
 TALKS = {
