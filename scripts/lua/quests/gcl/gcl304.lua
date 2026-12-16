@@ -76,8 +76,12 @@ function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_005) then
 		quest:SetENpc(MINE_MOUTH, QFLAG_PUSH, false, true);
 		quest:SetENpc(MINE_EXIT, QFLAG_PUSH, false, true);
-		for metal in pairs(METAL_WORKS) do
-			quest:SetENpc(metal, QFLAG_PUSH, false, true);
+		-- a tested works stays quiet: its circle sits on the corridor past the entry spot
+		local data = quest:GetData();
+		for metal, flag in pairs(METAL_WORKS) do
+			if (not data:GetFlag(flag)) then
+				quest:SetENpc(metal, QFLAG_PUSH, false, true);
+			end
 		end
 	elseif (sequence == SEQ_015) then
 		-- still a way out for whoever finishes inside
