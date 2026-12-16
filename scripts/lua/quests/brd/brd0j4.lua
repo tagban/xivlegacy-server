@@ -33,7 +33,9 @@ local SEQ_000	= 0;	-- Escort Jehantel north of Hyrstmill.
 local ENPC_JEHANTEL	= 1060039;
 local VAN_TRIGGER	= 1090950;
 
-local FIGHT = { 152, -1035.0, 19.9, -1985.0, 3.1 };
+-- West of the hill east of the lake cave: the valley beyond it, where this
+-- stood first, has no way in (#762).
+local FIGHT = { 152, -1115.0, 20.51, -1937.0, 3.1 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
