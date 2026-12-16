@@ -12994,10 +12994,16 @@ mod login_settle_tests {
         assert!(login_window_held(&s));
         assert!(!login_window_due(&s, 1_000), "before /_init it stays open");
         s.login_init_seen = true;
-        assert!(!login_window_due(&s, 4_000), "/_init alone doesn't close it");
+        assert!(
+            !login_window_due(&s, 4_000),
+            "/_init alone doesn't close it"
+        );
         s.login_last_ack_ms = 4_500;
         assert!(!login_window_due(&s, 4_600), "mid-burst it stays open");
-        assert!(login_window_due(&s, 6_000), "quiet after the burst closes it");
+        assert!(
+            login_window_due(&s, 6_000),
+            "quiet after the burst closes it"
+        );
         s.login_init_seen = false;
         s.login_last_ack_ms = 0;
         assert!(login_window_due(&s, 15_000), "the deadline closes it");
