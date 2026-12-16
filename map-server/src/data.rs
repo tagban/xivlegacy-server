@@ -234,6 +234,20 @@ pub struct Session {
     /// the full position/zone persistence a live warp performs — from
     /// the `RX 0x0007` arm. (Garlemald-Server #46, round 4.)
     pub deferred_login_warp: Option<DeferredWarp>,
+    /// The login window (`defer_warps_until_zone_in_ack`) stays open past
+    /// the client's first `RX 0x0007` burst: the client is still loading
+    /// until it has had the content group's `/_init` (its `RX 0x0133`) and
+    /// answered with a second 0x0007 burst about 4 s in. A zone change in
+    /// that gap (an exit line the player logged in on) left the client on
+    /// Now Loading for good (#585). Server clock ms when the window closes
+    /// anyway (0: no login window).
+    pub login_settle_deadline_ms: u64,
+    /// The client's `/_init` group-created (`RX 0x0133`) has arrived since
+    /// login: its next 0x0007 closes the login window.
+    pub login_init_seen: bool,
+    /// Server clock ms of the last `RX 0x0007` after `/_init` (0: none
+    /// yet); the login window closes once these have gone quiet.
+    pub login_last_ack_ms: u64,
     /// Secondary zone the player is currently *merged* with at a
     /// seamless boundary strip (C# `Player.zone2`). `Some(z)` while
     /// straddling the merge box of the `current_zone_id`↔`z` boundary;

@@ -359,6 +359,51 @@ impl GameTicker {
                 false
             }
         };
+        // Close login windows once the client has finished loading (its
+        // `/_init`, then 0x0007s gone quiet) or at the deadline, and apply
+        // the zone change each held (#585).
+        {
+            let now_ms = crate::runtime::clock::server_now_ms();
+            for session in self.world.all_sessions().await {
+                if !crate::processor::login_window_due(&session, now_ms) {
+                    continue;
+                }
+                let at_deadline = now_ms >= session.login_settle_deadline_ms;
+                let Some(mut snap) = self.world.session(session.id).await else {
+                    continue;
+                };
+                snap.defer_warps_until_zone_in_ack = false;
+                snap.login_settle_deadline_ms = 0;
+                snap.login_init_seen = false;
+                snap.login_last_ack_ms = 0;
+                let held = snap.deferred_login_warp.take();
+                self.world.upsert_session(snap).await;
+                tracing::info!(
+                    session = session.id,
+                    held_warp = held.is_some(),
+                    at_deadline,
+                    "login window closed (client done loading, #585)",
+                );
+                if let Some(w) = held {
+                    crate::runtime::quest_apply::apply_do_zone_change(
+                        w.player_id,
+                        w.zone_id,
+                        w.private_area,
+                        w.private_area_type,
+                        w.spawn_type,
+                        w.x,
+                        w.y,
+                        w.z,
+                        w.rotation,
+                        &self.registry,
+                        &self.db,
+                        &self.world,
+                        self.lua.as_ref(),
+                    )
+                    .await;
+                }
+            }
+        }
         // Deferred zone-in bundles (retail same-region pacing — see
         // `apply_do_zone_change`). Fire once due; while parked, the
         // position handler holds stale client coordinate reports off
