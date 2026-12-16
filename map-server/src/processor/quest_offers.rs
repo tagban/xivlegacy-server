@@ -22,7 +22,11 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use super::PacketProcessor;
-use crate::actor::quest::QuestEnpc;
+#[cfg(test)]
+use crate::actor::quest::QFLAG_REWARD;
+#[cfg(test)]
+use crate::actor::quest::offer_beats_claims;
+use crate::actor::quest::{QuestEnpc, is_story_quest};
 use crate::lua::command::LuaCommand;
 use crate::runtime::actor_registry::ActorHandle;
 
@@ -262,40 +266,9 @@ fn rank_gate_hint_only(script_name: &str, chara: &crate::actor::CharaState) -> b
     !gc::is_sworn_rank(rank) || rank < gate
 }
 
-/// The story lines: the main scenario (Man), the company joining quests
-/// (Com), the Grand Company story (Gc?) and the story quests filed as side
-/// quests ([`STORY_SIDE_QUESTS`]). At a giver they share with side
-/// quests they go first: Louisoix gives Ifrit Bleeds (Sum6a0) and A Feast of
-/// Fools (Sum6m0) after It Kills with Fire, and their lower ids held In for
-/// Garuda Wakening (Gc?104), and the company story after it, until both
-/// were done.
-fn is_story_quest(script_name: &str) -> bool {
-    let name = script_name.to_ascii_lowercase();
-    name.starts_with("man")
-        || name.starts_with("com")
-        || name.starts_with("gc")
-        || STORY_SIDE_QUESTS.contains(&name.as_str())
-}
-
-/// Quests filed as side quests (`Etc`) that carry the story on after the
-/// Grand Company arc: Living on a Prayer (Etc304) is the 1.23 story's next
-/// step, shared with Louisoix's Hard primal quests, and opens The Raven,
-/// Nevermore.
-const STORY_SIDE_QUESTS: &[&str] = &["etc304"];
-
-/// Quest flag a quest puts on the NPC that takes its hand-in.
-const QFLAG_REWARD: u8 = 4;
-
-/// Whether an offer at an NPC goes ahead of the taken quests that claimed
-/// that NPC, each given as (is a story quest, its flag on the NPC). Only a
-/// story offer does, and only over side quests that aren't handing in to
-/// that NPC.
-fn offer_beats_claims(offer_is_story: bool, claims: &[(bool, u8)]) -> bool {
-    offer_is_story
-        && claims
-            .iter()
-            .all(|(story, flag)| !*story && *flag != QFLAG_REWARD)
-}
+/// An offer's NPC that lost its offer, with what the taken quests show
+/// there (if any use it).
+type RemovedOffer = (QuestEnpc, Option<QuestEnpc>);
 
 impl PacketProcessor {
     /// Rebuild the player's offers and put the markers up (or take stale
@@ -362,6 +335,11 @@ impl PacketProcessor {
         };
         eligible.sort_unstable();
         let eligible = eligible.into_iter().map(|(_, _, _, id)| id);
+        let story_ids: std::collections::HashSet<u32> = metas
+            .iter()
+            .filter(|m| is_story_quest(&m.class_name))
+            .map(|m| m.id)
+            .collect();
         let mut offers: HashMap<u32, (u32, QuestEnpc)> = HashMap::new();
         for quest_id in eligible {
             for enpc in self.quest_givers(handle, quest_id).await {
@@ -371,34 +349,44 @@ impl PacketProcessor {
             }
         }
 
-        let (removed, claimed): (Vec<QuestEnpc>, Vec<u32>) = {
+        // (NPC, what the taken quests show there) for offers that went away,
+        // and the offers each with whether it shows over the taken quests
+        // that use its NPC.
+        let (removed, shown): (Vec<RemovedOffer>, Vec<(QuestEnpc, bool)>) = {
             let mut c = handle.character.write().await;
+            c.quest_offers_story = offers
+                .values()
+                .map(|(id, _)| *id)
+                .filter(|id| story_ids.contains(id))
+                .collect();
             let removed = c
                 .quest_offers
                 .iter()
                 .filter(|(class, _)| !offers.contains_key(class))
-                .map(|(_, (_, enpc))| *enpc)
-                .collect();
-            let claimed = c
-                .quest_journal
-                .slots
-                .iter()
-                .flatten()
-                .flat_map(|q| q.state.current.keys().copied())
+                .map(|(class, (_, enpc))| (*enpc, c.quest_journal.merged_enpc(*class)))
                 .collect();
             c.quest_offers = offers.clone();
             c.quest_offers_level = Some(c.chara.level);
-            (removed, claimed)
+            let shown = offers
+                .iter()
+                .map(|(class, (_, enpc))| (*enpc, c.offer_shows_at(*class)))
+                .collect();
+            (removed, shown)
         };
-        // An NPC a taken quest now uses keeps that quest's marker.
-        for enpc in removed {
-            if !claimed.contains(&enpc.actor_class_id) {
-                self.broadcast_quest_enpc_clear(handle.actor_id, enpc).await;
+        // An NPC a taken quest uses keeps that quest's marker, unless a
+        // story offer goes ahead of it there (`offer_beats_claims`).
+        for (enpc, claim) in removed {
+            match claim {
+                None => self.broadcast_quest_enpc_clear(handle.actor_id, enpc).await,
+                Some(claim) => {
+                    self.broadcast_quest_enpc_update(handle.actor_id, claim)
+                        .await
+                }
             }
         }
-        for (class, (_, enpc)) in &offers {
-            if !claimed.contains(class) {
-                self.broadcast_quest_enpc_update(handle.actor_id, *enpc)
+        for (enpc, shows) in shown {
+            if shows {
+                self.broadcast_quest_enpc_update(handle.actor_id, enpc)
                     .await;
             }
         }
@@ -508,37 +496,7 @@ impl PacketProcessor {
             .quest_offers
             .get(&npc_class_id)
             .map(|(quest_id, _)| *quest_id)?;
-        let claims: Vec<(u32, u8)> = c
-            .quest_journal
-            .slots
-            .iter()
-            .flatten()
-            .filter_map(|q| {
-                q.state
-                    .current
-                    .get(&npc_class_id)
-                    .map(|e| (q.quest_id(), e.quest_flag_type))
-            })
-            .collect();
-        drop(c);
-        if claims.is_empty() {
-            return Some(offer);
-        }
-        let story = |id: u32| {
-            self.lua
-                .as_ref()
-                .and_then(|engine| {
-                    engine
-                        .catalogs()
-                        .quests
-                        .read()
-                        .ok()
-                        .and_then(|m| m.get(&id).map(|m| is_story_quest(&m.class_name)))
-                })
-                .unwrap_or(false)
-        };
-        let claims: Vec<(bool, u8)> = claims.into_iter().map(|(id, f)| (story(id), f)).collect();
-        offer_beats_claims(story(offer), &claims).then_some(offer)
+        c.offer_shows_at(npc_class_id).then_some(offer)
     }
 
     /// `!talkto <class> [name]` aimed at the typing player's own giver of a
@@ -641,11 +599,23 @@ mod tests {
     }
 
     #[test]
+    fn story_offer_beats_a_taken_story_quest_reminder() {
+        // Gcg702 at Fulke with Gcg105 taken: Gcg105 leaves Fulke at
+        // QFLAG_NONE (a follow line only), so the promotion quest goes
+        // ahead of it (#725).
+        assert!(offer_beats_claims(true, &[(true, 0)]));
+        assert!(offer_beats_claims(true, &[(true, 0), (false, 2)]));
+        assert!(!offer_beats_claims(true, &[(true, 0), (true, 2)]));
+        assert!(!offer_beats_claims(false, &[(true, 0)]));
+    }
+
+    #[test]
     fn claims_keep_the_npc_otherwise() {
         // Sum6a0 at SEQ_020 hands in to Louisoix: the reward goes first.
         assert!(!offer_beats_claims(true, &[(false, QFLAG_REWARD)]));
         // A taken story quest keeps its NPC.
         assert!(!offer_beats_claims(true, &[(true, 2)]));
+        assert!(!offer_beats_claims(true, &[(true, QFLAG_REWARD)]));
         // A side offer never beats a claim.
         assert!(!offer_beats_claims(false, &[(false, 0)]));
     }

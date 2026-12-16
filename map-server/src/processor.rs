@@ -7146,13 +7146,13 @@ impl PacketProcessor {
         let Some(player_handle) = self.registry.get(player_id).await else {
             return;
         };
-        // Several quests can set one NPC: the client gets them merged (#716).
+        // Several quests can set one NPC: the client gets them merged (#716),
+        // or the story offer that goes ahead of them (#725).
         let enpc = player_handle
             .character
             .read()
             .await
-            .quest_journal
-            .merged_enpc(enpc.actor_class_id)
+            .npc_marker(enpc.actor_class_id)
             .unwrap_or(enpc);
         let session_id = player_handle.session_id;
         if session_id == 0 {
@@ -7281,8 +7281,7 @@ impl PacketProcessor {
             .character
             .read()
             .await
-            .quest_journal
-            .merged_enpc(enpc.actor_class_id);
+            .npc_marker(enpc.actor_class_id);
         if let Some(merged) = still_set {
             self.broadcast_quest_enpc_update(player_id, merged).await;
             return;

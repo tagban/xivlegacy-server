@@ -687,7 +687,8 @@ pub(crate) fn build_content_group_trio(
 /// offer here, a trigger that streamed in later (or came in a 175 login
 /// bundle as a 209 partner actor) arrived at its class default, push off,
 /// and never fired until a relog near it (#521). A taken quest's own
-/// state wins over an offer on the same NPC, as in `refresh_quest_offers`.
+/// state wins over an offer on the same NPC, as in `refresh_quest_offers`,
+/// unless the offer goes ahead of it (`Character::offer_shows_at`).
 fn quest_enpc_overrides(
     character: &crate::actor::Character,
 ) -> HashMap<u32, crate::actor::quest::QuestEnpc> {
@@ -696,9 +697,13 @@ fn quest_enpc_overrides(
         .iter()
         .map(|(class_id, (_, enpc))| (*class_id, *enpc))
         .collect();
-    // Several quests on one NPC: all of them, merged (#716).
+    // Several quests on one NPC: all of them, merged (#716), unless a story
+    // offer goes ahead of them there (#725).
     for quest in character.quest_journal.slots.iter().flatten() {
         for class_id in quest.state.current.keys() {
+            if character.offer_shows_at(*class_id) {
+                continue;
+            }
             if let Some(merged) = character.quest_journal.merged_enpc(*class_id) {
                 map.insert(*class_id, merged);
             }

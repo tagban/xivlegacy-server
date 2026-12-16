@@ -521,6 +521,49 @@ pub enum AddEnpcOutcome {
 // Quest — one journal slot
 // ---------------------------------------------------------------------------
 
+/// The story lines: the main scenario (Man), the company joining quests
+/// (Com), the Grand Company story (Gc?) and the story quests filed as side
+/// quests ([`STORY_SIDE_QUESTS`]). At a giver they share with side
+/// quests they go first: Louisoix gives Ifrit Bleeds (Sum6a0) and A Feast of
+/// Fools (Sum6m0) after It Kills with Fire, and their lower ids held In for
+/// Garuda Wakening (Gc?104), and the company story after it, until both
+/// were done.
+pub fn is_story_quest(script_name: &str) -> bool {
+    let name = script_name.to_ascii_lowercase();
+    name.starts_with("man")
+        || name.starts_with("com")
+        || name.starts_with("gc")
+        || STORY_SIDE_QUESTS.contains(&name.as_str())
+}
+
+/// Quests filed as side quests (`Etc`) that carry the story on after the
+/// Grand Company arc: Living on a Prayer (Etc304) is the 1.23 story's next
+/// step, shared with Louisoix's Hard primal quests, and opens The Raven,
+/// Nevermore.
+const STORY_SIDE_QUESTS: &[&str] = &["etc304"];
+
+/// Quest flag a quest puts on the NPC that takes its hand-in.
+pub const QFLAG_REWARD: u8 = 4;
+/// Quest flag of an NPC a quest only keeps a line on (no marker).
+pub const QFLAG_NONE: u8 = 0;
+
+/// Whether an offer at an NPC goes ahead of the taken quests that claimed
+/// that NPC, each given as (is a story quest, its flag on the NPC). Only a
+/// story offer does: over side quests that aren't handing in to that NPC,
+/// and over story quests that only leave a reminder line there
+/// (`QFLAG_NONE`). Gcg105 holding Fulke with its follow line kept Gcg702
+/// from being offered until Gcg107 was done (#725).
+pub fn offer_beats_claims(offer_is_story: bool, claims: &[(bool, u8)]) -> bool {
+    offer_is_story
+        && claims.iter().all(|(story, flag)| {
+            if *story {
+                *flag == QFLAG_NONE
+            } else {
+                *flag != QFLAG_REWARD
+            }
+        })
+}
+
 /// Per-slot quest runtime. Owns its [`QuestData`] (flags + counters +
 /// dirty bit) and its [`QuestState`] (active ENPC map).
 #[derive(Debug, Clone)]
@@ -706,6 +749,21 @@ impl QuestJournal {
     /// The state an NPC shows this player: every active quest's entry
     /// for its class merged (`QuestEnpc::merged_with`), `None` when no
     /// active quest sets it (#716).
+    /// The taken quests that use this NPC, each as (is a story quest, its
+    /// flag there), for [`offer_beats_claims`].
+    pub fn claims_at(&self, actor_class_id: u32) -> Vec<(bool, u8)> {
+        self.slots
+            .iter()
+            .flatten()
+            .filter_map(|q| {
+                q.state
+                    .current
+                    .get(&actor_class_id)
+                    .map(|e| (is_story_quest(&q.name), e.quest_flag_type))
+            })
+            .collect()
+    }
+
     pub fn merged_enpc(&self, actor_class_id: u32) -> Option<QuestEnpc> {
         self.slots
             .iter()
