@@ -33,7 +33,9 @@ local KEENING_TRIGGER	= 1090928;
 
 local HEALERS_ROBE = 8032706;
 
-local FIGHT = { 150, 190.0, 3.6, -515.0, 0.0 };
+-- On the ledge west of the hollow below: the hollow has floor but no way
+-- in or out, and the fight leaves you where it started (#758).
+local FIGHT = { 150, 164.0, 16.08, -512.0, 0.0 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
