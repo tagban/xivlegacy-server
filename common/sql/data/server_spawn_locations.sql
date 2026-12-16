@@ -1,4 +1,4 @@
--- server_spawn_locations: game data, 2118 rows. Reloaded whole when this file changes.
+-- server_spawn_locations: game data, 2127 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_spawn_locations`;
 INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `actorState`, `animationId`, `customDisplayName`) VALUES
@@ -2126,4 +2126,13 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31972, 1080128, 'etc304_mark_wanderer', 135, '', 0, -490.56, 78.33, -2673.39, 0.0, 0, 0, NULL),
 (31973, 1080127, 'etc304_mark_navigator', 230, '', 0, -739.17, 44.0, 435.81, 0.0, 0, 0, NULL),
 (31974, 1080126, 'etc304_mark_spinner', 128, '', 0, 449.58, 46.5, 638.73, 0.0, 0, 0, NULL),
-(31975, 1080125, 'etc304_mark_scholar', 190, '', 0, -536.0, -40.0, 224.0, 0.0, 0, 0, NULL);
+(31975, 1080125, 'etc304_mark_scholar', 190, '', 0, -536.0, -40.0, 224.0, 0.0, 0, 0, NULL),
+(31976, 5900015, 'mistbeard_door_3616', 131, '', 0, -2173.5, 8.0, -1541.5, 0.0, 0, 0, NULL),
+(31977, 5900015, 'mistbeard_door_3617', 131, '', 0, -2058.5, -20.0, -1648.1, 0.0, 0, 0, NULL),
+(31978, 5900015, 'mistbeard_door_3621', 131, '', 0, -1938.0, -20.0, -1659.0, 0.0, 0, 0, NULL),
+(31979, 5900015, 'mistbeard_door_3622', 131, '', 0, -1970.0, -20.0, -1658.9, 0.0, 0, 0, NULL),
+(31980, 5900015, 'mistbeard_door_3623', 131, '', 0, -2018.0, -20.0, -1615.0, 0.0, 0, 0, NULL),
+(31981, 5900015, 'mistbeard_door_3624', 131, '', 0, -1921.8, -20.0, -1551.0, 0.0, 0, 0, NULL),
+(31982, 5900015, 'mistbeard_door_3625', 131, '', 0, -1970.0, -20.0, -1631.0, 0.0, 0, 0, NULL),
+(31983, 5900015, 'mistbeard_door_3626', 131, '', 0, -1938.0, -20.0, -1631.0, 0.0, 0, 0, NULL),
+(31984, 5900015, 'mistbeard_door_3627', 131, '', 0, -1922.0, -20.0, -1583.0, 0.0, 0, 0, NULL);
