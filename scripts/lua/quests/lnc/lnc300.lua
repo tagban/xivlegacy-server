@@ -61,6 +61,9 @@ MIRAGE_LOBBY = { -182.6, 190.1, 112.2, 0.0 };
 -- and where you are set down afterwards.
 CARAVAN_FIGHT = { 400.0, 4.65, 25.0, 0.0 };
 CARAVAN_GROUND = { 393.0, 5.55, 22.0, 0.0 };
+-- The Wailers' hall, facing J'moldva; lnc30070 ends on an after-warp fade
+-- too (#740), so you are set down here after it.
+WAILERS_HALL = { 191.6, 27.9, -1589.4, 2.03 };
 
 -- What the Wailers say between steps (the client script names no speaker;
 -- these follow the lines' content).
@@ -138,9 +141,13 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent040");
 		quest:StartSequence(SEQ_030);
 	elseif (npcClassId == ENPC_JMOLDVA and seq == SEQ_040) then
-		-- lnc30070: J'moldva hears how it went.
+		-- lnc30070: J'moldva hears how it went. It ends on an after-warp
+		-- fade; without a move the client stays on Now Loading (#740).
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent070");
 		quest:StartSequence(SEQ_050);
+		player:EndEvent();
+		warpTo(player, 206, WAILERS_HALL);
+		return;
 	elseif (npcClassId == ENPC_WILLELDA and seq == SEQ_050) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent075");
 		-- No reward window (#664): the 1.23b client has no reward rows for this quest.
