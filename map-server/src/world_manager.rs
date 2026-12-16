@@ -6248,4 +6248,16 @@ mod mine_door_tests {
         want.extend(2652..=2661);
         assert_eq!(groups, want);
     }
+
+    /// Mistbeard Cove (zone 131, layout 111 sea_s0_dun01): door 3627 by the
+    /// entrance and the doors behind it walled off the cove's west wing
+    /// (#552). The gates 3619 and 3620 stay shut: the ways around them
+    /// reach everything behind them.
+    #[test]
+    fn every_mistbeard_west_door_spawns_bound_open() {
+        let groups = bound_open_doors("131", "sea0Dungeon01", "mistbeard_door_", 111);
+        let mut want = vec![3616, 3617];
+        want.extend(3621..=3627);
+        assert_eq!(groups, want);
+    }
 }

@@ -1,6 +1,7 @@
 {
   "about": "server = layout + offset; see README.md for how each was checked",
   "layouts": {
+    "sea_s0_dun01": {"offset": [-1730.0, 4.0, -1599.0], "checked": "fit_offsets.py check (2026-12-13): all 111 battle NPC spawns of zone 131 stand on the floor"},
     "fst_f0_dun01": {"offset": [-864.0, -24.0, -2208.0], "checked": "walked in the client (2026-12-12): entrance 1 (-1043, -11.8, -2365) matches the floor (-11.76); go.py walked entrance 1 to the Mnk0j3 Prince trigger (-787, -2353), back to exit 1, entrance 2 to the measure point (-700, -2075), and the Prince spot to the Pld0j2 alux (-761, -2285)"},
     "fst_f0_fld01": {"offset": [0.0, 0.0, 0.0], "checked": "field layouts are in server coordinates; walked to the Blue Badger Gate on it (2026-11-24)"},
     "fst_f0_fld02": {"offset": [0.0, 0.0, 0.0], "checked": "assumed: field layouts are in server coordinates, like the three checked ones; no walk yet"},
@@ -78,6 +79,7 @@
     "152": {"name": "North Shroud", "layouts": ["fst_f0_fld03"]},
     "153": {"name": "West Shroud", "layouts": ["fst_f0_fld04"]},
     "154": {"name": "South Shroud", "layouts": ["fst_f0_fld05"]},
+    "131": {"name": "Mistbeard Cove", "layouts": ["sea_s0_dun01"]},
     "157": {"name": "The Mun-Tuy Cellars", "layouts": ["fst_f0_dun01"]},
     "162": {"name": "Central Shroud", "layouts": ["fst_f0_fld01", "fst_f0_twn01", "fst_f0_ind01"], "same_map": [150, 155, 206]},
     "170": {"name": "Central Thanalan", "layouts": ["wil_w0_fld01", "wil_w0_twn01", "wil_w0_ind01"], "same_map": [170, 175, 209]},
@@ -346,6 +348,78 @@
       "z": 144.0,
       "r": 4.0,
       "note": "isgrp_002661 bound open by the copperbell_door_2661 DoorServer (#550)"
+    },
+    {
+      "name": "Mistbeard door 3616",
+      "zones": [131],
+      "x": -2173.5,
+      "z": -1541.5,
+      "r": 4.0,
+      "note": "isgrp_003616 bound open by the mistbeard_door_3616 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3617",
+      "zones": [131],
+      "x": -2058.5,
+      "z": -1648.1,
+      "r": 4.0,
+      "note": "isgrp_003617 bound open by the mistbeard_door_3617 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3621",
+      "zones": [131],
+      "x": -1938.0,
+      "z": -1659.0,
+      "r": 4.0,
+      "note": "isgrp_003621 bound open by the mistbeard_door_3621 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3622",
+      "zones": [131],
+      "x": -1970.0,
+      "z": -1658.9,
+      "r": 4.0,
+      "note": "isgrp_003622 bound open by the mistbeard_door_3622 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3623",
+      "zones": [131],
+      "x": -2018.0,
+      "z": -1615.0,
+      "r": 4.0,
+      "note": "isgrp_003623 bound open by the mistbeard_door_3623 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3624",
+      "zones": [131],
+      "x": -1921.8,
+      "z": -1551.0,
+      "r": 4.0,
+      "note": "isgrp_003624 bound open by the mistbeard_door_3624 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3625",
+      "zones": [131],
+      "x": -1970.0,
+      "z": -1631.0,
+      "r": 4.0,
+      "note": "isgrp_003625 bound open by the mistbeard_door_3625 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3626",
+      "zones": [131],
+      "x": -1938.0,
+      "z": -1631.0,
+      "r": 4.0,
+      "note": "isgrp_003626 bound open by the mistbeard_door_3626 DoorServer (#552)"
+    },
+    {
+      "name": "Mistbeard door 3627",
+      "zones": [131],
+      "x": -1922.0,
+      "z": -1583.0,
+      "r": 4.0,
+      "note": "isgrp_003627 bound open by the mistbeard_door_3627 DoorServer (#552)"
     }
   ],
   "closed": [
