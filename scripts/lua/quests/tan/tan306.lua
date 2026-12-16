@@ -180,8 +180,11 @@ function onTalk(player, quest, npc, eventName)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent028");
 			quest:StartSequence(SEQ_028);
 		else
-			-- What the boots will need.
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent027_4", ITEM_DAMAGED_BOOTS, 1);
+			-- What the boots will need: "try your hand at crafting 5 pairs of
+			-- dated leather jackboots first". The first argument is the
+			-- client's own item index (0 = the jackboots), the second the
+			-- count; an item catalog id here breaks the client script (#752).
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent027_4", 0, 5);
 		end
 	elseif (npcClassId == ENPC_HEREWARD and seq == SEQ_028) then
 		-- tan30630: the appraisal, and the juggernaut part. It ends on an
