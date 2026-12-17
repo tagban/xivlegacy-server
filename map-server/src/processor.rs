@@ -7345,7 +7345,7 @@ impl PacketProcessor {
             &conditions,
             /* talk */ false,
             /* emote */ false,
-            /* push */ Some(false),
+            /* push */ None, // back to the class default (#781)
             /* notice */ false,
         );
         for mut sub in subpackets {

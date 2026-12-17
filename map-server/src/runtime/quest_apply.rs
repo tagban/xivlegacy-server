@@ -7795,7 +7795,10 @@ async fn broadcast_quest_enpc_clear(
         &conditions,
         false,
         false,
-        Some(false),
+        // Back to each circle's class default, not forced off: quest-only
+        // triggers default to off anyway, but the Waking Sands doors are on
+        // by default and a forced off shut the player in (#781).
+        None,
         false,
     );
     for mut sub in subpackets {
