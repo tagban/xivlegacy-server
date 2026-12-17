@@ -7692,10 +7692,24 @@ async fn broadcast_quest_enpc_graphic(
     else {
         return;
     };
-    let npc_actor_id = {
+    let (npc_actor_id, npc_xz) = {
         let c = npc_handle.character.read().await;
-        c.base.actor_id
+        (c.base.actor_id, (c.base.position_x, c.base.position_z))
     };
+    // Not on the client yet: the stream sends it with this state. A
+    // graphic for an actor the client doesn't have yet keeps that NPC's
+    // marker off when it streams in, until a relog (#768).
+    if world
+        .enpc_update_must_wait(
+            session_id,
+            npc_actor_id,
+            player_xz(&player_handle).await,
+            npc_xz,
+        )
+        .await
+    {
+        return;
+    }
     let mut graphic =
         crate::packets::send::build_set_actor_quest_graphic(npc_actor_id, enpc.quest_flag_type);
     graphic.set_target_id(player_id);
@@ -7754,10 +7768,27 @@ async fn broadcast_quest_enpc_clear(
     else {
         return;
     };
-    let (npc_actor_id, conditions) = {
+    let (npc_actor_id, conditions, npc_xz) = {
         let c = npc_handle.character.read().await;
-        (c.base.actor_id, c.base.event_conditions.clone())
+        (
+            c.base.actor_id,
+            c.base.event_conditions.clone(),
+            (c.base.position_x, c.base.position_z),
+        )
     };
+    // Not on the client yet: it streams in at its class defaults, which is
+    // what this clear sets (#768, launcher #71).
+    if world
+        .enpc_update_must_wait(
+            session_id,
+            npc_actor_id,
+            player_xz(&player_handle).await,
+            npc_xz,
+        )
+        .await
+    {
+        return;
+    }
 
     let subpackets = crate::packets::send::build_actor_event_status_packets(
         npc_actor_id,
