@@ -328,6 +328,20 @@ pub const AGGRO_SCAN_RADIUS: f32 = 50.0;
 pub const AGGRO_LEVEL_CAP: i16 = 10;
 /// TP a monster needs before it readies a TP move.
 pub const MONSTER_SKILL_TP: u16 = 1000;
+
+/// A bomb only Self-destructs once it is down to this share of its HP
+/// (percent). Until then it uses its other moves (#769).
+pub const SELF_DESTRUCT_HPP: i32 = 25;
+
+/// Whether a monster at `hp` of `max_hp` may pick this move on its own:
+/// Self-destruct is a last resort for a hurt bomb, every other move is
+/// open at any HP. A move a GM forces (`!usemove`) skips this.
+pub(crate) fn move_open_at_hp(command: &BattleCommand, hp: i16, max_hp: i16) -> bool {
+    if !crate::runtime::dispatcher::self_destructs(command) {
+        return true;
+    }
+    max_hp > 0 && i32::from(hp) * 100 <= i32::from(max_hp) * SELF_DESTRUCT_HPP
+}
 /// How far past its stop ring a target may stand before a melee
 /// monster steps after it (yalms).
 pub const CHASE_SLACK: f32 = 0.1;
@@ -751,6 +765,7 @@ impl Controller {
         let reach = owner.attack_range;
         let usable: Vec<usize> = (0..self.battle.skills.len())
             .filter(|&i| command_reaches(&self.battle.skills[i], dist, reach))
+            .filter(|&i| move_open_at_hp(&self.battle.skills[i], owner.current_hp, owner.max_hp))
             .collect();
         if usable.is_empty() {
             return None;
@@ -1292,6 +1307,47 @@ mod tests {
             c.tick(200 + MONSTER_SKILL_GAP_MS, o, &arena),
             ControllerDecision::UseSkill { .. }
         ));
+    }
+
+    #[test]
+    fn bomb_self_destructs_only_when_low() {
+        let mut c = Controller::new(ControllerKind::BattleNpc, 1);
+        let mut blast = monster_move(23033, false, 5.0, 0.0);
+        blast.name = "self_destruct".into();
+        c.battle.skills = vec![blast];
+        let arena = arena_with(&[view(10, 2.0, 0.0, 1, true)]);
+        let mut o = owner_view(true, true, Some(10), Some(10));
+        o.tp = 1000;
+        assert!(!matches!(
+            c.tick(100, o, &arena),
+            ControllerDecision::UseSkill { .. }
+        ));
+        o.current_hp = o.max_hp / 4;
+        assert!(matches!(
+            c.tick(200, o, &arena),
+            ControllerDecision::UseSkill { .. }
+        ));
+    }
+
+    #[test]
+    fn a_full_hp_bomb_picks_its_other_move() {
+        let mut c = Controller::new(ControllerKind::BattleNpc, 1);
+        let mut blast = monster_move(23033, false, 5.0, 0.0);
+        blast.name = "self_destruct".into();
+        c.battle.skills = vec![blast, monster_move(23034, false, 5.0, 0.0)];
+        let arena = arena_with(&[view(10, 2.0, 0.0, 1, true)]);
+        let mut o = owner_view(true, true, Some(10), Some(10));
+        o.tp = 1000;
+        for k in 0..20u64 {
+            c.battle.next_skill_ms = 0;
+            assert_eq!(
+                c.tick(100 + k, o, &arena),
+                ControllerDecision::UseSkill {
+                    target_actor_id: 10,
+                    skill_index: 1
+                }
+            );
+        }
     }
 
     #[test]
