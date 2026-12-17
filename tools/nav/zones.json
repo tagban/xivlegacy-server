@@ -2,6 +2,7 @@
   "about": "server = layout + offset; see README.md for how each was checked",
   "layouts": {
     "sea_s0_dun01": {"offset": [-1730.0, 4.0, -1599.0], "checked": "fit_offsets.py check (2026-12-13): all 111 battle NPC spawns of zone 131 stand on the floor"},
+    "sea_s0_dun03": {"offset": [1184.0, -19.9, -767.0], "checked": "fit_offsets.py check (2026-12-17): 4 of 5 spawns of zone 132 on the floor; walked from the 130 entrance (1118, -762) to the Drg0j2 bomb baron with go.py (2026-12-16)"},
     "fst_f0_dun01": {"offset": [-864.0, -24.0, -2208.0], "checked": "walked in the client (2026-12-12): entrance 1 (-1043, -11.8, -2365) matches the floor (-11.76); go.py walked entrance 1 to the Mnk0j3 Prince trigger (-787, -2353), back to exit 1, entrance 2 to the measure point (-700, -2075), and the Prince spot to the Pld0j2 alux (-761, -2285)"},
     "fst_f0_fld01": {"offset": [0.0, 0.0, 0.0], "checked": "field layouts are in server coordinates; walked to the Blue Badger Gate on it (2026-11-24)"},
     "fst_f0_fld02": {"offset": [0.0, 0.0, 0.0], "checked": "assumed: field layouts are in server coordinates, like the three checked ones; no walk yet"},
@@ -80,6 +81,7 @@
     "153": {"name": "West Shroud", "layouts": ["fst_f0_fld04"]},
     "154": {"name": "South Shroud", "layouts": ["fst_f0_fld05"]},
     "131": {"name": "Mistbeard Cove", "layouts": ["sea_s0_dun01"]},
+    "132": {"name": "Cassiopeia Hollow", "layouts": ["sea_s0_dun03"]},
     "157": {"name": "The Mun-Tuy Cellars", "layouts": ["fst_f0_dun01"]},
     "162": {"name": "Central Shroud", "layouts": ["fst_f0_fld01", "fst_f0_twn01", "fst_f0_ind01"], "same_map": [150, 155, 206]},
     "170": {"name": "Central Thanalan", "layouts": ["wil_w0_fld01", "wil_w0_twn01", "wil_w0_ind01"], "same_map": [170, 175, 209]},
