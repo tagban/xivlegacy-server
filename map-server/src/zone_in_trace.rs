@@ -21,7 +21,7 @@
 //!
 //! With no window open, [`observe`] is a single atomic load.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -35,6 +35,9 @@ const OPCODE_PONG: u16 = 0x0001;
 
 /// How many non-bundle subpackets a window remembers for its stuck warning.
 const KEEP_OTHERS: usize = 48;
+
+/// How many runs of the player's own bundle opcodes a window remembers.
+const KEEP_SELF_RUNS: usize = 64;
 
 const SUBPACKET_HEADER: usize = 0x10;
 const GAME_MESSAGE_HEADER: usize = 0x10;
@@ -56,6 +59,12 @@ struct Window {
     recipe: &'static str,
     bundle_started_ms: Option<u128>,
     bundle_subpackets: u32,
+    /// Bundle subpackets per opcode (#777: a hung bundle and a good one
+    /// to the same spot differed only in their counts).
+    bundle_opcodes: BTreeMap<u16, u32>,
+    /// The opcodes of the bundle subpackets the player's own actor sends
+    /// itself, in order, as runs of (opcode, count).
+    bundle_self: Vec<(u16, u32)>,
     other_subpackets: u32,
     pongs: u32,
     reported_stuck: bool,
@@ -65,6 +74,41 @@ struct Window {
 }
 
 impl Window {
+    fn bundle_opcodes_text(&self) -> String {
+        self.bundle_opcodes
+            .iter()
+            .map(|(op, n)| format!("0x{op:04X}x{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn bundle_self_text(&self) -> String {
+        self.bundle_self
+            .iter()
+            .map(|(op, n)| {
+                if *n == 1 {
+                    format!("0x{op:04X}")
+                } else {
+                    format!("0x{op:04X}x{n}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn count_bundle(&mut self, sp: &SubpacketInfo) {
+        self.bundle_subpackets += 1;
+        *self.bundle_opcodes.entry(sp.opcode).or_insert(0) += 1;
+        if sp.source == sp.target {
+            let room = self.bundle_self.len() < KEEP_SELF_RUNS;
+            match self.bundle_self.last_mut() {
+                Some((op, n)) if *op == sp.opcode => *n += 1,
+                _ if room => self.bundle_self.push((sp.opcode, 1)),
+                _ => {}
+            }
+        }
+    }
+
     fn others_text(&self) -> String {
         self.others
             .iter()
@@ -95,6 +139,8 @@ pub fn open(session_id: u32, zone: u32, old_zone: u32, recipe: &'static str) {
                 recipe,
                 bundle_started_ms: None,
                 bundle_subpackets: 0,
+                bundle_opcodes: BTreeMap::new(),
+                bundle_self: Vec::new(),
                 other_subpackets: 0,
                 pongs: 0,
                 reported_stuck: false,
@@ -144,6 +190,8 @@ pub fn close(session_id: u32, reason: &'static str) {
             bundle_subpackets = w.bundle_subpackets,
             other_subpackets = w.other_subpackets,
             pongs = w.pongs,
+            bundle_opcodes = %w.bundle_opcodes_text(),
+            bundle_self = %w.bundle_self_text(),
             "zone-in window closed",
         );
     }
@@ -211,7 +259,7 @@ pub fn observe(bytes: &[u8]) {
         let logged = with_windows(|w| {
             let win = w.get_mut(&sp.target)?;
             if bundle_of == Some(sp.target) {
-                win.bundle_subpackets += 1;
+                win.count_bundle(&sp);
                 return None;
             }
             if sp.opcode == OPCODE_PONG {
@@ -271,6 +319,8 @@ pub fn report_stuck() -> Vec<u32> {
             other_subpackets = w.other_subpackets,
             pongs = w.pongs,
             others = %w.others_text(),
+            bundle_opcodes = %w.bundle_opcodes_text(),
+            bundle_self = %w.bundle_self_text(),
             "no RX 0x0007 since the zone change latch: client may be stuck on Now Loading (#585)",
         );
     }
@@ -329,11 +379,16 @@ mod tests {
         bundle(S, async {
             observe(&game_message(0x00E2, 0x1, S));
             observe(&game_message(0x00CA, 0x1, S));
+            observe(&game_message(0x00CA, S, S));
+            observe(&game_message(0x00CA, S, S));
+            observe(&game_message(0x0137, S, S));
         })
         .await;
 
         let w = with_windows(|w| w.get(&S).cloned()).expect("window open");
-        assert_eq!(w.bundle_subpackets, 2);
+        assert_eq!(w.bundle_subpackets, 5);
+        assert_eq!(w.bundle_opcodes_text(), "0x00CAx3 0x00E2x1 0x0137x1");
+        assert_eq!(w.bundle_self_text(), "0x00CAx2 0x0137");
         assert_eq!(w.other_subpackets, 1);
         assert_eq!(w.pongs, 1);
         assert_eq!(w.others.len(), 1);
