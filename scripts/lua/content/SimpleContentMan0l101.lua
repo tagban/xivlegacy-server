@@ -72,14 +72,11 @@ CLOSE_HP_RATIO = 0.85;       -- at/below → "Phew... much closer than I'd have 
 ESCORT_RING_CLASS = 1290003;
 RING_MOVE_TICKS = 1;         -- re-home the halo EVERY 500 ms frame (one 0x00CF on one invisible marker — cheap; 4 lagged ~13.6u at run pace). #199
 
--- Every escort ambusher is the same chigoe class 2205603, whose
--- gamedata_actor_class displayNameId is 3205603 ("ankle biter"). The
--- engaged/defeated rows 30120/30121 take their subject from the
--- DispId-sender wire family (0x0161-0x0165 — pmeteor
--- Player.SendGameMessageDisplayIDSender), i.e. a STATIC name-sheet id in
--- the packet header; a runtime mob actor id in the LuaParam slot leaves
--- the name BLANK (" is engaged." — live 2026-07-05). (#199 round 2.)
-ANKLE_BITER_DISPLAY_ID = 3205603;
+-- Every escort ambusher is the same chigoe class 2205603 ("ankle biter").
+-- The engaged/defeated rows 30120/30121 take their subject from an
+-- ACTOR-typed LuaParam: pass the mob itself (Lua actor object), not its
+-- number. A plain-number id renders a blank subject, and the DispId-sender
+-- family prints the name as a speaker ("Chinchilla:  is engaged.").
 
 -- Sisipu's path: the PLAYER'S OWN recorded footsteps (round 7f, extended
 -- to the lighthouse in round 8). Decoded from the player's full
@@ -211,7 +208,7 @@ function onCreate(starterPlayer, contentArea, director)
 		reminded5 = false,
 		sawEscort = false,   -- Sisipu observed alive at least once (death detection)
 		waveEscortFought = false,   -- Sisipu engaged during the current wave (thank-you variant)
-		mobsLive = {},       -- actorId → true for position-synced live biters (defeat announcements)
+		mobsLive = {},       -- actorId → actor for position-synced live biters (defeat announcements)
 		mobsEngaged = {},    -- actorId → true once "<mob> is engaged." was announced
 		ringActorId = nil,   -- minimap-halo object id (re-acquired from the roster per tick)
 	};
@@ -446,7 +443,7 @@ function onUpdate(tick, area)
 		if mob and state.ringActorId ~= nil and mob.actorId == state.ringActorId then
 			ring = mob;
 		elseif mob and positionLive(mob) then
-			liveIds[mob.actorId] = true;
+			liveIds[mob.actorId] = mob;  -- kept for the defeat line's subject
 			local dMob = math.min(
 				dist2d(mob.positionX, mob.positionZ, escort.positionX, escort.positionZ),
 				dist2d(mob.positionX, mob.positionZ, owner.positionX, owner.positionZ))
@@ -465,12 +462,10 @@ function onUpdate(tick, area)
 					anyEngaged = true
 				end
 				-- "Ankle biter is engaged." — announced once per mob on
-				-- its first engaged tick. Subject rides the DispId-sender
-				-- family (see ANKLE_BITER_DISPLAY_ID) — an actor-id
-				-- LuaParam rendered a blank subject.
+				-- its first engaged tick; the mob itself is the subject.
 				if not state.mobsEngaged[mob.actorId] then
 					state.mobsEngaged[mob.actorId] = true;
-					owner:SendGameMessageLocalizedDisplayName(GetWorldMaster(), TEXT_MOB_ENGAGED, 0x20, ANKLE_BITER_DISPLAY_ID);
+					owner:SendGameMessage(GetWorldMaster(), TEXT_MOB_ENGAGED, 0x20, mob);
 				end
 			end
 			if dMob < nearestD then
@@ -482,12 +477,11 @@ function onUpdate(tick, area)
 		end
 	end
 	-- "Ankle biter is defeated." — the roster is live-only, so a
-	-- previously-seen biter vanishing from it died this tick. Subject
-	-- rides the DispId-sender family (see ANKLE_BITER_DISPLAY_ID); this
-	-- also sidesteps the dead mob no longer being client-resolvable.
-	for id in pairs(state.mobsLive) do
+	-- previously-seen biter vanishing from it died this tick. Its actor,
+	-- kept from the last tick, is the subject.
+	for id, deadMob in pairs(state.mobsLive) do
 		if not liveIds[id] then
-			owner:SendGameMessageLocalizedDisplayName(GetWorldMaster(), TEXT_MOB_DEFEATED, 0x20, ANKLE_BITER_DISPLAY_ID);
+			owner:SendGameMessage(GetWorldMaster(), TEXT_MOB_DEFEATED, 0x20, deadMob);
 		end
 	end
 	state.mobsLive = liveIds;

@@ -93,11 +93,11 @@ RECORD_MODE = false;
 LEAD_DISTANCE = 5.0;         -- Powle closes to within this of the player (the follow gap)
 MOVE_EPSILON = 0.3;          -- (reserved) minimum player displacement to count as "walking"
 
--- Same ambusher family as the Limsa escort: chigoe class 2205603,
--- displayNameId 3205603 ("ankle biter"). The engaged/defeated rows
--- 30120/30121 take their subject from the DispId-sender wire family
--- (see #199/#202 — an actor-id LuaParam renders a blank subject).
-ANKLE_BITER_DISPLAY_ID = 3205603;
+-- Same ambusher family as the Limsa escort: chigoe class 2205603.
+-- The engaged/defeated rows 30120/30121 take their subject from an
+-- ACTOR-typed LuaParam: pass the mob itself (Lua actor object), not its
+-- number. A plain-number id renders a blank subject, and the DispId-sender
+-- family prints the name as a speaker ("Chinchilla:  is engaged.").
 
 -- ============ RECORDED ROUTE (Garlemald-Server #41) ============
 -- The player's real walked ground, White Wolf Gate → Lifemend Stump
@@ -431,7 +431,7 @@ function onUpdate(tick, area)
 		if mob and state.ringActorId ~= nil and mob.actorId == state.ringActorId then
 			ring = mob;
 		elseif mob and positionLive(mob) then
-			liveIds[mob.actorId] = true;
+			liveIds[mob.actorId] = mob;  -- kept for the defeat line's subject
 			local dMob = math.min(
 				dist2d(mob.positionX, mob.positionZ, powle.positionX, powle.positionZ),
 				dist2d(mob.positionX, mob.positionZ, owner.positionX, owner.positionZ))
@@ -451,7 +451,7 @@ function onUpdate(tick, area)
 				end
 				if not state.mobsEngaged[mob.actorId] then
 					state.mobsEngaged[mob.actorId] = true;
-					owner:SendGameMessageLocalizedDisplayName(GetWorldMaster(), TEXT_MOB_ENGAGED, 0x20, ANKLE_BITER_DISPLAY_ID);
+					owner:SendGameMessage(GetWorldMaster(), TEXT_MOB_ENGAGED, 0x20, mob);
 					emitBark(owner, BARKS.waveCall);
 				end
 			end
@@ -462,9 +462,9 @@ function onUpdate(tick, area)
 	end
 	-- Defeat announcements: a previously-seen biter vanishing from the
 	-- live-only roster died this tick.
-	for id in pairs(state.mobsLive) do
+	for id, deadMob in pairs(state.mobsLive) do
 		if not liveIds[id] then
-			owner:SendGameMessageLocalizedDisplayName(GetWorldMaster(), TEXT_MOB_DEFEATED, 0x20, ANKLE_BITER_DISPLAY_ID);
+			owner:SendGameMessage(GetWorldMaster(), TEXT_MOB_DEFEATED, 0x20, deadMob);
 		end
 	end
 	state.mobsLive = liveIds;
