@@ -1903,14 +1903,25 @@ async fn set_on(leve: &Leve, person: u32, registry: &ActorRegistry) {
 /// An idle leve target with a leve member within `NOTICE_RANGE` on the
 /// ground plane goes for them: a target on a rise or ledge the player
 /// can't climb comes down to the fight instead of waiting out the timer
-/// (#420).
+/// (#420). One a leve member is attacking goes for them from as far as
+/// `PULL_RANGE`: a target on a rise the player can only get 20-odd
+/// yalms from never came within the notice range (#775).
 async fn close_in(leve: &Leve, here: &[u32], registry: &ActorRegistry) {
     let mut people = Vec::new();
     for &p in here {
         if let Some(h) = registry.get(p).await {
             let c = h.character.read().await;
             if c.chara.hp > 0 {
-                people.push((p, c.base.position_x, c.base.position_z));
+                // the target of the member's Attack state, if they're fighting
+                let attacking = c
+                    .ai_container
+                    .state_stack()
+                    .iter()
+                    .rev()
+                    .find(|s| s.kind == crate::battle::state::BattleStateKind::Attack)
+                    .map(|s| s.target_actor_id)
+                    .filter(|id| *id != 0);
+                people.push((p, c.base.position_x, c.base.position_z, attacking));
             }
         }
     }
@@ -1927,11 +1938,13 @@ async fn close_in(leve: &Leve, here: &[u32], registry: &ActorRegistry) {
             continue;
         }
         let (x, z) = (c.base.position_x, c.base.position_z);
-        if let Some(&(p, _, _)) = people
+        if let Some(&(p, _, _, _)) = people
             .iter()
-            .filter(|(_, px, pz)| noticed((x, z), (*px, *pz)))
+            .filter(|(_, px, pz, attacking)| {
+                goes_for((x, z), (*px, *pz), *attacking == Some(actor_id))
+            })
             .min_by(|a, b| {
-                let d = |q: &(u32, f32, f32)| (q.1 - x).powi(2) + (q.2 - z).powi(2);
+                let d = |q: &(u32, f32, f32, Option<u32>)| (q.1 - x).powi(2) + (q.2 - z).powi(2);
                 d(a).total_cmp(&d(b))
             })
         {
@@ -1946,6 +1959,18 @@ const NOTICE_RANGE: f32 = 12.0;
 
 fn noticed(beast: (f32, f32), person: (f32, f32)) -> bool {
     ((beast.0 - person.0).powi(2) + (beast.1 - person.1).powi(2)).sqrt() <= NOTICE_RANGE
+}
+
+/// How far (yalms, ground plane) a leve target a member is attacking
+/// comes from to fight them: the leve's own range (`MAX_SPOT_RANGE`).
+const PULL_RANGE: f32 = MAX_SPOT_RANGE;
+
+/// Whether an idle target goes for a person: they're within the notice
+/// range, or they're attacking it from within `PULL_RANGE`.
+fn goes_for(beast: (f32, f32), person: (f32, f32), attacked_by_them: bool) -> bool {
+    noticed(beast, person)
+        || (attacked_by_them
+            && ((beast.0 - person.0).powi(2) + (beast.1 - person.1).powi(2)).sqrt() <= PULL_RANGE)
 }
 
 /// A rescue's second: the beasts appear when a player comes near the
@@ -3317,6 +3342,19 @@ mod tests {
         // Bentbranch: Wren below the rise at 9 yalms, the marmot on it.
         assert!(noticed((256.5, -531.1), (265.5, -533.0)));
         assert!(!noticed((243.4, -536.8), (266.3, -535.7)));
+    }
+
+    #[test]
+    fn leve_targets_come_to_a_member_attacking_them() {
+        // #775: a marmot on the rise 27.7 yalms from the cliff base at
+        // Camp Bentbranch, engaged from below
+        let (marmot, below) = ((330.0, -538.3), (323.5, -511.3));
+        assert!(!goes_for(marmot, below, false));
+        assert!(goes_for(marmot, below, true));
+        // the notice range still works for anyone
+        assert!(goes_for((256.5, -531.1), (265.5, -533.0), false));
+        // past the leve's range even an attacked target stays
+        assert!(!goes_for((0.0, 0.0), (60.0, 0.0), true));
     }
 
     #[test]
