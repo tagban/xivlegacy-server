@@ -14,13 +14,10 @@ function init(npc)
 	return false, false, 0, 0;	
 end
 
+-- Favorite (registered) camps are not stored yet, so the dialogue gets no
+-- favorites: with favAetheryte1 == 0 it never offers to drop one, and it no
+-- longer lists two made-up camps. The player's level goes in for the fee lines.
 function onEventStarted(player, npc, triggerName)
-	
-	favLocation = callClientFunction(player, "defTalk", player, 0, 1280004, 1280005);
-	
-	--if (hasThree) then
-		--Remove chosen
-	--end
-	
+	callClientFunction(player, "defTalk", player, 0, 0, 0, player:GetHighestLevel());
 	player:EndEvent();
 end
