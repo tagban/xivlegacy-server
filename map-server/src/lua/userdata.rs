@@ -616,6 +616,8 @@ pub struct PlayerSnapshot {
     pub anima: u8,
     /// Leve allowances held when the snapshot was taken (refills included).
     pub leve_allowances: u16,
+    /// Point Allotment for the current class (STR VIT DEX INT MND PIE).
+    pub bonus_points: [u16; 6],
     pub gc_rank_limsa: u8,
     pub gc_rank_gridania: u8,
     pub gc_rank_uldah: u8,
@@ -816,6 +818,7 @@ impl From<&crate::actor::Player> for PlayerSnapshot {
             faction_credits: p.character.chara.faction_credits,
             anima: p.character.chara.anima_now(),
             leve_allowances: p.character.chara.leve_allowances_now(),
+            bonus_points: p.character.chara.current_bonus_points(),
             gc_rank_limsa: p.character.chara.gc_rank_limsa,
             gc_rank_gridania: p.character.chara.gc_rank_gridania,
             gc_rank_uldah: p.character.chara.gc_rank_uldah,
@@ -1669,6 +1672,48 @@ impl UserData for LuaPlayer {
                 },
             );
             Ok(true)
+        });
+        // Point Allotment (crate::runtime::bonus_points). GetBonusPoints:
+        // earned, the cap on one attribute, then STR VIT DEX INT MND PIE
+        // allotted, the arguments operateUI takes. SetBonusPoints: the
+        // window's new totals (refused if any goes down or they pass the
+        // earned total). ResetBonusPoints: clear the current class.
+        methods.add_method("GetBonusPoints", |_, this, _: ()| {
+            let earned = crate::runtime::bonus_points::earned(this.snapshot.current_level);
+            let p = this.snapshot.bonus_points;
+            Ok((earned, earned, p[0], p[1], p[2], p[3], p[4], p[5]))
+        });
+        methods.add_method(
+            "SetBonusPoints",
+            |_, this, p: (i64, i64, i64, i64, i64, i64)| {
+                let points = [p.0, p.1, p.2, p.3, p.4, p.5];
+                let earned = crate::runtime::bonus_points::earned(this.snapshot.current_level);
+                let ok = crate::runtime::bonus_points::validate(
+                    this.snapshot.bonus_points,
+                    points,
+                    earned,
+                )
+                .is_some();
+                if ok {
+                    push(
+                        &this.queue,
+                        LuaCommand::SetBonusPoints {
+                            player_id: this.snapshot.actor_id,
+                            points,
+                        },
+                    );
+                }
+                Ok(ok)
+            },
+        );
+        methods.add_method("ResetBonusPoints", |_, this, _: ()| {
+            push(
+                &this.queue,
+                LuaCommand::ResetBonusPoints {
+                    player_id: this.snapshot.actor_id,
+                },
+            );
+            Ok(())
         });
         // Anima, the teleport currency (crate::runtime::anima).
         // GetAnima: held now. GetMaxAnima: 100. GetGateAnimaCost: an

@@ -233,6 +233,10 @@ pub struct BattleNpcSpawn {
     /// `pool.spellListId`: a caster's spell list (0 = none); same table.
     pub spell_list_id: u32,
     pub aggro_type: u8,
+    /// `pool.linkType`: monsters with the same nonzero link group help
+    /// each other: an idle one joins when a nearby one is fighting a
+    /// player or ally (#795). 0 = fights alone.
+    pub link_type: u32,
     pub speed: u8,
     /// `genus.detection` — bitfield of `DetectionType` flags (Sight=1,
     /// Sound=2, Magic=4, LowHp=8, IgnoreLevelDifference=16). Zero means
@@ -980,7 +984,7 @@ impl Database {
                         bpo.combatSkill, bpo.combatDelay, bpo.aggroType,
                         bge.speed, bge.detection, bge.kindredId, bge.kindredName,
                         bpo.skillListId, bpo.spellListId, bge.element,
-                        bpo.combatDmgMult
+                        bpo.combatDmgMult, bpo.linkType
                       FROM server_battlenpc_spawn_locations bsl
                       INNER JOIN server_battlenpc_groups bgr ON bsl.groupId = bgr.groupId
                       INNER JOIN server_battlenpc_pools  bpo ON bgr.poolId  = bpo.poolId
@@ -1026,6 +1030,8 @@ impl Database {
                             spell_list_id: r.get(32)?,
                             element: r.get::<_, u8>(33).unwrap_or(0),
                             combat_dmg_mult: r.get::<_, Option<f64>>(34)?,
+                            link_type: r.get::<_, i64>(35).unwrap_or(0).clamp(0, u32::MAX as i64)
+                                as u32,
                         })
                     })
                     .optional()?;
@@ -2702,6 +2708,7 @@ impl Database {
             .load_leve_allowances(chara_id)
             .await
             .unwrap_or_else(|_| (crate::leve::allowance::cap(), crate::leve::allowance::now()));
+        player.bonus_points = self.load_bonus_points(chara_id).await.unwrap_or_default();
         player.npc_linkshells = self.load_npc_linkshells(chara_id).await.unwrap_or_default();
 
         for (target, ty) in [
@@ -3532,6 +3539,60 @@ impl Database {
             Some((n, stamp)) => (n.clamp(0, i64::from(u16::MAX)) as u16, stamp),
             None => (crate::leve::allowance::cap(), crate::leve::allowance::now()),
         })
+    }
+
+    /// Point Allotment by class (`characters_bonus_points`, #796).
+    async fn load_bonus_points(
+        &self,
+        chara_id: u32,
+    ) -> Result<std::collections::HashMap<u8, [u16; 6]>> {
+        self.conn
+            .call_db(move |c| {
+                let mut stmt = c.prepare(
+                    r"SELECT classId, str, vit, dex, intel, mnd, pie
+                      FROM characters_bonus_points WHERE characterId = :cid",
+                )?;
+                let rows = stmt.query_map(named_params! { ":cid": chara_id }, |r| {
+                    let mut p = [0u16; 6];
+                    for (i, v) in p.iter_mut().enumerate() {
+                        *v = r.get::<_, i64>(i + 1)?.clamp(0, i64::from(u16::MAX)) as u16;
+                    }
+                    Ok((r.get::<_, i64>(0)?, p))
+                })?;
+                let mut out = std::collections::HashMap::new();
+                for row in rows {
+                    let (class, p) = row?;
+                    if let Ok(class) = u8::try_from(class)
+                        && p.iter().any(|v| *v > 0)
+                    {
+                        out.insert(class, p);
+                    }
+                }
+                Ok(out)
+            })
+            .await
+    }
+
+    /// Store one class's Point Allotment (all zeros clears it).
+    pub async fn save_bonus_points(&self, chara_id: u32, class: u8, p: [u16; 6]) -> Result<()> {
+        self.conn
+            .call_db(move |c| {
+                c.execute(
+                    r"INSERT INTO characters_bonus_points
+                        (characterId, classId, str, vit, dex, intel, mnd, pie)
+                      VALUES (:cid, :class, :s, :v, :d, :i, :m, :p)
+                      ON DUPLICATE KEY UPDATE str = VALUES(str), vit = VALUES(vit),
+                        dex = VALUES(dex), intel = VALUES(intel), mnd = VALUES(mnd),
+                        pie = VALUES(pie)",
+                    named_params! {
+                        ":cid": chara_id, ":class": class,
+                        ":s": p[0], ":v": p[1], ":d": p[2], ":i": p[3], ":m": p[4], ":p": p[5],
+                    },
+                )?;
+                Ok(())
+            })
+            .await?;
+        Ok(())
     }
 
     /// Store a character's leve allowances and the time they were brought

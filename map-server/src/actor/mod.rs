@@ -329,6 +329,10 @@ pub struct CharaState {
     /// [`CharaState::leve_allowances_now`], which adds the refills since.
     pub leve_allowances: u16,
     pub leve_allowance_stamp: i64,
+    /// Point Allotment (`characters_bonus_points`,
+    /// crate::runtime::bonus_points): points put into STR, VIT, DEX, INT,
+    /// MND and PIE, by class id.
+    pub bonus_points: std::collections::HashMap<u8, [u16; 6]>,
     /// Equipped title (`characters.currentTitle`), hydrated at
     /// session-begin so the zone-in bundle emits `SetPlayerTitle`. The
     /// authoritative runtime copy; `PlayerState.current_title` stays as
@@ -460,6 +464,7 @@ impl Default for CharaState {
             anima: crate::runtime::anima::RETAIL_MAX,
             anima_stamp: 0,
             leve_allowances: crate::leve::allowance::RETAIL_CAP,
+            bonus_points: std::collections::HashMap::new(),
             leve_allowance_stamp: 0,
             current_title: 0,
             unlocked_aetherytes: std::collections::HashSet::new(),
@@ -507,6 +512,14 @@ impl CharaState {
 
     /// The leve allowances held now: the stored count plus the refills
     /// since `leve_allowance_stamp` (crate::leve::allowance::held).
+    /// Point Allotment for the current class (STR VIT DEX INT MND PIE).
+    pub fn current_bonus_points(&self) -> [u16; 6] {
+        self.bonus_points
+            .get(&(self.class.clamp(0, 255) as u8))
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub fn leve_allowances_now(&self) -> u16 {
         crate::leve::allowance::held(
             self.leve_allowances,

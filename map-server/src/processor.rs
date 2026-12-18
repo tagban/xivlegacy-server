@@ -534,6 +534,7 @@ impl PacketProcessor {
         character.chara.anima_stamp = loaded.anima_stamp;
         character.chara.leve_allowances = loaded.leve_allowances;
         character.chara.leve_allowance_stamp = loaded.leve_allowance_stamp;
+        character.chara.bonus_points = loaded.bonus_points.clone();
         // Equipped-title hydration — mirror `currentTitle` so the zone-in
         // bundle can emit `SetPlayerTitle`; the DB column already loaded into
         // `loaded.current_title` but was never applied to the runtime actor.
@@ -2175,6 +2176,27 @@ impl PacketProcessor {
             }
             LC::SpendLeveAllowance { player_id } => {
                 crate::leve::allowance::spend(player_id, &self.registry, &self.db).await;
+            }
+            LC::SetBonusPoints { player_id, points } => {
+                Box::pin(crate::runtime::bonus_points::set(
+                    player_id,
+                    points,
+                    &self.registry,
+                    &self.world,
+                    self.lua.as_ref(),
+                    &self.db,
+                ))
+                .await;
+            }
+            LC::ResetBonusPoints { player_id } => {
+                Box::pin(crate::runtime::bonus_points::reset(
+                    player_id,
+                    &self.registry,
+                    &self.world,
+                    self.lua.as_ref(),
+                    &self.db,
+                ))
+                .await;
             }
             LC::StartBattleleve {
                 player_id,
@@ -12390,6 +12412,7 @@ pub(crate) fn build_player_snapshot_for_login(
         faction_credits: c.chara.faction_credits,
         anima: c.chara.anima_now(),
         leve_allowances: c.chara.leve_allowances_now(),
+        bonus_points: c.chara.current_bonus_points(),
         gc_rank_limsa: c.chara.gc_rank_limsa,
         gc_rank_gridania: c.chara.gc_rank_gridania,
         gc_rank_uldah: c.chara.gc_rank_uldah,

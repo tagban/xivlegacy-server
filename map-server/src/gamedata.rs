@@ -553,6 +553,8 @@ pub struct LoadedPlayer {
     /// (`characters_leve_allowances`; no row = the cap).
     pub leve_allowances: u16,
     pub leve_allowance_stamp: i64,
+    /// Point Allotment by class (`characters_bonus_points`).
+    pub bonus_points: std::collections::HashMap<u8, [u16; 6]>,
     pub npc_linkshells: Vec<NpcLinkshellEntry>,
 
     pub inventory_normal: Vec<InventoryItem>,

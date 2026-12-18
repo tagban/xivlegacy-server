@@ -616,6 +616,9 @@ impl GameTicker {
             if !is_dead_actor && matches!(handle.kind, ActorKindTag::Ally) {
                 ally_support_pass(&self.registry, zone, &handle, now_ms, &mut battle_outbox).await;
             }
+            if !is_dead_actor && matches!(handle.kind, ActorKindTag::BattleNpc) {
+                Box::pin(mob_link_assist(&self.registry, zone, &handle)).await;
+            }
             let movement = if is_dead_actor {
                 let mut chara = handle.character.write().await;
                 chara.ai_container.pending_movement = None;
@@ -1588,6 +1591,79 @@ async fn ally_assist(registry: &ActorRegistry, zone: &Arc<RwLock<Zone>>, handle:
             ally = format!("0x{:08X}", handle.actor_id),
             foe = format!("0x{foe:08X}"),
             "idle ally joins the fight",
+        );
+    }
+}
+
+/// Linked monsters help each other (#795): an idle monster with a
+/// nonzero pool `linkType` takes on the foe of a nearby monster of the
+/// same link group (within [`crate::battle::controller::MOB_LINK_RANGE`])
+/// whose top enmity is on a player or an ally. Its controller engages
+/// that foe next tick, the way [`ally_assist`] brings an idle ally in.
+async fn mob_link_assist(registry: &ActorRegistry, zone: &Arc<RwLock<Zone>>, handle: &ActorHandle) {
+    use crate::battle::controller::MOB_LINK_RANGE;
+    let link = {
+        let c = handle.character.read().await;
+        let Some(ctrl) = c.ai_container.controller.as_ref() else {
+            return;
+        };
+        let link = ctrl.battle.link_type;
+        if link == 0 || c.ai_container.is_engaged() || c.hate.most_hated().is_some() {
+            return;
+        }
+        link
+    };
+    let around: Vec<(u32, common::Vector3)> = {
+        let z = zone.read().await;
+        z.core
+            .actors_around(handle.actor_id, MOB_LINK_RANGE)
+            .into_iter()
+            .filter(|a| a.actor_id != handle.actor_id)
+            .map(|a| (a.actor_id, a.position))
+            .collect()
+    };
+    let origin = handle.character.read().await.base.position();
+    let mut best: Option<(u32, f32)> = None;
+    for (id, pos) in around {
+        let Some(h) = registry.get(id).await else {
+            continue;
+        };
+        if h.kind != ActorKindTag::BattleNpc
+            || !crate::runtime::dungeon_fight::may_interact(handle.actor_id, id)
+        {
+            continue;
+        }
+        let top = {
+            let c = h.character.read().await;
+            let same_group = c
+                .ai_container
+                .controller
+                .as_ref()
+                .is_some_and(|ctrl| ctrl.battle.link_type == link);
+            if !same_group || !c.is_alive() {
+                continue;
+            }
+            c.hate.most_hated()
+        };
+        let Some(top) = top else {
+            continue;
+        };
+        let foe_is_ours = match registry.get(top).await {
+            Some(t) => matches!(t.kind, ActorKindTag::Player | ActorKindTag::Ally),
+            None => false,
+        };
+        let d = ((pos.x - origin.x).powi(2) + (pos.z - origin.z).powi(2)).sqrt();
+        if foe_is_ours && d <= MOB_LINK_RANGE && best.is_none_or(|(_, bd)| d < bd) {
+            best = Some((top, d));
+        }
+    }
+    if let Some((foe, _)) = best {
+        handle.character.write().await.hate.update_hate(foe, 1);
+        tracing::debug!(
+            mob = format!("0x{:08X}", handle.actor_id),
+            foe = format!("0x{foe:08X}"),
+            link,
+            "linked monster joins the fight",
         );
     }
 }
@@ -3522,5 +3598,88 @@ mod tests {
             final_hp < initial_hp,
             "cast should have dropped npc hp from {initial_hp}, got {final_hp}"
         );
+    }
+
+    /// Linked monsters (#795): an idle monster joins a nearby monster of
+    /// its own link group that is fighting a player. One of another
+    /// group, one with no group and one out of range stay idle.
+    #[tokio::test]
+    async fn linked_monster_joins_its_group_fight() {
+        let registry = ActorRegistry::new();
+        let mut zone = Zone::new(
+            100,
+            "test",
+            1,
+            "/Area/Zone/Test",
+            0,
+            0,
+            0,
+            false,
+            false,
+            false,
+            false,
+            false,
+            Some(&StubNavmeshLoader),
+        );
+        let mut ob = AreaOutbox::new();
+        // (id, kind, x, link group); 2 is fighting the player.
+        let cast = [
+            (1u32, ActorKind::Player, 0.0f32, 0u32),
+            (2, ActorKind::BattleNpc, 3.0, 5),
+            (3, ActorKind::BattleNpc, 9.0, 5),
+            (4, ActorKind::BattleNpc, 6.0, 0),
+            (5, ActorKind::BattleNpc, 6.0, 7),
+            (6, ActorKind::BattleNpc, 30.0, 5),
+        ];
+        for (id, kind, x, _) in cast {
+            zone.core.add_actor(
+                StoredActor {
+                    actor_id: id,
+                    kind,
+                    position: Vector3::new(x, 0.0, 0.0),
+                    grid: (0, 0),
+                    is_alive: true,
+                },
+                &mut ob,
+            );
+        }
+        let zone = Arc::new(RwLock::new(zone));
+        let mut player = Character::new(1);
+        player.chara.hp = 1000;
+        player.chara.max_hp = 1000;
+        registry
+            .insert(ActorHandle::new(1, ActorKindTag::Player, 100, 42, player))
+            .await;
+        for (id, _, x, link) in cast.into_iter().skip(1) {
+            let mut npc = Character::new(id);
+            npc.chara.hp = 1000;
+            npc.chara.max_hp = 1000;
+            npc.base.position_x = x;
+            let mut ctrl = crate::battle::controller::BattleNpcController::new_for(id);
+            ctrl.battle.link_type = link;
+            npc.ai_container.controller = Some(ctrl);
+            if id == 2 {
+                npc.hate.update_hate(1, 10);
+            }
+            registry
+                .insert(ActorHandle::new(id, ActorKindTag::BattleNpc, 100, 0, npc))
+                .await;
+        }
+        for id in 3..=6 {
+            let h = registry.get(id).await.unwrap();
+            mob_link_assist(&registry, &zone, &h).await;
+        }
+        let hates = |id| {
+            let registry = &registry;
+            async move {
+                let h = registry.get(id).await.unwrap();
+                let c = h.character.read().await;
+                c.hate.has_hate_for(1)
+            }
+        };
+        assert!(hates(3).await, "same group, 6 y from the fight: joins");
+        assert!(!hates(4).await, "no link group: stays idle");
+        assert!(!hates(5).await, "another link group: stays idle");
+        assert!(!hates(6).await, "same group but 27 y away: stays idle");
     }
 }
