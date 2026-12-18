@@ -510,6 +510,17 @@ pub enum LuaCommand {
     SpendLeveAllowance {
         player_id: u32,
     },
+    /// `player:SetBonusPoints(str, vit, dex, int, mnd, pie)` from the Point
+    /// Allotment window (crate::runtime::bonus_points::set).
+    SetBonusPoints {
+        player_id: u32,
+        points: [i64; 6],
+    },
+    /// `player:ResetBonusPoints()`: the guild shop's Undo Point Allotment
+    /// (crate::runtime::bonus_points::reset).
+    ResetBonusPoints {
+        player_id: u32,
+    },
     /// `player:AcceptFactionLeve(id)` at the levemete: spend the faction
     /// leve's credits and take it (`crate::leve::faction::accept`).
     AcceptFactionLeve {

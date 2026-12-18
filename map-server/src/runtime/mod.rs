@@ -31,6 +31,7 @@ pub mod anima;
 pub mod aurum_hazards;
 pub mod aurum_pools;
 pub mod bnpc_spawn;
+pub mod bonus_points;
 pub mod broadcast;
 pub mod class_level;
 pub mod class_spawn;

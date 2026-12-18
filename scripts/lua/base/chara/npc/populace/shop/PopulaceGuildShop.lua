@@ -63,7 +63,14 @@ function onEventStarted(player, npc)
         local choice = callClientFunction(player, "selectMode", nil, npcId, true, shopCurrency, 100);
 
         if (choice == 3) then       -- Undo Point Allotment
-            -- TODO: Add point reset handling
+            -- The client checked for a Keeper's Hymn and asked twice
+            -- before sending 3: take the hymn and clear the current
+            -- class's points so they can be spent again (#796).
+            local bag = player:GetItemPackage(INVENTORY_NORMAL);
+            if (bag:HasItem(keepersHymn)) then
+                bag:RemoveItem(keepersHymn, 1);
+                player:ResetBonusPoints();
+            end
         elseif (choice == 4) then   -- Leave menu selected
             player:EndEvent();
             break;

@@ -120,6 +120,7 @@ pub async fn fire_on_kill_bnpc(
             faction_credits: c.chara.faction_credits,
             anima: c.chara.anima_now(),
             leve_allowances: c.chara.leve_allowances_now(),
+            bonus_points: c.chara.current_bonus_points(),
             gc_rank_limsa: c.chara.gc_rank_limsa,
             gc_rank_gridania: c.chara.gc_rank_gridania,
             gc_rank_uldah: c.chara.gc_rank_uldah,

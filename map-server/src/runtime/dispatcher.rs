@@ -4823,6 +4823,7 @@ async fn recalc_stats(
             c.remove_trait_mods();
             c.reset_player_bonus_stats();
             c.apply_player_stat_baseline();
+            crate::runtime::bonus_points::apply(&mut c);
             if let Ok(items) = catalogs.items.read() {
                 c.apply_player_gear_stats(&items, &equipped);
                 c.apply_player_hq_gear_stats(&items, &equipped, &hq_slots);
