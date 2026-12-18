@@ -617,7 +617,7 @@ impl GameTicker {
                 ally_support_pass(&self.registry, zone, &handle, now_ms, &mut battle_outbox).await;
             }
             if !is_dead_actor && matches!(handle.kind, ActorKindTag::BattleNpc) {
-                mob_link_assist(&self.registry, zone, &handle).await;
+                Box::pin(mob_link_assist(&self.registry, zone, &handle)).await;
             }
             let movement = if is_dead_actor {
                 let mut chara = handle.character.write().await;

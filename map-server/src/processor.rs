@@ -2178,24 +2178,24 @@ impl PacketProcessor {
                 crate::leve::allowance::spend(player_id, &self.registry, &self.db).await;
             }
             LC::SetBonusPoints { player_id, points } => {
-                crate::runtime::bonus_points::set(
+                Box::pin(crate::runtime::bonus_points::set(
                     player_id,
                     points,
                     &self.registry,
                     &self.world,
                     self.lua.as_ref(),
                     &self.db,
-                )
+                ))
                 .await;
             }
             LC::ResetBonusPoints { player_id } => {
-                crate::runtime::bonus_points::reset(
+                Box::pin(crate::runtime::bonus_points::reset(
                     player_id,
                     &self.registry,
                     &self.world,
                     self.lua.as_ref(),
                     &self.db,
-                )
+                ))
                 .await;
             }
             LC::StartBattleleve {

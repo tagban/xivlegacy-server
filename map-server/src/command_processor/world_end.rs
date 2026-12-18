@@ -815,8 +815,25 @@ mod tests {
 
     /// The whole command against a loaded city zone: every toggle on puts
     /// the roster there, every toggle off takes all of it away again.
-    #[tokio::test]
-    async fn worldend_command_spawns_and_removes_without_leaking() {
+    #[test]
+    fn worldend_command_spawns_and_removes_without_leaking() {
+        // The whole test future sits on the test thread's stack, and it is
+        // deep enough to pass the 2 MB default; give it room.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(worldend_command_body())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    async fn worldend_command_body() {
         use std::sync::Arc;
         let world = Arc::new(crate::world_manager::WorldManager::new());
         let registry = Arc::new(crate::runtime::actor_registry::ActorRegistry::new());
