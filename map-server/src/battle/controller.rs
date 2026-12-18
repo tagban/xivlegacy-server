@@ -101,6 +101,10 @@ pub struct Controller {
 #[derive(Debug, Clone, Default)]
 pub struct BattleNpcControllerState {
     pub detection_type: DetectionType,
+    /// Pool `linkType` (#795): 0 = fights alone; otherwise an idle
+    /// monster joins a nearby one of the same link group that is
+    /// fighting a player or ally ([`MOB_LINK_RANGE`]).
+    pub link_type: u32,
     pub sight_range: f32,
     pub sound_range: f32,
     pub level: i16,
@@ -390,6 +394,10 @@ pub fn pick_heal_target(candidates: &[HealCandidate], range: f32) -> Option<u32>
         .min_by_key(|(id, hpp)| (*hpp, *id))
         .map(|(id, _)| id)
 }
+
+/// How near (yalms, flat distance) a linked monster must be to one of
+/// its group that is fighting before it joins (#795).
+pub const MOB_LINK_RANGE: f32 = 12.0;
 
 /// Maximum detection distance regardless of detection type.
 pub const MAX_DETECT_DISTANCE: f32 = 20.0;

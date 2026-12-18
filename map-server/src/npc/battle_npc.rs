@@ -311,6 +311,7 @@ impl BattleNpc {
         ctrl.battle.detection_type =
             crate::battle::controller::DetectionType(self.detection_type.0);
         ctrl.battle.neutral = self.neutral;
+        ctrl.battle.link_type = spawn.link_type;
         ctrl.battle.level = self.npc.character.chara.level;
         ctrl.battle.spawn_position =
             common::Vector3::new(spawn.position_x, spawn.position_y, spawn.position_z);
@@ -642,6 +643,7 @@ mod tests {
             skill_list_id: 0,
             spell_list_id: 0,
             aggro_type,
+            link_type: 0,
             speed: 8,
             detection,
             kindred_id: 1,

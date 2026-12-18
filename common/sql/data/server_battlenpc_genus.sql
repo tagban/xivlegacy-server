@@ -1,4 +1,4 @@
--- server_battlenpc_genus: game data, 65 rows. Reloaded whole when this file changes.
+-- server_battlenpc_genus: game data, 66 rows. Reloaded whole when this file changes.
 SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO,NO_ENGINE_SUBSTITUTION';
 DELETE FROM `server_battlenpc_genus`;
 INSERT INTO `server_battlenpc_genus` (`genusId`, `name`, `modelSize`, `speed`, `kindredId`, `kindredName`, `detection`, `hpp`, `mpp`, `tpp`, `str`, `vit`, `dex`, `int`, `mnd`, `pie`, `att`, `acc`, `def`, `eva`, `slash`, `pierce`, `h2h`, `blunt`, `fire`, `ice`, `wind`, `lightning`, `earth`, `water`, `element`) VALUES
@@ -66,4 +66,5 @@ INSERT INTO `server_battlenpc_genus` (`genusId`, `name`, `modelSize`, `speed`, `
 (62, 'Plasmoid', 1, 8, 10, 'Voidsent', 0, 100, 100, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 5),
 (63, 'Flan', 1, 8, 10, 'Voidsent', 0, 100, 100, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0),
 (64, 'Bomb', 1, 8, 10, 'Voidsent', 0, 100, 100, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1),
-(65, 'Grenade', 1, 8, 10, 'Voidsent', 0, 100, 100, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1);
+(65, 'Grenade', 1, 8, 10, 'Voidsent', 0, 100, 100, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1),
+(66, 'Imperial', 1, 8, 4, 'Spoken', 1, 100, 100, 100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0);
