@@ -4,19 +4,22 @@ Shop Buy/Sell Functions
 
 --]]
 
--- What each shop visit has spent so far, by currency. The balance HasItem
--- reads is the one the visit started with, so without this a second buy
--- in the same visit passed the check on money already spent (and
--- RemoveItem only takes what is there). Keyed weakly by the visit's player
--- object, so a new visit starts from zero.
-local spentThisVisit = setmetatable({}, { __mode = "k" });
+-- What each shop visit expects to have left, by currency, after its last
+-- buy. The bag an event reads is fresh on each client reply since #678, but
+-- a script may still get the view the event started with (and RemoveItem
+-- only takes what is there), so a buy checks the lower of the bag it sees
+-- and what the visit expects. Adding the visit's spending to the price, as
+-- this used to, counted every earlier buy twice once the bag was fresh
+-- (#789). Keyed weakly by the visit's player object, so a new visit starts
+-- from the bag.
+local leftThisVisit = setmetatable({}, { __mode = "k" });
 
 function purchaseItem(player, location, itemId, quantity, quality, price, currency)
     
     local worldMaster = GetWorldMaster();          
     local invCheck = -1;
-    local spent = spentThisVisit[player] or {};
-    spentThisVisit[player] = spent;
+    local left = leftThisVisit[player] or {};
+    leftThisVisit[player] = left;
 
     -- Gil prices follow the host's [economy] shop_price_percent (retail 100).
     -- (ShopBuyPrice is the map server's; bare test harnesses lack it.)
@@ -24,7 +27,12 @@ function purchaseItem(player, location, itemId, quantity, quality, price, curren
         price = ShopBuyPrice(itemId, price, quantity);
     end
 
-    if (player:GetItemPackage(INVENTORY_CURRENCY):HasItem(currency, price + (spent[currency] or 0))) then
+    local balance = player:GetItemPackage(INVENTORY_CURRENCY):GetItemQuantity(currency);
+    if (left[currency] ~= nil and left[currency] < balance) then
+        balance = left[currency];
+    end
+
+    if (balance >= price) then
         invCheck = player:GetItemPackage(location):AddItem(itemId, quantity, quality); 
     
         if (invCheck == INV_ERROR_FULL) then
@@ -37,7 +45,7 @@ function purchaseItem(player, location, itemId, quantity, quality, price, curren
             player:SendMessage(0x20, "", "[DEBUG] Server Error on adding item.");
         elseif (invCheck == INV_ERROR_SUCCESS) then
             player:GetItemPackage(INVENTORY_CURRENCY):RemoveItem(currency, price);
-            spent[currency] = (spent[currency] or 0) + price;
+            left[currency] = balance - price;
             
             if (currency == 1000001) then  -- If Gil
                 -- You purchase <quantity> <itemId> <quality> for <price> gil.
@@ -65,6 +73,11 @@ function sellItem(player, itemId, quantity, quality, itemPrice, slot, currency)
     local cost = quantity * itemPrice;
     
     player:GetItemPackage(INVENTORY_CURRENCY):AddItem(currency, cost);
+    -- What the visit expects to have left grows by the sale too.
+    local left = leftThisVisit[player];
+    if (left ~= nil and left[currency] ~= nil) then
+        left[currency] = left[currency] + cost;
+    end
     player:GetItemPackage(INVENTORY_NORMAL):RemoveItemAtSlot(slot, quantity);   
     -- You sell <quantity> <itemId> <quality> for <cost> gil.
     player:SendGameMessage(player, worldMaster, 25075, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, cost);
