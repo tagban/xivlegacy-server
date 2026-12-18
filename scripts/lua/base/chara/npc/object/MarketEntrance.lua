@@ -115,7 +115,10 @@ function onEventStarted(player, npc, triggerName)
             if wardSelect and (wardSelect >= wardListStart and wardSelect <= (wardListStart+wardListCount)) then
                 player:SendGameMessage(player, worldMaster, 60004, 0x20, wardSelect);
                 warp = MARKETWARD_ENTRANCE[npcCity];
-                playerRot = math.random(-3.14, 3.14);
+                -- A random facing in [-pi, pi). math.random takes whole
+                -- numbers only, so (-3.14, 3.14) errored and left the player
+                -- stuck in the menu (#793).
+                playerRot = (math.random() * 2 - 1) * math.pi;
                 wait(1);
                 GetWorldManager():DoZoneChange(player, warp[1], nil, 0, 0x02, warp[2], warp[3], warp[4], playerRot);
                 player:SendDataPacket("attention", worldMaster, "", 60003, wardSelect);

@@ -6465,4 +6465,48 @@ end
             );
         }
     }
+
+    /// Lua 5.4's math.random takes whole numbers only: a fractional bound
+    /// errors at run time, which drops the event and leaves the player stuck
+    /// (#793, the Market Ward entrances). No script may pass one.
+    #[test]
+    fn no_script_calls_math_random_with_a_fraction() {
+        fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, bad);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("lua") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for (n, line) in text.lines().enumerate() {
+                    let code = line.split("--").next().unwrap_or("");
+                    let mut rest = code;
+                    while let Some(at) = rest.find("math.random(") {
+                        let args = &rest[at + "math.random(".len()..];
+                        let args = args.split(')').next().unwrap_or("");
+                        let fractional = args
+                            .as_bytes()
+                            .windows(2)
+                            .any(|w| w[0] == b'.' && w[1].is_ascii_digit());
+                        if fractional {
+                            bad.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
+                        }
+                        rest = &rest[at + 1..];
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts"));
+        let mut bad = Vec::new();
+        walk(root, &mut bad);
+        assert!(
+            bad.is_empty(),
+            "math.random with a fractional bound:\n{}",
+            bad.join("\n")
+        );
+    }
 }
