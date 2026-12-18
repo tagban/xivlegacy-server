@@ -94,14 +94,17 @@ NATIONS = {
 };
 
 -- The leaders' audiences: who lets you in, and the talks before, during and
--- after the council.
+-- after the council. Raubahn's place is a closed ledge of the Royal Promenade's
+-- gallery with no way down to the floor, so his audiences end with a walk back
+-- out to the promenade before Mumutano (exit; #787).
 LEADERS = {
 	[MERLWYB] = { door = ZANTHAEL, doorEvent = "processEventZanthael1", place = {230, -621.0, 43.0, -67.0, 1.57},
 		terms = "processEventMerlwyb1", termsAfter = "processEventMerlwyb2",
 		council = "processEventMerlwyb3", councilAfter = "processEventMerlwyb4" },
 	[RAUBAHN] = { door = MUMUTANO, doorEvent = "processEventMumutano01", place = {209, -102.0, 223.8, 201.0, 0.0},
 		terms = "processEventRaubahn1", termsAfter = "processEventRaubahn2",
-		council = "processEventRaubahn3", councilAfter = "processEventRaubahn4" },
+		council = "processEventRaubahn3", councilAfter = "processEventRaubahn4",
+		exit = {209, -120.0, 226.0, 238.5, -0.37} },
 	[KAN_E_SENNA] = { place = {206, -344.0, 6.82, -1703.0, -1.57},
 		council = "processEventSenna05", councilAfter = "processEventSenna06" },
 };
@@ -340,6 +343,13 @@ function onTalk(player, quest, npc)
 
 	player:EndEvent();
 	quest:UpdateENPCs();
+
+	-- Leave a closed audience room (Raubahn's ledge in the Royal Promenade).
+	-- Raubahn also stands at the Lotus Stand, so only from the leader's own zone.
+	local leader = LEADERS[classId];
+	if (leader ~= nil and leader.exit ~= nil and player:GetZoneID() == leader.exit[1]) then
+		warpTo(player, leader.exit);
+	end
 end
 
 function onPush(player, quest, npc)
