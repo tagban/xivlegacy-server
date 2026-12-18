@@ -7092,6 +7092,63 @@ mod shop_purchase_tests {
         );
     }
 
+    /// When the bag is read fresh on each reply (#678), a visit can buy
+    /// until the real balance runs out: 300 marks buy five 60-mark
+    /// crystals and the sixth is refused (#789).
+    #[test]
+    fn fresh_bag_buys_until_the_balance_runs_out() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        let player = LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 9,
+                inventory: vec![(1_000_102, 300)],
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        };
+        lua.globals().set("player", player).unwrap();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua");
+        lua.load(
+            "INVENTORY_NORMAL = 0; INVENTORY_CURRENCY = 99; MESSAGE_TYPE_SYSTEM = 0x20;\n\
+             INV_ERROR_SUCCESS = 0; INV_ERROR_FULL = 1;\n\
+             INV_ERROR_ALREADY_HAS_UNIQUE = 2; INV_ERROR_SYSTEM_ERROR = 3;\n\
+             function GetWorldMaster() return nil end",
+        )
+        .exec()
+        .unwrap();
+        lua.load(std::fs::read_to_string(format!("{root}/shop.lua")).unwrap())
+            .exec()
+            .unwrap();
+        let mut marks = 300;
+        for n in 1..=6 {
+            // the resume hands the script the bag as it is now
+            let mut bags = FreshBags::default();
+            bags.0.insert(9, (vec![(1_000_102, marks)], Vec::new()));
+            lua.set_app_data(bags);
+            lua.load("purchaseItem(player, INVENTORY_CURRENCY, 1000012, 1, 1, 60, 1000102)")
+                .exec()
+                .unwrap();
+            let cmds = CommandQueue::drain(&queue);
+            let bought = cmds.iter().any(|c| {
+                matches!(
+                    c,
+                    LuaCommand::RemoveItem {
+                        catalog_id: 1_000_102,
+                        quantity: 60,
+                        ..
+                    }
+                )
+            });
+            if n <= 5 {
+                assert!(bought, "buy {n} refused with {marks} marks: {cmds:?}");
+                marks -= 60;
+            } else {
+                assert!(!bought, "buy {n} went through with {marks} marks: {cmds:?}");
+            }
+        }
+    }
+
     /// `purchaseItem` charges what `ShopBuyPrice` (the host's
     /// `[economy] shop_price_percent`) says for gil goods, and leaves seal
     /// prices alone.
