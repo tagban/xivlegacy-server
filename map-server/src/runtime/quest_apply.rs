@@ -620,6 +620,23 @@ pub async fn apply_runtime_lua_command(
             crate::leve::allowance::spend(player_id, registry, db).await;
             true
         }
+        // Point Allotment's Apply and the guild shop's Undo come after a
+        // `callClientFunction`, so they drain here on resume, not through the
+        // processor; without these arms both were dropped at `_ => false`.
+        LC::SetBonusPoints { player_id, points } => {
+            Box::pin(crate::runtime::bonus_points::set(
+                player_id, points, registry, world, lua, db,
+            ))
+            .await;
+            true
+        }
+        LC::ResetBonusPoints { player_id } => {
+            Box::pin(crate::runtime::bonus_points::reset(
+                player_id, registry, world, lua, db,
+            ))
+            .await;
+            true
+        }
         LC::AcceptFactionLeve {
             player_id,
             guildleve_id,
