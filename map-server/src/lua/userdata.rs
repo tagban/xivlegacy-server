@@ -1788,6 +1788,14 @@ impl UserData for LuaPlayer {
                 None => (None, None),
             })
         });
+        // The running battle leve's zone and camp spot (zone, x, y, z), or
+        // nil: TeleportCommand's Return goes there during a leve (#806).
+        methods.add_method("GetGuildleveCamp", |_, this, _: ()| {
+            Ok(match crate::leve::battle::camp(this.snapshot.actor_id) {
+                Some((zone, (x, y, z))) => (Some(zone), Some(x), Some(y), Some(z)),
+                None => (None, None, None, None),
+            })
+        });
         methods.add_method(
             "IsLeveGatherPoint",
             |_, this, (zone_id, unique_id): (u32, String)| {

@@ -188,6 +188,20 @@ function onEventStarted(player, actor, triggerName, isTeleport)
 				return;
 			end
 
+			-- During a battle leve the leve's camp aetheryte is the Return
+			-- point (1.18a): revive there, in the same zone, so the leve
+			-- keeps running. Warping home left the zone and failed it (#806).
+			local leveZone, campX, campY, campZ = player:GetGuildleveCamp();
+			if (leveZone ~= nil and leveZone == player:GetZoneID()) then
+				player:Revive();
+				player:SetHP(player:GetMaxHP());
+				player:SetMP(player:GetMaxMP());
+				local spot = getRandomPointInBand(campX, campZ, 3, 5);
+				player:EndEvent();
+				GetWorldManager():DoPlayerMoveInZone(player, spot.x, campY, spot.y, getAngleFacing(spot.x, spot.y, campX, campZ), 0x11);
+				return;
+			end
+
 			-- Returning while knocked out revives at the home point.
 			-- Revive() takes the player out of the dead state (HP and MP
 			-- whole, getting-up animation). ChangeState(0) can't: the
