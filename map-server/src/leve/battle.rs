@@ -523,6 +523,17 @@ pub fn current(player_id: u32) -> Option<(u32, u8)> {
     })
 }
 
+/// Where the battle leve `player_id` is running (their own or their
+/// party's) started: its zone and camp aetheryte spot. Return goes there
+/// during a regional leve (1.18a), not to the home point (#806).
+pub fn camp(player_id: u32) -> Option<(u32, (f32, f32, f32))> {
+    with_active(|a| {
+        a.iter()
+            .find(|l| l.has(player_id) && matches!(l.phase, Phase::Running { .. }))
+            .map(|l| (l.zone_id, l.camp))
+    })
+}
+
 /// Live gathering points of `harvest_type` in `zone_id`, nearest to the
 /// camp first: the [`FIELD_POINTS`] a fieldcraft leve marks.
 async fn field_points(
