@@ -2136,4 +2136,6 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (31982, 5900015, 'mistbeard_door_3625', 131, '', 0, -1970.0, -20.0, -1631.0, 0.0, 0, 0, NULL),
 (31983, 5900015, 'mistbeard_door_3626', 131, '', 0, -1938.0, -20.0, -1631.0, 0.0, 0, 0, NULL),
 (31984, 5900015, 'mistbeard_door_3627', 131, '', 0, -1922.0, -20.0, -1583.0, 0.0, 0, 0, NULL),
-(31985, 1090238, 'market_ward_exit_limsa', 134, '', 0, 160.0, 0.0, 113.0, 0.0, 0, 0, NULL);
+(31985, 1090238, 'market_ward_exit_limsa', 134, '', 0, 160.0, 0.0, 113.0, 0.0, 0, 0, NULL),
+(31986, 1090264, 'market_ward_exit_gridania', 160, '', 0, 160.0, 0.0, 113.0, 0.0, 0, 0, NULL),
+(31987, 1090265, 'market_ward_exit_uldah', 180, '', 0, 160.0, 0.0, 155.0, 0.0, 0, 0, NULL);
