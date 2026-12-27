@@ -1154,6 +1154,7 @@ async fn action_targets(
                 is_updates_locked: false,
                 is_player: h.kind == K::Player,
                 is_battle_npc: h.kind == K::BattleNpc,
+                level: c.chara.level,
             },
         );
     }

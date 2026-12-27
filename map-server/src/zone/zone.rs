@@ -354,6 +354,7 @@ fn stored_to_view(a: StoredActor, zone_id: u32) -> ActorView {
         is_updates_locked: false,
         is_player: a.kind == ActorKind::Player,
         is_battle_npc: a.kind == ActorKind::BattleNpc,
+        level: 0,
     }
 }
 

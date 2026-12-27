@@ -328,7 +328,8 @@ pub const DEFAULT_ROAM_DELAY_MS: u64 = 5_000;
 pub const LEASH_DISTANCE: f32 = 50.0;
 /// Aggro scan radius.
 pub const AGGRO_SCAN_RADIUS: f32 = 50.0;
-/// Max aggro level delta when `IgnoreLevelDifference` isn't set.
+/// How many levels above a monster a target can be before the monster
+/// stops noticing it (unless `IgnoreLevelDifference` is set).
 pub const AGGRO_LEVEL_CAP: i16 = 10;
 /// TP a monster needs before it readies a TP move.
 pub const MONSTER_SKILL_TP: u16 = 1000;
@@ -529,14 +530,17 @@ impl Controller {
         if !target.is_alive {
             return false;
         }
-        // Level diff check unless IgnoreLevelDifference is set.
+        // Level gap, unless IgnoreLevelDifference is set: a monster leaves
+        // alone a target more than AGGRO_LEVEL_CAP levels above it. A
+        // stronger monster still notices weaker players. Skipped when the
+        // target's level isn't known (0).
         if !self
             .battle
             .detection_type
             .contains(DetectionType::IGNORE_LEVEL_DIFFERENCE)
         {
-            let lvl_diff = (self.battle.level - owner_target_level(target)).abs();
-            if lvl_diff > AGGRO_LEVEL_CAP {
+            let target_level = owner_target_level(target);
+            if target_level > 0 && target_level - self.battle.level > AGGRO_LEVEL_CAP {
                 return false;
             }
         }
@@ -862,12 +866,9 @@ pub fn command_reaches(cmd: &BattleCommand, dist: f32, min_reach: f32) -> bool {
 }
 
 fn owner_target_level(target: ActorView) -> i16 {
-    // ActorView doesn't carry level directly; the BattleNpc arena adapter
-    // is expected to synthesize one onto `allegiance` bits if needed. The
-    // neutral default is 1, which means level_diff is tolerant when the
-    // real level is unknown.
-    let _ = target;
-    1
+    // The ticker's arena fills `level` in from the live character; 0 when
+    // the view came from somewhere that doesn't know it.
+    target.level
 }
 
 // ---------------------------------------------------------------------------
@@ -927,6 +928,7 @@ mod tests {
             is_updates_locked: false,
             is_player: allegiance == 1,
             is_battle_npc: allegiance != 1,
+            level: 0,
         }
     }
 
@@ -1030,6 +1032,42 @@ mod tests {
             ControllerDecision::Engage { target_actor_id } => assert_eq!(target_actor_id, 10),
             other => panic!("unexpected: {:?}", other),
         }
+    }
+
+    /// #809: the level-gap rule reads the target's real level. Before,
+    /// every target counted as level 1, so no sight/sound monster above
+    /// level 11 ever noticed anyone (the Darkhold escorts at 52).
+    #[test]
+    fn aggro_level_gap_uses_the_target_level() {
+        let engages = |mob_level: i16, player_level: i16| {
+            let mut c = BattleNpcController::new_for(1);
+            c.battle.detection_type = DetectionType::SIGHT;
+            c.battle.sight_range = 20.0;
+            c.battle.level = mob_level;
+            let mut player = view(10, 0.0, 3.0, 1, true);
+            player.level = player_level;
+            let arena = arena_with(&[view(1, 0.0, 0.0, 2, true), player]);
+            matches!(
+                c.tick(1_000, owner_view(true, false, None, None), &arena),
+                ControllerDecision::Engage {
+                    target_actor_id: 10
+                }
+            )
+        };
+        assert!(
+            engages(52, 50),
+            "a level 52 escort notices a level 50 player"
+        );
+        assert!(
+            engages(52, 1),
+            "a stronger monster still notices a weak player"
+        );
+        assert!(engages(40, 50), "10 levels above is still noticed");
+        assert!(
+            !engages(20, 50),
+            "a monster far below the player leaves it alone"
+        );
+        assert!(engages(20, 0), "an unknown level skips the rule");
     }
 
     #[test]
