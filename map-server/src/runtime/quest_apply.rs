@@ -4879,6 +4879,11 @@ async fn emit_exp_property_updates(
     //   learn: (Id, 33926, 0, commandId) — "You learn [command]." per
     //          `Catalogs::commands_unlocked_at` (Player.cs:2995,
     //          `EquipAbilitiesAtLevel`).
+    // `param` on the level and learn rows is the class id. pmeteor left
+    // it at 0, which only the English text survives: the German,
+    // French and Japanese level lines (and the Japanese learn line)
+    // look the class name up with it (`xtx/text_skillName`). With 0,
+    // German clients closed right after every level-up.
     let mut rows: Vec<crate::packets::send::actor_battle::CommandResult> = Vec::new();
     if effective_gain > 0
         && let Some(text_id) = class_experience_text_id(class_id)
@@ -4906,6 +4911,7 @@ async fn emit_exp_property_updates(
             target_id: actor_id,
             worldmaster_text_id: 33909,
             amount: at_level.max(0) as u32,
+            param: class_id as u32,
             hit_num: 1,
             ..Default::default()
         });
@@ -4922,6 +4928,7 @@ async fn emit_exp_property_updates(
                     target_id: actor_id,
                     worldmaster_text_id: 33926,
                     amount: command_id as u32,
+                    param: class_id as u32,
                     hit_num: 1,
                     ..Default::default()
                 });

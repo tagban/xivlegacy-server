@@ -7338,12 +7338,14 @@ async fn level_up_fires_attain_level_and_learn_command_messages() {
     // LE text-id markers rather than hardcoding a column offset.
     let mut saw_attain = false;
     let mut saw_learn = false;
+    let mut attain_frame = None;
     let attain_marker = 33909u16.to_le_bytes();
     let learn_marker = 33926u16.to_le_bytes();
     while let Ok(frame) = rx.try_recv() {
         for window in frame.windows(2) {
             if window == attain_marker {
                 saw_attain = true;
+                attain_frame = Some(frame.clone());
             } else if window == learn_marker {
                 saw_learn = true;
             }
@@ -7357,6 +7359,19 @@ async fn level_up_fires_attain_level_and_learn_command_messages() {
         saw_learn,
         "level-up should emit textId 33926 'You learn X' for each unlock"
     );
+    // Both rows name the class in `param`: the German, French and
+    // Japanese texts look the class name up with it, and a 0 there
+    // closed German clients on every level-up. X10 columns: text ids
+    // from 0x64 (u16), params from 0xA0 (u8), after the 0x10 + 0x10
+    // byte subpacket and game-message headers.
+    let rows = attain_frame.expect("the exp, level and learn rows share one X10");
+    let body = &rows[0x20..];
+    for id in [33909u16, 33926] {
+        let row = (0..10)
+            .find(|i| body[0x64 + i * 2..0x66 + i * 2] == id.to_le_bytes())
+            .unwrap_or_else(|| panic!("text {id} has a row"));
+        assert_eq!(body[0xA0 + row], 4, "text {id} carries the class id");
+    }
 }
 
 /// A level-up on the class being played fills HP and MP to the new
