@@ -63,7 +63,8 @@ function onStateChange(player, quest, sequence)
 
 	if (sequence == SEQ_000) then
 		quest:SetENpc(KAN_E_SENNA, QFLAG_TALK);
-	elseif (sequence == SEQ_010) then
+	elseif (sequence == SEQ_010 or sequence == SEQ_020) then
+		-- at SEQ_020 the trigger stays so a duty lost to a logout can be entered again
 		quest:SetENpc(RANGING, QFLAG_PUSH, false, true);
 	end
 	quest:SetENpc(FULKE);
@@ -102,6 +103,10 @@ function onPush(player, quest, npc)
 		-- the bombardment and the greenwrath
 		callClientFunction(player, "delegateEvent", player, quest, "processEventNQ01");
 		quest:StartSequence(SEQ_020);
+		startGcg103Content(player, quest);
+		return;
+	elseif (npc:GetActorClassId() == RANGING and quest:getSequence() == SEQ_020 and player:GetDirector() == nil) then
+		-- the duty was left unfinished (logout, disconnect): straight back in
 		startGcg103Content(player, quest);
 		return;
 	end
