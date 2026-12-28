@@ -81,7 +81,8 @@ function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_000) then
 		quest:SetENpc(RAUBAHN, QFLAG_TALK);
 		quest:SetENpc(ROAILLE);
-	elseif (sequence == SEQ_005) then
+	elseif (sequence == SEQ_005 or sequence == SEQ_010) then
+		-- at SEQ_010 the trigger stays so a duty lost to a logout can be entered again
 		quest:SetENpc(BATTLEFIELD, QFLAG_PUSH, false, true);
 	elseif (sequence == SEQ_015) then
 		for classId in pairs(WOUNDED) do
@@ -132,6 +133,10 @@ function onPush(player, quest, npc)
 		-- the Flames cut down before you arrive
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_NQ_1");
 		quest:StartSequence(SEQ_010);
+		startGcu103Content(player, quest);
+		return;
+	elseif (classId == BATTLEFIELD and sequence == SEQ_010 and player:GetDirector() == nil) then
+		-- the duty was left unfinished (logout, disconnect): straight back in
 		startGcu103Content(player, quest);
 		return;
 	elseif (classId == FERRY_DOCKS and sequence == SEQ_020) then
