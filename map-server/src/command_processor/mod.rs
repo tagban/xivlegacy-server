@@ -2704,8 +2704,25 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn gm_setmusic_reaches_the_zone_or_the_world() {
+    #[test]
+    fn gm_setmusic_reaches_the_zone_or_the_world() {
+        // Three players and the whole dispatcher in one future: in a debug
+        // build it sits right at the 2 MB test thread default; give it room.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(gm_setmusic_body())
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    async fn gm_setmusic_body() {
         let (cmd, db) = fixture().await;
         let mut clients = online_players(
             &cmd,

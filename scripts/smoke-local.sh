@@ -78,7 +78,7 @@ for name in "${SERVICES[@]}"; do
     set -e
     echo "$output"
 
-    if [ "$code" -eq 0 ] && printf '%s\n' "$output" | grep -q '^SMOKE_OK '; then
+    if [ "$code" -eq 0 ] && grep -q '^SMOKE_OK ' <<<"$output"; then
         echo "==> ${name} OK (exit 0, SMOKE_OK seen)"
     else
         echo "SMOKE_FAIL ${name} driver: exit=${code} (expected 0 + a SMOKE_OK line)"
