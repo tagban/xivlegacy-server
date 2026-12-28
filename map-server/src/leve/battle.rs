@@ -2250,7 +2250,11 @@ async fn spawn_one(
             // share spots
             let r = spot_spread(leve.next_spot, leve.spots.len());
             leve.next_spot += 1;
-            let (dx, dz) = (r * (k * 2.4).sin(), r * (k * 2.4).cos());
+            let (dx, dz) = away_from_camp(
+                (x, z),
+                (r * (k * 2.4).sin(), r * (k * 2.4).cos()),
+                leve.camp,
+            );
             // stand on the ground where the target lands, not at the
             // spot's height, which is wrong on a slope
             let zone_name = match world.zone(leve.zone_id).await {
@@ -2554,8 +2558,9 @@ async fn next_stage(
     let Some(next) = stage(&leve.aim, &leve.now) else {
         return;
     };
-    let center = next_stage_center(&leve.points, leve.camp, leve.marker);
-    leve.spots = ground_spots(&leve.points, center);
+    let points = off_camp(&leve.points, leve.camp);
+    let center = next_stage_center(&points, leve.camp, leve.marker);
+    leve.spots = ground_spots(&points, center);
     leve.next_spot = 0;
     leve.marker = center;
     let mut new = Vec::new();
@@ -2675,6 +2680,21 @@ fn ground_spots(points: &[(f32, f32, f32)], center: (f32, f32, f32)) -> Vec<(f32
         spots.push(center);
     }
     spots
+}
+
+/// A target's spread (`dx`, `dz`) from its spot at (`x`, `z`), turned to
+/// the side of the spot away from the camp. Spread toward the camp, a target
+/// whose spot is just past [`MIN_CAMP_DISTANCE`] stood 8-11 yalms closer
+/// (#831). Away from it, the target and every point between it and its
+/// spot (where [`on_ground`] may pull it back in) are at least as far from
+/// the camp as the spot.
+fn away_from_camp(spot: (f32, f32), spread: (f32, f32), camp: (f32, f32, f32)) -> (f32, f32) {
+    let (dx, dz) = spread;
+    if dx * (spot.0 - camp.0) + dz * (spot.1 - camp.2) < 0.0 {
+        (-dx, -dz)
+    } else {
+        (dx, dz)
+    }
 }
 
 /// How far (yalms) the `n`th target stands from its spot: 2 on the first
@@ -3581,6 +3601,36 @@ mod tests {
         assert_eq!(on_ground(spot, 20.0, 0.0, |_, _| Some(vec![90.0])), spot);
         // terrain not known: the spot's height, as before
         assert_eq!(on_ground(spot, 3.0, 4.0, |_, _| None), (103.0, 46.0, -24.0));
+    }
+
+    #[test]
+    fn spread_targets_stay_out_of_camp() {
+        // #831: 12442 at Camp Emerald Moss, three spots just past 30 yalms
+        // and 8 targets plus decoys spread up to 11 yalms around them.
+        let camp = (-1044.0, 21.0, -1752.0);
+        let dist = |x: f32, z: f32| ((x - camp.0).powi(2) + (z - camp.2).powi(2)).sqrt();
+        let spots = [(-1014.0, -1752.0), (-1044.0, -1721.0), (-1066.0, -1773.0)];
+        for (n, spot) in (0..12).map(|n| (n, spots[n % spots.len()])) {
+            let k = (n + 1) as f32;
+            let r = spot_spread(n, spots.len());
+            let (dx, dz) = away_from_camp(spot, (r * (k * 2.4).sin(), r * (k * 2.4).cos()), camp);
+            assert!((dx.hypot(dz) - r).abs() < 1e-3, "the spread keeps its size");
+            for t in [0.25, 0.5, 1.0] {
+                let d = dist(spot.0 + t * dx, spot.1 + t * dz);
+                assert!(d >= dist(spot.0, spot.1) - 1e-3, "target {n} at {d}");
+                assert!(d >= MIN_CAMP_DISTANCE, "target {n} at {d}");
+            }
+        }
+        // straight at the camp: turned round
+        assert_eq!(
+            away_from_camp((-1014.0, -1752.0), (-8.0, 0.0), camp),
+            (8.0, 0.0)
+        );
+        // already away: kept
+        assert_eq!(
+            away_from_camp((-1014.0, -1752.0), (0.0, 8.0), camp),
+            (0.0, 8.0)
+        );
     }
 
     #[test]
