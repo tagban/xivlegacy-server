@@ -10726,6 +10726,16 @@ impl PacketProcessor {
         // trigger such as the Ul'dah market entrance, onPush) at SEQ_ACCEPT
         // runs the offer, alone (another quest's generic EndEvent would
         // close it).
+        // A talk to an NPC whose last offer went unanswered moves on to its
+        // next quest (`note_offer_talk`).
+        if hook_name == "onTalk"
+            && self
+                .offered_quest_at(handle, npc_spec.actor_class_id)
+                .await
+                .is_some()
+        {
+            self.note_offer_talk(handle, npc_spec.actor_class_id).await;
+        }
         if (hook_name == "onTalk" || hook_name == "onPush")
             && let Some(quest_id) = self.offered_quest_at(handle, npc_spec.actor_class_id).await
         {
