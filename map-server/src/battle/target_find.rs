@@ -122,6 +122,10 @@ pub struct ActorView {
     pub is_updates_locked: bool,
     pub is_player: bool,
     pub is_battle_npc: bool,
+    /// Current level, for the aggro level-gap rule; 0 = not known (the
+    /// rule is then skipped). The zone's own views don't know it: the
+    /// ticker fills it in from the live characters.
+    pub level: i16,
 }
 
 /// Anything that can answer "who is at actor id X" and "who is within R of
@@ -510,6 +514,7 @@ mod tests {
             is_updates_locked: false,
             is_player: allegiance == 1,
             is_battle_npc: allegiance != 1,
+            level: 0,
         }
     }
 

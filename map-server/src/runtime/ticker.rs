@@ -576,6 +576,13 @@ impl GameTicker {
         // Hoist the zone's `is_inn` flag once per tick so the per-actor
         // rest-bonus loop doesn't have to re-acquire the read lock.
         let zone_is_inn = { zone.read().await.core.is_inn };
+        // Everyone's level, once per tick: the zone's own actor views
+        // don't carry it, and the aggro level-gap rule needs it.
+        let mut levels: std::collections::HashMap<u32, i16> =
+            std::collections::HashMap::with_capacity(actors.len());
+        for h in &actors {
+            levels.insert(h.actor_id, h.character.read().await.chara.level);
+        }
 
         for handle in actors {
             let mut status_outbox = StatusOutbox::new();
@@ -626,9 +633,13 @@ impl GameTicker {
             } else {
                 let zone_read = zone.read().await;
                 let mut chara = handle.character.write().await;
+                let arena = LeveledArena {
+                    zone: &zone_read,
+                    levels: &levels,
+                };
                 chara
                     .ai_container
-                    .update(now_ms, owner_view, &*zone_read, &mut battle_outbox);
+                    .update(now_ms, owner_view, &arena, &mut battle_outbox);
                 if chara.ai_container.can_change_state() {
                     chara.ai_container.pending_movement.take()
                 } else {
@@ -1768,6 +1779,7 @@ pub(crate) fn build_owner_view(
             is_updates_locked: false,
             is_player: false,
             is_battle_npc: true,
+            level: chara.chara.level,
         },
         is_engaged,
         is_spawned: true,
@@ -1824,6 +1836,36 @@ fn actor_id_to_allegiance(_actor_id: u32, chara: &Character) -> u32 {
 // ActorArena is implemented on Zone (crate::zone::zone). We re-export it
 // here as a sanity check so downstream code knows the trait is in scope.
 #[allow(dead_code)]
+/// The zone as the AI's arena, with each view's `level` filled in from
+/// the live characters (the zone's spatial store doesn't keep levels).
+struct LeveledArena<'a> {
+    zone: &'a Zone,
+    levels: &'a std::collections::HashMap<u32, i16>,
+}
+
+impl LeveledArena<'_> {
+    fn with_level(&self, mut v: ActorView) -> ActorView {
+        if let Some(&level) = self.levels.get(&v.actor_id) {
+            v.level = level;
+        }
+        v
+    }
+}
+
+impl ActorArena for LeveledArena<'_> {
+    fn get(&self, actor_id: u32) -> Option<ActorView> {
+        self.zone.get(actor_id).map(|v| self.with_level(v))
+    }
+
+    fn actors_around(&self, center: u32, radius: f32) -> Vec<ActorView> {
+        self.zone
+            .actors_around(center, radius)
+            .into_iter()
+            .map(|v| self.with_level(v))
+            .collect()
+    }
+}
+
 fn _zone_is_actor_arena(z: &Zone) -> &dyn ActorArena {
     z
 }

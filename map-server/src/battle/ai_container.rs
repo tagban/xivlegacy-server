@@ -761,6 +761,7 @@ mod tests {
             is_updates_locked: false,
             is_player: true,
             is_battle_npc: false,
+            level: 0,
         }
     }
 
@@ -935,6 +936,7 @@ mod tests {
             is_updates_locked: false,
             is_player: allegiance == 1,
             is_battle_npc: allegiance != 1,
+            level: 0,
         }
     }
 

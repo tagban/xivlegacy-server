@@ -90,6 +90,7 @@ mod integration_tests {
             is_updates_locked: false,
             is_player: allegiance == 1,
             is_battle_npc: allegiance != 1,
+            level: 0,
         }
     }
 
