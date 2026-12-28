@@ -1093,7 +1093,7 @@ pub async fn start(
         .filter(|p| dist(*p, camp) >= MIN_CAMP_DISTANCE)
         .min_by(|a, b| dist(*a, camp).total_cmp(&dist(*b, camp)))
         .unwrap_or((camp.0 + MIN_CAMP_DISTANCE, camp.1, camp.2));
-    let spots = ground_spots(&points, center);
+    let spots = ground_spots(&off_camp(&points, camp), center);
 
     let field = match field_harvest_type(&gd) {
         Some(harvest_type) => {
@@ -2635,6 +2635,17 @@ fn next_stage_center(
 /// A leve's ground spots: the spawn points nearest `center`, up to
 /// [`MAX_SPOTS`], within [`MAX_SPOT_RANGE`] of it (always at least the
 /// nearest one; the center itself when there are no points).
+/// The spawn points at least `MIN_CAMP_DISTANCE` from the camp: a leve's
+/// targets don't stand on the aetheryte, where they would attack whoever
+/// starts the leve before they can walk out (#825).
+fn off_camp(points: &[(f32, f32, f32)], camp: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
+    points
+        .iter()
+        .copied()
+        .filter(|p| ((p.0 - camp.0).powi(2) + (p.2 - camp.2).powi(2)).sqrt() >= MIN_CAMP_DISTANCE)
+        .collect()
+}
+
 fn ground_spots(points: &[(f32, f32, f32)], center: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
     let d = |a: &(f32, f32, f32)| ((a.0 - center.0).powi(2) + (a.2 - center.2).powi(2)).sqrt();
     let mut spots = points.to_vec();
@@ -3464,6 +3475,28 @@ mod tests {
         let far = vec![(500.0, 4.0, -500.0), (400.0, 4.0, -500.0)];
         assert_eq!(ground_spots(&far, center), vec![(400.0, 4.0, -500.0)]);
         assert_eq!(ground_spots(&[], center), vec![center]);
+    }
+
+    #[test]
+    fn spots_stay_off_the_camp() {
+        // Camp Emerald Moss: the center is 30 out, and spawn points
+        // within 50 of it reach back onto the aetheryte
+        let camp = (-1052.0, 21.0, -1760.0);
+        let points = [
+            (-1056.0, 20.0, -1760.0),
+            (-1040.0, 21.0, -1750.0),
+            (-1026.0, 22.0, -1744.0),
+            (-1010.0, 22.0, -1730.0),
+        ];
+        let kept = off_camp(&points, camp);
+        assert_eq!(
+            kept,
+            vec![(-1026.0, 22.0, -1744.0), (-1010.0, 22.0, -1730.0)]
+        );
+        let center = (-1026.0, 22.0, -1744.0);
+        assert!(ground_spots(&kept, center).iter().all(|p| {
+            ((p.0 - camp.0).powi(2) + (p.2 - camp.2).powi(2)).sqrt() >= MIN_CAMP_DISTANCE
+        }));
     }
 
     #[test]
