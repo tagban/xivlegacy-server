@@ -2646,8 +2646,6 @@ fn next_stage_center(
         .unwrap_or(from)
 }
 
-/// The spawn points near the camp's height (`MAX_SPOT_RISE`), or all of
-/// them when too few are (`MIN_LEVEL_SPOTS`).
 /// The spawn points at least `MIN_CAMP_DISTANCE` from the camp: a leve's
 /// targets don't stand on the aetheryte, where they would attack whoever
 /// starts the leve before they can walk out (#825).
@@ -2731,6 +2729,8 @@ fn on_ground(
     spot
 }
 
+/// The spawn points near the camp's height (`MAX_SPOT_RISE`), or all of
+/// them when too few are (`MIN_LEVEL_SPOTS`).
 fn at_camp_height(points: Vec<(f32, f32, f32)>, camp: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
     let level: Vec<(f32, f32, f32)> = points
         .iter()
