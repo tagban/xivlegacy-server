@@ -19693,6 +19693,75 @@ async fn runtime_drain_applies_player_set_npc_ls_glow() {
     );
 }
 
+/// #827: a leve started at an Aetherial Gate (`AetheryteChild.lua`) never
+/// began, because the gate still called the old director API
+/// (`CreateGuildleveDirector`, `GetGuildleveDirector`), which this server
+/// doesn't have. Both start points must use the server's battle leve calls,
+/// and the gate's menu must still open.
+#[test]
+fn aetheryte_gate_starts_leves_like_the_camp() {
+    use crate::lua::LuaEngine;
+    use crate::lua::userdata::PlayerSnapshot;
+
+    let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+    let dir = root.join("base/chara/npc/object/aetheryte");
+    for name in ["AetheryteParent.lua", "AetheryteChild.lua"] {
+        let src = std::fs::read_to_string(dir.join(name)).unwrap();
+        for old in ["CreateGuildleveDirector", "GetGuildleveDirector"] {
+            assert!(!src.contains(old), "{name} still calls {old}");
+        }
+        for call in [
+            "player:StartGuildleve(",
+            "player:GetGuildleve()",
+            "player:AbandonGuildleve()",
+        ] {
+            assert!(src.contains(call), "{name} doesn't call {call}");
+        }
+    }
+
+    let engine = LuaEngine::new(root);
+    let npc_spec = crate::lua::LuaNpcSpec {
+        actor_id: 0x4420_0001,
+        name: "gate_bloodshore".to_string(),
+        class_name: "AetheryteChild".to_string(),
+        class_path: "/Chara/Npc/Object/Aetheryte/AetheryteChild".to_string(),
+        unique_id: String::new(),
+        zone_id: 132,
+        zone_name: "sea0Field03".to_string(),
+        state: 0,
+        pos: (0.0, 0.0, 0.0),
+        rotation: 0.0,
+        actor_class_id: 1_280_020,
+        quest_graphic: 0,
+    };
+    let snapshot = PlayerSnapshot {
+        actor_id: 1,
+        ..Default::default()
+    };
+    let result = engine.call_npc_on_event_started(
+        &dir.join("AetheryteChild.lua"),
+        snapshot,
+        npc_spec,
+        "talkDefault".to_string(),
+        1,
+        Vec::new(),
+    );
+    assert!(
+        result.error.is_none(),
+        "AetheryteChild onEventStarted errored: {:?}",
+        result.error,
+    );
+    assert!(
+        result.commands.iter().any(|c| matches!(
+            c,
+            crate::lua::LuaCommandKind::RunEventFunction { function_name, .. }
+                if function_name == "eventAetheryteChildSelect"
+        )),
+        "expected the gate menu round-trip; got {:?}",
+        result.commands,
+    );
+}
+
 /// Garlemald-Server #46 live test round 2 — drive the REAL
 /// `AetheryteParent.lua` through `call_npc_on_event_started` (FIX A's
 /// helper). It must load, run onEventStarted -> doNormalMenu, and emit
