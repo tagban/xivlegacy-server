@@ -2648,9 +2648,6 @@ fn next_stage_center(
 
 /// The spawn points near the camp's height (`MAX_SPOT_RISE`), or all of
 /// them when too few are (`MIN_LEVEL_SPOTS`).
-/// A leve's ground spots: the spawn points nearest `center`, up to
-/// [`MAX_SPOTS`], within [`MAX_SPOT_RANGE`] of it (always at least the
-/// nearest one; the center itself when there are no points).
 /// The spawn points at least `MIN_CAMP_DISTANCE` from the camp: a leve's
 /// targets don't stand on the aetheryte, where they would attack whoever
 /// starts the leve before they can walk out (#825).
@@ -2662,6 +2659,9 @@ fn off_camp(points: &[(f32, f32, f32)], camp: (f32, f32, f32)) -> Vec<(f32, f32,
         .collect()
 }
 
+/// A leve's ground spots: the spawn points nearest `center`, up to
+/// [`MAX_SPOTS`], within [`MAX_SPOT_RANGE`] of it (always at least the
+/// nearest one; the center itself when there are no points).
 fn ground_spots(points: &[(f32, f32, f32)], center: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
     let d = |a: &(f32, f32, f32)| ((a.0 - center.0).powi(2) + (a.2 - center.2).powi(2)).sqrt();
     let mut spots = points.to_vec();
