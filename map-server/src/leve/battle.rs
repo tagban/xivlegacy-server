@@ -3451,6 +3451,28 @@ mod tests {
     }
 
     #[test]
+    fn spots_stay_off_the_camp() {
+        // Camp Emerald Moss: the center is 30 out, and spawn points
+        // within 50 of it reach back onto the aetheryte
+        let camp = (-1052.0, 21.0, -1760.0);
+        let points = [
+            (-1056.0, 20.0, -1760.0),
+            (-1040.0, 21.0, -1750.0),
+            (-1026.0, 22.0, -1744.0),
+            (-1010.0, 22.0, -1730.0),
+        ];
+        let kept = off_camp(&points, camp);
+        assert_eq!(
+            kept,
+            vec![(-1026.0, 22.0, -1744.0), (-1010.0, 22.0, -1730.0)]
+        );
+        let center = (-1026.0, 22.0, -1744.0);
+        assert!(ground_spots(&kept, center).iter().all(|p| {
+            ((p.0 - camp.0).powi(2) + (p.2 - camp.2).powi(2)).sqrt() >= MIN_CAMP_DISTANCE
+        }));
+    }
+
+    #[test]
     fn leve_spots_stay_near_the_center() {
         // #441: Camp Bentbranch after #434 — three spawn points by the
         // center, the rest 130+ yalms away.
@@ -3475,28 +3497,6 @@ mod tests {
         let far = vec![(500.0, 4.0, -500.0), (400.0, 4.0, -500.0)];
         assert_eq!(ground_spots(&far, center), vec![(400.0, 4.0, -500.0)]);
         assert_eq!(ground_spots(&[], center), vec![center]);
-    }
-
-    #[test]
-    fn spots_stay_off_the_camp() {
-        // Camp Emerald Moss: the center is 30 out, and spawn points
-        // within 50 of it reach back onto the aetheryte
-        let camp = (-1052.0, 21.0, -1760.0);
-        let points = [
-            (-1056.0, 20.0, -1760.0),
-            (-1040.0, 21.0, -1750.0),
-            (-1026.0, 22.0, -1744.0),
-            (-1010.0, 22.0, -1730.0),
-        ];
-        let kept = off_camp(&points, camp);
-        assert_eq!(
-            kept,
-            vec![(-1026.0, 22.0, -1744.0), (-1010.0, 22.0, -1730.0)]
-        );
-        let center = (-1026.0, 22.0, -1744.0);
-        assert!(ground_spots(&kept, center).iter().all(|p| {
-            ((p.0 - camp.0).powi(2) + (p.2 - camp.2).powi(2)).sqrt() >= MIN_CAMP_DISTANCE
-        }));
     }
 
     #[test]
