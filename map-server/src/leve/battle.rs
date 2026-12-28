@@ -2250,10 +2250,26 @@ async fn spawn_one(
             // share spots
             let r = spot_spread(leve.next_spot, leve.spots.len());
             leve.next_spot += 1;
-            (x + r * (k * 2.4).sin(), y, z + r * (k * 2.4).cos())
+            let (dx, dz) = (r * (k * 2.4).sin(), r * (k * 2.4).cos());
+            // stand on the ground where the target lands, not at the
+            // spot's height, which is wrong on a slope
+            let zone_name = match world.zone(leve.zone_id).await {
+                Some(zone) => Some(zone.read().await.core.zone_name.clone()),
+                None => None,
+            };
+            if let Some(name) = &zone_name {
+                await_terrain(name).await;
+            }
+            on_ground((x, y, z), dx, dz, |x, z| {
+                match crate::terrain::floors(zone_name.as_deref()?, x, z) {
+                    crate::terrain::Floors::Known(f) => Some(f),
+                    crate::terrain::Floors::Unknown => None,
+                }
+            })
         }
     };
     let rotation = (k * 1.7) % std::f32::consts::TAU;
+    tracing::debug!(class_id, x, y, z, "guildleve: target placed");
     let (bnpc_ids, group_id, pool_id) = db
         .gm_spawn_insert(
             class_id,
@@ -2656,6 +2672,52 @@ fn ground_spots(points: &[(f32, f32, f32)], center: (f32, f32, f32)) -> Vec<(f32
 /// pass over the `len` spots, 3 more on each pass after.
 fn spot_spread(n: usize, len: usize) -> f32 {
     2.0 + 3.0 * (n / len.max(1)) as f32
+}
+
+/// Start loading the zone's terrain if it isn't loaded and wait for it,
+/// up to 3 s: it loads on first use (about a second), and the first leve
+/// in a zone since the server started is often that first use.
+async fn await_terrain(zone_name: &str) {
+    crate::terrain::preload(zone_name);
+    for _ in 0..30 {
+        if !crate::terrain::loading(zone_name) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+/// How far (yalms) a spread target's ground may sit above or below its
+/// spot before it is pulled in toward the spot.
+const MAX_GROUND_STEP: f32 = 6.0;
+
+/// Where a target spread (`dx`, `dz`) from `spot` stands: on the floor
+/// there nearest the spot's height. Where that floor is more than
+/// `MAX_GROUND_STEP` off (a cliff, a rock, a drop), it is pulled in toward
+/// the spot until the ground fits, ending at the spot itself. Where
+/// `floors_at` can't say (terrain not loaded), the spot's height as before.
+fn on_ground(
+    spot: (f32, f32, f32),
+    dx: f32,
+    dz: f32,
+    floors_at: impl Fn(f32, f32) -> Option<Vec<f32>>,
+) -> (f32, f32, f32) {
+    let (x, y, z) = spot;
+    for t in [1.0, 0.75, 0.5, 0.25] {
+        let (px, pz) = (x + dx * t, z + dz * t);
+        let Some(floors) = floors_at(px, pz) else {
+            return (x + dx, y, z + dz);
+        };
+        if let Some(g) = floors
+            .iter()
+            .copied()
+            .min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))
+            && (g - y).abs() <= MAX_GROUND_STEP
+        {
+            return (px, g, pz);
+        }
+    }
+    spot
 }
 
 fn at_camp_height(points: Vec<(f32, f32, f32)>, camp: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
@@ -3464,6 +3526,28 @@ mod tests {
         let far = vec![(500.0, 4.0, -500.0), (400.0, 4.0, -500.0)];
         assert_eq!(ground_spots(&far, center), vec![(400.0, 4.0, -500.0)]);
         assert_eq!(ground_spots(&[], center), vec![center]);
+    }
+
+    #[test]
+    fn spread_targets_stand_on_the_ground() {
+        let spot = (100.0, 46.0, -28.0);
+        // a slope: the ground 4 below the spot's height
+        assert_eq!(
+            on_ground(spot, -8.0, 12.0, |_, _| Some(vec![42.0])),
+            (92.0, 42.0, -16.0)
+        );
+        // a ledge overhead and the slope below: the one nearer the spot
+        assert_eq!(
+            on_ground(spot, 0.0, 8.0, |_, _| Some(vec![40.0, 47.0])),
+            (100.0, 47.0, -20.0)
+        );
+        // a cliff top at full spread: pulled in to where the ground fits
+        let cliff = |x: f32, _z: f32| Some(vec![if x > 110.0 { 80.0 } else { 48.0 }]);
+        assert_eq!(on_ground(spot, 20.0, 0.0, cliff), (110.0, 48.0, -28.0));
+        // no ground that fits anywhere out: the spot itself
+        assert_eq!(on_ground(spot, 20.0, 0.0, |_, _| Some(vec![90.0])), spot);
+        // terrain not known: the spot's height, as before
+        assert_eq!(on_ground(spot, 3.0, 4.0, |_, _| None), (103.0, 46.0, -24.0));
     }
 
     #[test]

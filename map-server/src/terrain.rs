@@ -570,6 +570,17 @@ pub fn floors(zone_name: &str, x: f32, z: f32) -> Floors {
     }
 }
 
+/// Whether `zone_name`'s terrain is loading right now (after `preload` or
+/// a first `floors` call), so a caller that can afford to may wait for it.
+pub fn loading(zone_name: &str) -> bool {
+    let (Some(t), Some(name)) = (terrain(), area_name(zone_name)) else {
+        return false;
+    };
+    t.areas
+        .lock()
+        .is_ok_and(|a| matches!(a.get(&name), Some(Slot::Loading)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
