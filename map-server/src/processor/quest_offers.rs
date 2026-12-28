@@ -201,6 +201,21 @@ fn offer_rank(script_name: &str) -> u8 {
     u8::from(promotion)
 }
 
+/// The quest an NPC offers out of `ids` (its quests, in offer order): the
+/// first one the player hasn't refused there. Once every one is refused the
+/// refusals are forgotten and the list starts over from the first, so a
+/// player who turns down a quest they don't want (the company's dungeon
+/// quests before Gc?105) reaches the next one, and an NPC with a single
+/// quest still offers it again.
+fn pick_offer(ids: &[u32], refused: &mut std::collections::HashSet<u32>) -> u32 {
+    refused.retain(|id| ids.contains(id));
+    if let Some(id) = ids.iter().find(|id| !refused.contains(id)) {
+        return *id;
+    }
+    refused.clear();
+    ids[0]
+}
+
 fn company_gate(script_name: &str, chara: &crate::actor::CharaState) -> bool {
     use crate::actor::gc;
     let (nation, kind) = if let Some(rest) = script_name.strip_prefix("com") {
@@ -340,14 +355,43 @@ impl PacketProcessor {
             .filter(|m| is_story_quest(&m.class_name))
             .map(|m| m.id)
             .collect();
-        let mut offers: HashMap<u32, (u32, QuestEnpc)> = HashMap::new();
+        // Each NPC's quests in offer order, then one of them: the first the
+        // player hasn't refused there (`pick_offer`).
+        let mut lists: HashMap<u32, Vec<(u32, QuestEnpc)>> = HashMap::new();
         for quest_id in eligible {
             for enpc in self.quest_givers(handle, quest_id).await {
-                offers
+                lists
                     .entry(enpc.actor_class_id)
-                    .or_insert((quest_id, enpc));
+                    .or_default()
+                    .push((quest_id, enpc));
             }
         }
+        let offers: HashMap<u32, (u32, QuestEnpc)> = {
+            let mut c = handle.character.write().await;
+            let refused = &mut c.quest_offers_refused;
+            refused.retain(|class, _| lists.contains_key(class));
+            lists
+                .into_iter()
+                .map(|(class, list)| {
+                    let ids: Vec<u32> = list.iter().map(|(id, _)| *id).collect();
+                    let chosen = pick_offer(&ids, refused.entry(class).or_default());
+                    if ids.len() > 1 {
+                        tracing::debug!(
+                            player = handle.actor_id,
+                            npc_class = class,
+                            quests = ?ids,
+                            offered = chosen,
+                            "quest offers at one NPC"
+                        );
+                    }
+                    let pick = list
+                        .into_iter()
+                        .find(|(id, _)| *id == chosen)
+                        .expect("pick_offer returns one of the ids");
+                    (class, pick)
+                })
+                .collect()
+        };
 
         // (NPC, what the taken quests show there) for offers that went away,
         // and the offers each with whether it shows over the taken quests
@@ -478,6 +522,43 @@ impl PacketProcessor {
             g.insert(quest_id, found.clone());
         }
         found
+    }
+
+    /// Called as an offer talk starts. If this NPC's last offer talk showed
+    /// the quest that is still on offer here, the player turned it down
+    /// (accepting takes it off the list): note the refusal and rebuild the
+    /// offers, so this talk shows the NPC's next quest. Then remember what
+    /// this talk shows.
+    pub(super) async fn note_offer_talk(&self, handle: &ActorHandle, npc_class_id: u32) {
+        let refused = {
+            let mut c = handle.character.write().await;
+            let current = c.quest_offers.get(&npc_class_id).map(|(id, _)| *id);
+            match (
+                current,
+                c.quest_offer_last_shown.get(&npc_class_id).copied(),
+            ) {
+                (Some(now), Some(last)) if now == last && !c.quest_journal.has(now) => {
+                    c.quest_offers_refused
+                        .entry(npc_class_id)
+                        .or_default()
+                        .insert(now);
+                    true
+                }
+                _ => false,
+            }
+        };
+        if refused {
+            self.refresh_quest_offers(handle).await;
+        }
+        let mut c = handle.character.write().await;
+        match c.quest_offers.get(&npc_class_id).map(|(id, _)| *id) {
+            Some(id) => {
+                c.quest_offer_last_shown.insert(npc_class_id, id);
+            }
+            None => {
+                c.quest_offer_last_shown.remove(&npc_class_id);
+            }
+        }
     }
 
     /// The quest offered by an NPC of this class, unless a taken quest has
@@ -798,6 +879,45 @@ mod tests {
         let storm = standing(1, 17, 127, 127);
         assert!(!rank_gate_hint_only("gcl701", &storm));
         assert!(rank_gate_hint_only("gcg701", &storm));
+    }
+
+    #[test]
+    fn a_refused_offer_gives_way_to_the_next_quest_at_that_npc() {
+        use std::collections::HashSet;
+        // Guincum after Gcl104: Com5l0, Com5l1, then Gcl105 (lowest id first).
+        let ids = [111410, 111411, 111431];
+        let mut refused = HashSet::new();
+        assert_eq!(pick_offer(&ids, &mut refused), 111410);
+        refused.insert(111410);
+        assert_eq!(pick_offer(&ids, &mut refused), 111411);
+        refused.insert(111411);
+        assert_eq!(pick_offer(&ids, &mut refused), 111431);
+        // Every one refused: back to the first, refusals forgotten.
+        refused.insert(111431);
+        assert_eq!(pick_offer(&ids, &mut refused), 111410);
+        assert!(refused.is_empty());
+    }
+
+    #[test]
+    fn a_single_quest_npc_offers_again_after_a_refusal() {
+        let mut refused = std::collections::HashSet::from([110001]);
+        assert_eq!(pick_offer(&[110001], &mut refused), 110001);
+        assert!(refused.is_empty());
+    }
+
+    #[test]
+    fn refusals_of_quests_no_longer_on_offer_are_dropped() {
+        // Com5l0 was taken after a refusal elsewhere: only Com5l1 and
+        // Gcl105 remain, and the refusal of Com5l1 still counts.
+        let mut refused = std::collections::HashSet::from([111410, 111411]);
+        assert_eq!(pick_offer(&[111411, 111431], &mut refused), 111431);
+        assert_eq!(refused, std::collections::HashSet::from([111411]));
+    }
+
+    #[test]
+    fn with_nothing_refused_the_first_offer_is_unchanged() {
+        let mut refused = std::collections::HashSet::new();
+        assert_eq!(pick_offer(&[110540, 110600, 110700], &mut refused), 110540);
     }
 }
 

@@ -609,6 +609,14 @@ pub struct Character {
     /// The quests in `quest_offers` that are story quests
     /// (`quest::is_story_quest`), for `offer_shows_at`.
     pub quest_offers_story: std::collections::HashSet<u32>,
+    /// Offers the player turned down, by the class id of the NPC who made
+    /// them. Each talk after a refusal shows that NPC's next quest; once
+    /// every quest there is refused the list starts over. Kept in memory
+    /// only (`processor/quest_offers.rs`, `pick_offer`).
+    pub quest_offers_refused: std::collections::HashMap<u32, std::collections::HashSet<u32>>,
+    /// The quest each NPC's last offer talk showed, to tell a refusal (the
+    /// same quest still on offer at the next talk) from an acceptance.
+    pub quest_offer_last_shown: std::collections::HashMap<u32, u32>,
     /// The food or medicine buff riding the Well Fed status
     /// (`processor/items.rs`); the stat recalc applies it while it lasts.
     /// One per buff status (Well Fed, Medicated, Bloodwall...).
@@ -702,6 +710,8 @@ impl Character {
             quest_offers: Default::default(),
             quest_offers_level: None,
             quest_offers_story: Default::default(),
+            quest_offers_refused: Default::default(),
+            quest_offer_last_shown: Default::default(),
             food: Vec::new(),
             status_mods: Default::default(),
             speed_sent: 1.0,
