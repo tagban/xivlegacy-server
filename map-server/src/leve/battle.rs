@@ -140,6 +140,14 @@ const HOLD_RING: f32 = 8.0;
 const PLATE_DISGUISED: u32 = 20049;
 /// The /poke emote's animation (EmoteStandardCommand.lua).
 const POKE_ANIM: u32 = 28;
+/// "Veracity" regional leves ("Uncover and eliminate the target enemies",
+/// the client's PrivateGLBattleDetectNormal): each target hides as the
+/// sheet's second monster (`mob2`, e.g. a raging ram for the imp in
+/// 10866) among plain ones; striking the one hiding a target turns it
+/// into the target. Source: the 1.0 plate description on the Final
+/// Fantasy wiki's Guildleves page ("by just attacking - if it's the
+/// target, it will disappear and turn into the real monster").
+const PLATE_VERACITY: u32 = 20028;
 /// Grand Company rescue leves: a missing person is found under attack and
 /// must be kept alive (the client's CompanyleveRescueNormal, whose tracker
 /// is one bar, `work.npcHP` 0-100). The sheet's one "target" is the person
@@ -457,6 +465,8 @@ struct Leve {
     /// objective, and the local beast classes a lost disguise comes back as.
     disguises: HashMap<u32, usize>,
     disguise_classes: Vec<u32>,
+    /// Disguises come off when struck (PLATE_VERACITY), not on /poke.
+    reveal_on_hit: bool,
     /// The camp and every monster spawn point of the zone, for placing a
     /// staged leve's next group.
     camp: (f32, f32, f32),
@@ -1225,6 +1235,7 @@ pub async fn start(
         staged: gd.plate_id == PLATE_CHASE,
         disguises: HashMap::new(),
         disguise_classes: Vec::new(),
+        reveal_on_hit: gd.plate_id == PLATE_VERACITY,
         camp,
         points: points.clone(),
         dropped: Vec::new(),
@@ -1387,6 +1398,11 @@ pub async fn start(
     if gd.plate_id == PLATE_DISGUISED {
         let monsters = db.zone_monsters(zone_id).await.unwrap_or_default();
         leve.disguise_classes = pick_beasts(&monsters, center, u32::from(gd.level), 3);
+    }
+    if let Some(mob) = veracity_disguise(gd.plate_id, &gd.mobs)
+        && let Ok(Some(class_id)) = db.monster_class_for_name(mob).await
+    {
+        leve.disguise_classes = vec![class_id];
     }
     // (class, objective it counts for, objective it hides)
     let mut wave: Vec<(u32, Option<usize>, Option<usize>)> = Vec::new();
@@ -2433,9 +2449,44 @@ pub async fn on_emote(
     if anim_id != POKE_ANIM || target == 0 {
         return;
     }
+    reveal(player, target, false, registry, world, db, lua).await;
+}
+
+/// The monster a Veracity leve's targets hide as: the sheet's second
+/// monster, when it names one.
+fn veracity_disguise(plate_id: u32, mobs: &[u32; 4]) -> Option<u32> {
+    (plate_id == PLATE_VERACITY && mobs[1] != 0).then_some(mobs[1])
+}
+
+/// `player` struck `target`. On a Veracity leve, a beast hiding one of
+/// their leve's targets turns into it; returns true when it did (the
+/// struck beast is gone).
+pub async fn on_hit(
+    player: u32,
+    target: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    lua: Option<&Arc<LuaEngine>>,
+) -> bool {
+    reveal(player, target, true, registry, world, db, lua).await
+}
+
+/// Show the target hiding in `target` in its place, for a leve whose
+/// disguises come off by a hit (`by_hit`) or by /poke.
+async fn reveal(
+    player: u32,
+    target: u32,
+    by_hit: bool,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    lua: Option<&Arc<LuaEngine>>,
+) -> bool {
     let found = with_active(|a| {
         let leve = a.iter_mut().find(|l| {
             matches!(l.phase, Phase::Running { .. })
+                && l.reveal_on_hit == by_hit
                 && l.has(player)
                 && l.disguises.contains_key(&target)
         })?;
@@ -2444,7 +2495,7 @@ pub async fn on_emote(
         Some((leve.clone(), i))
     });
     let Some((mut leve, i)) = found else {
-        return;
+        return false;
     };
     let at = match registry.get(target).await {
         Some(h) => {
@@ -2469,8 +2520,10 @@ pub async fn on_emote(
         gl_id = leve.guildleve_id,
         disguise = format!("0x{target:08X}"),
         shown = ?shown.map(|a| format!("0x{a:08X}")),
-        "battle leve disguise poked"
+        by_hit,
+        "battle leve disguise revealed"
     );
+    true
 }
 
 /// A staged leve's group is down: the next group appears further out, the
@@ -3310,6 +3363,17 @@ mod tests {
             Some("work.detectNumber")
         );
         assert_eq!(extra_line_field("PrivateGLBattleSweepNormal"), None);
+    }
+
+    #[test]
+    fn veracity_targets_hide_as_the_second_monster() {
+        // 10866 An Imp in Sheep's Clothing: imp 3202603 hides as a ram.
+        assert_eq!(
+            veracity_disguise(20028, &[3202603, 3206004, 0, 0]),
+            Some(3206004)
+        );
+        assert_eq!(veracity_disguise(20028, &[3202603, 0, 0, 0]), None);
+        assert_eq!(veracity_disguise(20021, &[3202002, 3206004, 0, 0]), None);
     }
 
     #[test]
