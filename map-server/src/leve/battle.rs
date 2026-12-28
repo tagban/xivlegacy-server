@@ -2281,10 +2281,18 @@ async fn spawn_one(
         )
         .await
         .ok()?;
-    if let Some(hp) = ally_hp
-        && let Err(e) = db.gm_spawn_make_ally(group_id, hp).await
-    {
-        tracing::warn!(error = %e, "guildleve: making the spawn an ally failed");
+    if let Some(hp) = ally_hp {
+        if let Err(e) = db.gm_spawn_make_ally(group_id, hp).await {
+            tracing::warn!(error = %e, "guildleve: making the spawn an ally failed");
+        }
+    } else {
+        // leve monsters get the HP of an open-world monster of their level
+        // (the retail capture curve), not the level x 100 spawn fallback:
+        // the retail party battle leve's level 30 targets had 550-770 (#824)
+        let hp = crate::battle::utils::monster_base_hp(leve.monster_level as i16);
+        if let Err(e) = db.gm_spawn_set_hp(group_id, hp).await {
+            tracing::warn!(error = %e, "guildleve: setting the spawn's HP failed");
+        }
     }
     let mut spawned = None;
     for bnpc_id in &bnpc_ids {
