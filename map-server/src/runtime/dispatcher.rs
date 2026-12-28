@@ -5022,6 +5022,14 @@ pub(crate) async fn die_if_defender_fell(
     lua: Option<&Arc<crate::lua::LuaEngine>>,
     db: Option<&Arc<crate::database::Database>>,
 ) {
+    // A Veracity leve's disguise struck by a player on that leve turns
+    // into the target it hides; the struck beast is gone, so there is no
+    // death to settle.
+    if let (Some(attacker), Some(db)) = (attacker_actor_id, db)
+        && crate::leve::battle::on_hit(attacker, defender_actor_id, registry, world, db, lua).await
+    {
+        return;
+    }
     let Some(handle) = registry.get(defender_actor_id).await else {
         return;
     };
