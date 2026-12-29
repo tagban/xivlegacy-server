@@ -1506,9 +1506,9 @@ impl Database {
         Ok(leves)
     }
 
-    /// Survive leves' hold phases (`server_guildleve_survive`), and the
-    /// final targets (display-name id, count) for a leve whose sheet row
-    /// names none.
+    /// Survive leves' hold phases (`server_guildleve_survive`) with their
+    /// waves (`server_guildleve_survive_wave`), and the final targets
+    /// (display-name id, count) for a leve whose sheet row names none.
     #[allow(clippy::type_complexity)]
     async fn survive_holds(
         &self,
@@ -1516,31 +1516,57 @@ impl Database {
         self.conn
             .call_db(|c| {
                 let mut stmt = c.prepare(
-                    "SELECT guildleveId, holdSeconds, holdSecondsRecorded, holdMob, holdUp,
+                    "SELECT guildleveId, mob, minUp, maxUp
+                     FROM server_guildleve_survive_wave
+                     ORDER BY guildleveId, wave",
+                )?;
+                let mut waves: HashMap<u32, Vec<crate::gamedata::SurviveWave>> = HashMap::new();
+                for row in stmt.query_map([], |r| {
+                    Ok((
+                        r.get::<_, u32>(0)?,
+                        crate::gamedata::SurviveWave {
+                            mob: r.get(1)?,
+                            min: r.get(2)?,
+                            max: r.get(3)?,
+                        },
+                    ))
+                })? {
+                    let (id, wave) = row?;
+                    waves.entry(id).or_default().push(wave);
+                }
+                let mut stmt = c.prepare(
+                    "SELECT guildleveId, holdSeconds, holdSecondsRecorded,
                             finalMob1, finalNum1, finalMob2, finalNum2
                      FROM server_guildleve_survive",
                 )?;
                 let rows = stmt
                     .query_map([], |r| {
+                        let id = r.get::<_, u32>(0)?;
                         Ok((
-                            r.get::<_, u32>(0)?,
+                            id,
                             crate::gamedata::SurviveHold {
                                 seconds: r.get(1)?,
                                 recorded: r.get::<_, u8>(2)? != 0,
-                                mob: r.get(3)?,
-                                up: r.get(4)?,
+                                waves: Vec::new(),
                             },
                             [
-                                (r.get::<_, u32>(5)?, r.get::<_, u8>(6)?),
-                                (r.get(7)?, r.get(8)?),
+                                (r.get::<_, u32>(3)?, r.get::<_, u8>(4)?),
+                                (r.get(5)?, r.get(6)?),
                             ]
                             .into_iter()
                             .filter(|&(mob, num)| mob != 0 && num != 0)
                             .collect(),
                         ))
                     })?
-                    .collect::<common::sql::Result<_>>()?;
-                Ok(rows)
+                    .collect::<common::sql::Result<Vec<_>>>()?;
+                // a hold with no waves isn't known well enough to run
+                Ok(rows
+                    .into_iter()
+                    .filter_map(|(id, mut hold, finals)| {
+                        hold.waves = waves.remove(&id)?;
+                        Some((id, hold, finals))
+                    })
+                    .collect())
             })
             .await
     }

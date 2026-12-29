@@ -802,16 +802,25 @@ pub struct GuildleveGamedata {
     pub survive: Option<SurviveHold>,
 }
 
-/// A Survive leve's hold: how long the area is held, and the monster that
-/// attacks meanwhile (display-name id, how many at once). Then the leve's
-/// own targets appear.
+/// A Survive leve's hold: how long the area is held, and the waves of
+/// monsters that attack meanwhile, in turn. Then the leve's own targets
+/// appear.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurviveHold {
     pub seconds: u32,
     /// The time comes from a 1.0 account (false: the 5-minute default).
     pub recorded: bool,
+    pub waves: Vec<SurviveWave>,
+}
+
+/// One kind of wave in a Survive leve's hold: a group of `min`-`max` of the
+/// monster `mob` (display-name id), as the 1.0 guides give them
+/// ("a group of 1-2 jackals").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurviveWave {
     pub mob: u32,
-    pub up: u8,
+    pub min: u8,
+    pub max: u8,
 }
 
 // Gamedata row types (ItemData, InventoryItem) live in `crate::data`; import
