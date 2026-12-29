@@ -985,12 +985,19 @@ async fn resolve_auto_attack(
 
     // #28 S3.3 — attacker TP per landed swing (pmeteor
     // `Character.OnAttack`, Character.cs:886-895): delay-seconds × 100.
-    // StoreTp omitted — no lvl-1 sources. Misses bank nothing.
+    // A monster banks a flat MONSTER_TP_PER_SWING instead (#835, retail
+    // captures). StoreTp omitted — no lvl-1 sources. Misses bank nothing.
     let landed = dmg_request.map_or(0, |dr| dr.amount);
     let attacker_tp_after = if landed > 0 {
+        let monster =
+            attacker_handle.kind == crate::runtime::actor_registry::ActorKindTag::BattleNpc;
         let mut a = attacker_handle.character.write().await;
-        let delay_ms = a.get_attack_delay_ms();
-        a.add_tp((f64::from(delay_ms) / 1000.0 * 100.0) as i32);
+        let gain = if monster {
+            battle_utils::MONSTER_TP_PER_SWING
+        } else {
+            (f64::from(a.get_attack_delay_ms()) / 1000.0 * 100.0) as i32
+        };
+        a.add_tp(gain);
         a.chara.tp
     } else {
         0

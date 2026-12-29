@@ -157,8 +157,11 @@ for i, j in SAME_ANIMATION.items():
 def genus_of(lid):
     return lid if lid in GENUS else 0
 
-# damageMultiplier of magic moves: the server's physical move default (2.5x a hit)
-MAGIC_MOVE_MULTIPLIER = 2.5
+# damageMultiplier of magic moves: the server's monster move default (1.8x a hit,
+# MONSTER_SKILL_MULTIPLIER, #835). Boss and primal moves (boss skill lists, and the
+# Gargoyle/Moogle/Chimera/Cyclops kinds 107/108/110/112) are pinned at 2.5x by hand in
+# server_battle_commands.sql: don't rerun this over them (see relevel.py).
+MAGIC_MOVE_MULTIPLIER = 1.8
 existing = set(range(23456, 23465))  # Chimera rows already in the commands data
 cmd_rows, info_rows, list_rows = [], [], []
 HITBOX = 3.0  # rough monster radius, yalms

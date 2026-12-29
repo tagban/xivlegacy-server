@@ -1079,12 +1079,26 @@ pub fn attack_calculate_damage(
 // MND x 0.2) healed 151-166 and Second Wind (1550, INT x 0.5) about 205.
 // Physical skills deal a multiple of the user's own auto-attack hit, fitted
 // per skill from the same captures (Fast Blade 3.1x for a gladiator, Heavy
-// Swing 1.8x for a marauder); skills with no capture use 2.5x. Both get the
-// usual +-4% swing and then the defender's mitigation.
+// Swing 1.8x for a marauder); skills with no capture use 2.5x. A monster's
+// moves use MONSTER_SKILL_MULTIPLIER instead. Both get the usual +-4% swing
+// and then the defender's mitigation.
 // ---------------------------------------------------------------------------
 
-/// Default weapon-skill multiplier for physical skills with no fitted value.
+/// Default weapon-skill multiplier for players' physical skills with no
+/// fitted value.
 pub const DEFAULT_PHYSICAL_SKILL_MULTIPLIER: f64 = 2.5;
+
+/// Default multiplier for a monster's move (`job` 0) with no value of its
+/// own (#835). Retail 1.23b captures: level 30 monsters' Head Butt hit for
+/// 81-103 against swings of 43-59 from the same monsters, Hoofkick 49
+/// against 29, so about 1.7-1.9x a swing. Boss and primal moves keep
+/// their own values in `server_battle_commands`.
+pub const MONSTER_SKILL_MULTIPLIER: f64 = 1.8;
+
+/// TP a monster banks per landed swing (#835): +300 on 39 of 40 landed
+/// swings in the retail captures, whatever the swing delay. Players bank
+/// delay-seconds x 100.
+pub const MONSTER_TP_PER_SWING: i32 = 300;
 
 fn stat_modifier(stat: i8) -> Option<Modifier> {
     Some(match stat {
@@ -1131,6 +1145,8 @@ pub fn skill_amount(
     if skill.action_type == ActionType::Physical || magic_by_hit {
         let mult = if skill.damage_multiplier > 0.0 {
             f64::from(skill.damage_multiplier)
+        } else if skill.job == 0 {
+            MONSTER_SKILL_MULTIPLIER
         } else {
             DEFAULT_PHYSICAL_SKILL_MULTIPLIER
         };
@@ -1580,6 +1596,7 @@ mod tests {
         mods.set(Modifier::Strength, 40.0);
         let atk = stub_view(27, 1000, &mods, 1);
         let mut fast_blade = BattleCommand::new(27150, "fast_blade");
+        fast_blade.job = 3;
         fast_blade.action_type = ActionType::Physical;
         fast_blade.damage_multiplier = 3.1;
         // auto-attack hit at dev 1.0: 0.85 * 40 * 0.4 = 13.6 -> 14; x 3.1 = 43.4
@@ -1588,6 +1605,29 @@ mod tests {
         fast_blade.damage_multiplier = 0.0;
         let mut rng = FixedRng::new(&[0.5, 0.5]);
         assert_eq!(skill_amount(&atk, &fast_blade, &mut rng), Some(35));
+    }
+
+    #[test]
+    fn monster_moves_default_below_player_skills() {
+        // #835: a monster move with no multiplier of its own hits for 1.8x
+        // a swing; a player's skill keeps 2.5x.
+        let mut mods = ModifierMap::default();
+        mods.set(Modifier::Strength, 40.0);
+        let atk = stub_view(27, 1000, &mods, 1);
+        let mut head_butt = BattleCommand::new(23166, "head_butt");
+        head_butt.action_type = ActionType::Physical;
+        // auto-attack hit at dev 1.0: 14; x 1.8 = 25.2
+        let mut rng = FixedRng::new(&[0.5, 0.5]);
+        assert_eq!(skill_amount(&atk, &head_butt, &mut rng), Some(25));
+        // its own value wins (boss and primal moves)
+        head_butt.damage_multiplier = 2.5;
+        let mut rng = FixedRng::new(&[0.5, 0.5]);
+        assert_eq!(skill_amount(&atk, &head_butt, &mut rng), Some(35));
+        let mut skill = BattleCommand::new(27190, "heavy_swing");
+        skill.job = 4;
+        skill.action_type = ActionType::Physical;
+        let mut rng = FixedRng::new(&[0.5, 0.5]);
+        assert_eq!(skill_amount(&atk, &skill, &mut rng), Some(35));
     }
 
     #[test]
