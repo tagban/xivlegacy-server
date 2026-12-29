@@ -132,6 +132,12 @@ const PLATE_SURVIVE: u32 = 20027;
 /// around it the hold monsters appear.
 const HOLD_NOTICE: f32 = 25.0;
 const HOLD_RING: f32 = 8.0;
+/// A hold's waves (#821): the next group comes this long after the last
+/// one is down, and a group's members join this far apart, so their
+/// attacks and TP moves don't all land in the same second. The 1.0 guides
+/// say only that the groups "appear several times"; these gaps are ours.
+const HOLD_WAVE_GAP_MS: u64 = 20_000;
+const HOLD_JOIN_MS: u64 = 4_000;
 /// Grand Company "Epic" leves (PrivateGLBattleSweepEpic): the targets hide
 /// among the local wildlife, and the tracker says "Use the /poke emote to
 /// find enemies carrying luminous crystals". Each target starts as a
@@ -490,7 +496,10 @@ struct Leve {
     /// player reaches the spot) and when it began, in seconds from the
     /// leve's start (the tracker's countdown counts from there).
     hold: Option<crate::gamedata::SurviveHold>,
-    hold_class: u32,
+    /// The monster class of each of the hold's waves, and where the waves
+    /// stand.
+    hold_classes: Vec<u32>,
+    hold_waves: HoldWaves,
     holding: bool,
     hold_end_ms: u64,
     hold_offset: u16,
@@ -1246,7 +1255,8 @@ pub async fn start(
         npc_hp: 100,
         ambush: Vec::new(),
         hold: None,
-        hold_class: 0,
+        hold_classes: Vec::new(),
+        hold_waves: HoldWaves::default(),
         holding: false,
         hold_end_ms: 0,
         hold_offset: 0,
@@ -1255,13 +1265,16 @@ pub async fn start(
         errand: None,
     };
     if let Some(hold) = gd.survive.clone().filter(|_| gd.plate_id == PLATE_SURVIVE) {
-        leve.hold_class = db
-            .monster_class_for_name(hold.mob)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or(0);
-        if leve.hold_class == 0 {
+        for wave in &hold.waves {
+            let class = db
+                .monster_class_for_name(wave.mob)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(0);
+            leve.hold_classes.push(class);
+        }
+        if leve.hold_classes.is_empty() || leve.hold_classes.contains(&0) {
             say(
                 registry,
                 world,
@@ -1619,6 +1632,8 @@ async fn hold_tick(
             .map(|d| d.as_secs() as u32)
             .unwrap_or_default();
         leve.hold_end_ms = now_ms + u64::from(hold.seconds) * 1000;
+        // the first wave comes at once
+        leve.hold_waves.due_ms = Some(now_ms);
         leve.hold_offset = now_secs
             .saturating_sub(leve.start_secs)
             .min(u32::from(u16::MAX)) as u16;
@@ -1637,16 +1652,20 @@ async fn hold_tick(
         );
     }
     if now_ms < leve.hold_end_ms {
-        // keep the hold monsters up
-        let up = leve.spawned.values().filter(|o| o.is_none()).count();
-        for k in up..usize::from(hold.up) {
-            let angle = (leve.next_spot + k) as f32 * 2.4;
+        // the waves: a group at a time, its members a few seconds apart
+        let alive = leve.spawned.values().filter(|o| o.is_none()).count();
+        let people = leve.participants().len();
+        let (waves, join) = hold_step(leve.hold_waves, alive, now_ms, people, &hold.waves);
+        leve.hold_waves = waves;
+        if let Some(w) = join {
+            let angle = leve.next_spot as f32 * 2.4;
+            leve.next_spot += 1;
             let at = (
                 leve.marker.0 + HOLD_RING * angle.sin(),
                 leve.marker.1,
                 leve.marker.2 + HOLD_RING * angle.cos(),
             );
-            let class_id = leve.hold_class;
+            let class_id = leve.hold_classes[w];
             if let Some(actor_id) = spawn_one(
                 &mut leve,
                 class_id,
@@ -1734,12 +1753,82 @@ async fn hold_tick(
 
 /// Write a hold's progress back to the running leve: its timing, the
 /// actors it spawned and the ones it took away.
+/// Where a Survive hold's waves stand: how many have started, how many of
+/// the current one are still to join and when the next joins, and when the
+/// next wave comes (`None` while one is still up).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct HoldWaves {
+    started: usize,
+    pending: u8,
+    next_ms: u64,
+    due_ms: Option<u64>,
+}
+
+/// How many of a wave come for `people` on the leve: the group's smallest
+/// size for one, the middle for two, the largest for three or more. One
+/// person faces at most 2 at once and two at most 3, so a fixed group of 4
+/// rams comes as 2 for a soloist (#821; the scaling is ours, the 1.0
+/// guides give the party-sized groups).
+fn wave_size(wave: crate::gamedata::SurviveWave, people: usize) -> u8 {
+    let lo = wave.min.max(1);
+    let hi = wave.max.max(lo);
+    match people {
+        0 | 1 => lo.min(2),
+        2 => (lo + hi).div_ceil(2).min(3),
+        _ => hi,
+    }
+}
+
+/// A Survive hold's next second: whether a monster joins (the index of
+/// its wave) and where the waves stand after. A wave's members join
+/// [`HOLD_JOIN_MS`] apart; the next wave, the waves in turn, comes
+/// [`HOLD_WAVE_GAP_MS`] after the last of the one before is down.
+fn hold_step(
+    mut w: HoldWaves,
+    alive: usize,
+    now_ms: u64,
+    people: usize,
+    waves: &[crate::gamedata::SurviveWave],
+) -> (HoldWaves, Option<usize>) {
+    if waves.is_empty() {
+        return (w, None);
+    }
+    let current = w.started.saturating_sub(1) % waves.len();
+    if w.pending > 0 {
+        if now_ms < w.next_ms {
+            return (w, None);
+        }
+        w.pending -= 1;
+        w.next_ms = now_ms + HOLD_JOIN_MS;
+        return (w, Some(current));
+    }
+    if alive > 0 {
+        return (w, None);
+    }
+    match w.due_ms {
+        None => {
+            w.due_ms = Some(now_ms + HOLD_WAVE_GAP_MS);
+            (w, None)
+        }
+        Some(due) if now_ms >= due => {
+            let next = w.started % waves.len();
+            w.started += 1;
+            w.due_ms = None;
+            w.pending = wave_size(waves[next], people) - 1;
+            w.next_ms = now_ms + HOLD_JOIN_MS;
+            (w, Some(next))
+        }
+        Some(_) => (w, None),
+    }
+}
+
 fn store_hold(leve: &Leve, new: &[(u32, Option<usize>)], gone: &[u32]) {
     with_active(|a| {
         if let Some(l) = a.iter_mut().find(|l| l.director_id == leve.director_id) {
             l.holding = leve.holding;
             l.hold_end_ms = leve.hold_end_ms;
             l.hold_offset = leve.hold_offset;
+            l.hold_waves = leve.hold_waves;
             l.next_spot = leve.next_spot;
             for id in gone {
                 l.spawned.remove(id);
@@ -3173,8 +3262,11 @@ mod tests {
         sweet_revenge.survive = Some(crate::gamedata::SurviveHold {
             seconds: 300,
             recorded: true,
-            mob: 3200107,
-            up: 3,
+            waves: vec![crate::gamedata::SurviveWave {
+                mob: 3200107,
+                min: 1,
+                max: 2,
+            }],
         });
         assert!(is_supported(&sweet_revenge));
         // a horde leve (no final targets) runs once its hold is known:
@@ -3183,6 +3275,71 @@ mod tests {
         assert!(!is_supported(&horde));
         horde.survive = sweet_revenge.survive.clone();
         assert!(is_supported(&horde));
+    }
+
+    fn wave(mob: u32, min: u8, max: u8) -> crate::gamedata::SurviveWave {
+        crate::gamedata::SurviveWave { mob, min, max }
+    }
+
+    #[test]
+    fn hold_waves_grow_with_the_party() {
+        // Keeping the Peace: jackals 1-2 and rams 4 (#821)
+        let jackals = wave(3101405, 1, 2);
+        let rams = wave(3206010, 4, 4);
+        assert_eq!(wave_size(jackals, 1), 1);
+        assert_eq!(wave_size(jackals, 2), 2);
+        assert_eq!(wave_size(jackals, 4), 2);
+        // a soloist never faces more than 2 at once, a pair 3
+        assert_eq!(wave_size(rams, 1), 2);
+        assert_eq!(wave_size(rams, 2), 3);
+        assert_eq!(wave_size(rams, 3), 4);
+        assert_eq!(wave_size(wave(1, 1, 3), 2), 2);
+        assert_eq!(wave_size(wave(1, 0, 0), 1), 1);
+    }
+
+    /// Runs `hold_step` a second at a time and returns when each monster
+    /// joined (seconds, wave index); each is killed `kill_after` seconds
+    /// after it joins.
+    fn run_hold(
+        waves: &[crate::gamedata::SurviveWave],
+        people: usize,
+        kill_after: u64,
+        secs: u64,
+    ) -> Vec<(u64, usize)> {
+        let mut w = HoldWaves {
+            due_ms: Some(0),
+            ..Default::default()
+        };
+        let mut joined = Vec::new();
+        let mut up: Vec<u64> = Vec::new();
+        for t in 0..secs {
+            up.retain(|&j| t < j + kill_after);
+            let (next, join) = hold_step(w, up.len(), t * 1000, people, waves);
+            w = next;
+            if let Some(i) = join {
+                joined.push((t, i));
+                up.push(t);
+            }
+        }
+        joined
+    }
+
+    #[test]
+    fn hold_waves_come_in_turn_with_a_pause_between() {
+        let waves = [wave(3101405, 1, 2), wave(3206010, 4, 4)];
+        // solo, each monster down 10 s after it joins
+        let joined = run_hold(&waves, 1, 10, 80);
+        // a jackal at once; a ram pair 20 s after it falls, 4 s apart;
+        // the next jackal 20 s after the second ram falls
+        assert_eq!(joined, vec![(0, 0), (30, 1), (34, 1), (64, 0)]);
+    }
+
+    #[test]
+    fn a_wave_joins_a_few_seconds_apart() {
+        // a party of three gets the whole group of 4, one every 4 s, so
+        // their TP moves don't land together
+        let joined = run_hold(&[wave(3206010, 4, 4)], 3, 60, 20);
+        assert_eq!(joined, vec![(0, 0), (4, 0), (8, 0), (12, 0)]);
     }
 
     #[test]
