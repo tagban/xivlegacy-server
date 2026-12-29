@@ -968,6 +968,71 @@ pub fn player_base_hp(level: i16) -> f64 {
     (110.0 + 3.5 * l + 0.82 * l * l).round()
 }
 
+/// A monster's max HP at `level`: the curve the open-world spawn groups use
+/// (`tools/world_spawns/generate.py` `hp_curve`), the median retail 1.23b
+/// capture value per level (`tools/world_spawns/data/xivl_mob_level_hp.csv`),
+/// log-linear between them and past the last two. 80 at 1, 210 at 10, 723 at
+/// 30, 1946 at 41. The level 25-39 points come mostly from the retail
+/// `party_battle_leve` capture, whose eight level 30 leve targets had 550 and
+/// 770 HP.
+pub fn monster_base_hp(level: i16) -> u32 {
+    const PTS: [(f64, f64); 41] = [
+        (1.0, 80.0),
+        (2.0, 89.0),
+        (3.0, 99.0),
+        (4.0, 91.0),
+        (5.0, 102.0),
+        (6.0, 136.0),
+        (7.0, 127.0),
+        (8.0, 169.0),
+        (9.0, 189.0),
+        (10.0, 210.0),
+        (11.0, 194.0),
+        (12.0, 258.0),
+        (13.0, 285.0),
+        (14.0, 262.0),
+        (15.0, 288.0),
+        (16.0, 380.0),
+        (17.0, 338.0),
+        (18.0, 361.0),
+        (19.0, 385.0),
+        (21.0, 437.0),
+        (22.0, 466.0),
+        (23.0, 497.0),
+        (24.0, 530.0),
+        (25.0, 565.0),
+        (26.0, 603.0),
+        (27.0, 773.0),
+        (28.0, 633.0),
+        (29.0, 735.0),
+        (30.0, 723.0),
+        (31.0, 1007.0),
+        (32.0, 897.0),
+        (36.0, 1077.0),
+        (39.0, 1711.0),
+        (41.0, 1946.0),
+        (67.0, 8373.0),
+        (76.0, 10693.0),
+        (78.0, 11703.0),
+        (80.0, 15343.0),
+        (81.0, 16027.0),
+        (84.0, 18223.0),
+        (88.0, 21501.0),
+    ];
+    let l = f64::from(level.max(1));
+    if l <= PTS[0].0 {
+        return PTS[0].1 as u32;
+    }
+    let lerp = |(l0, h0): (f64, f64), (l1, h1): (f64, f64)| {
+        let t = (l - l0) / (l1 - l0);
+        (h0.ln() + t * (h1.ln() - h0.ln())).exp().round() as u32
+    };
+    match PTS.windows(2).find(|w| w[0].0 <= l && l <= w[1].0) {
+        Some(w) => lerp(w[0], w[1]),
+        None => lerp(PTS[PTS.len() - 2], PTS[PTS.len() - 1]),
+    }
+}
+
 /// What a monster's melee swing should deal to a same-level player before
 /// Defense: about 7% of that player's HP (retail: a level 30 monster hit a
 /// level 27 gladiator with 750 HP for 56-63), plus what the player's own
@@ -1141,6 +1206,26 @@ pub fn get_chain_time_limit(tier: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The same values `tools/world_spawns/generate.py`'s `hp_curve` gives
+    /// the open-world spawn groups (#824).
+    #[test]
+    fn monster_base_hp_matches_the_spawn_group_curve() {
+        for (level, hp) in [
+            (1, 80),
+            (10, 210),
+            (15, 288),
+            (20, 410),
+            (30, 723),
+            (35, 1029),
+            (40, 1825),
+            (45, 2436),
+            (50, 3225),
+        ] {
+            assert_eq!(monster_base_hp(level), hp, "level {level}");
+        }
+        assert_eq!(monster_base_hp(0), 80);
+    }
 
     fn zero_mods() -> ModifierMap {
         ModifierMap::default()

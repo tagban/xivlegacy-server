@@ -15539,6 +15539,49 @@ async fn content_on_update_send_signal_resumes_parked_coroutine() {
     );
 }
 
+/// #824 — a leve monster's temporary spawn rows carry the open-world HP
+/// curve for its level, so it spawns with 210 HP at level 10 instead of the
+/// `min_level * 100` fallback (1000).
+#[tokio::test]
+async fn leve_monster_spawn_rows_carry_the_open_world_hp_curve() {
+    let db = crate::database::Database::open(tempdb()).await.expect("db");
+    // a seeded monster class (the tutorial wolf), so the spawn row joins
+    let class_id = db
+        .load_battle_npc_spawn(3)
+        .await
+        .expect("query")
+        .expect("bnpc 3 seeded")
+        .actor_class_id;
+    for (level, hp) in [(10u32, 210u32), (30, 723)] {
+        let (ids, group_id, pool_id) = db
+            .gm_spawn_insert(
+                class_id,
+                "leve".into(),
+                0,
+                155,
+                level,
+                vec![(0.0, 0.0, 0.0, 0.0)],
+            )
+            .await
+            .expect("insert");
+        db.gm_spawn_set_hp(
+            group_id,
+            crate::battle::utils::monster_base_hp(level as i16),
+        )
+        .await
+        .expect("set hp");
+        let spawn = db
+            .load_battle_npc_spawn(ids[0])
+            .await
+            .expect("query")
+            .expect("spawn row");
+        assert_eq!(spawn.hp, hp, "level {level}");
+        db.gm_spawn_delete(ids, group_id, pool_id)
+            .await
+            .expect("delete");
+    }
+}
+
 /// #28 S2.1 — seed cross-check: the joined spawn DTO marks Papalymo
 /// (bnpc 7) a caster (pool currentJob 22) and Yda (bnpc 6) melee
 /// (currentJob 2), both with combatDelay 4200, and the level-1 ally HP
