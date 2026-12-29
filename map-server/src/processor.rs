@@ -5625,6 +5625,42 @@ impl PacketProcessor {
         );
     }
 
+    /// Reply to the client's `charaWork/exp` 0x012F request: the level and
+    /// level cap of every class, which the Attributes window (header and
+    /// Classes tab) reads. Unanswered, it showed "Level: 0" (#808).
+    ///
+    /// One page per request: the client asks again after every page but the
+    /// closing one, so sending them all at once has it ask forever. A pause
+    /// means the exchange was cut short (a relog), and starts it over.
+    async fn send_class_levels(&self, player_id: u32) {
+        let Some(handle) = self.registry.get(player_id).await else {
+            return;
+        };
+        let Some(client) = self.world.client(handle.session_id).await else {
+            return;
+        };
+        const CUT_SHORT: std::time::Duration = std::time::Duration::from_secs(3);
+        let cap = crate::gameplay::current().level_cap;
+        let mut sub = {
+            let mut c = handle.character.write().await;
+            let mut subs = crate::packets::send::actor::build_class_levels(
+                player_id,
+                &c.battle_save.skill_level,
+                cap,
+            );
+            let page = match c.class_levels_page {
+                Some((page, at)) if at.elapsed() < CUT_SHORT && page < subs.len() => page,
+                _ => 0,
+            };
+            c.class_levels_page =
+                (page + 1 < subs.len()).then(|| (page + 1, std::time::Instant::now()));
+            subs.swap_remove(page)
+        };
+        sub.set_target_id(handle.session_id);
+        client.send_bytes(sub.to_bytes()).await;
+        tracing::debug!(player = player_id, "charaWork/exp class levels page sent");
+    }
+
     /// `player:SetNpcLs(id, state)` / `player:AddNpcLs(id)` /
     /// `quest:NewNpcLsMsg(from)` apply path. State decode mirrors
     /// the C# `Player.SetNpcLs` switch (Map Server/Actors/Chara/Player/Player.cs):
@@ -8126,6 +8162,7 @@ impl PacketProcessor {
                         );
                         self.send_achieved_aetheryte(source, bit_from, bit_to).await;
                     }
+                    "charaWork/exp" => self.send_class_levels(source).await,
                     _ => {
                         tracing::debug!(
                             source = source,

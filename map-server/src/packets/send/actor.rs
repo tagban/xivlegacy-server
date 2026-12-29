@@ -770,6 +770,52 @@ impl<'a> ActorPropertyPacketBuilder<'a> {
     }
 }
 
+/// `charaWork/exp`: every class's level and level cap, as whole arrays
+/// (pmeteor `Player.SendCharaExpInfo`). The client asks for this group with
+/// 0x012F. `levels` is indexed by class id; the wire slot is class id - 1.
+/// An array too long for one packet goes out in pages, the last marked 3.
+pub fn build_class_levels(
+    actor_id: u32,
+    levels: &[i16; crate::battle::save::NUM_SKILLS],
+    cap: i16,
+) -> Vec<SubPacket> {
+    const TARGET: &[u8] = b"charaWork/exp";
+    const PAGE_BYTES: usize = 0x5E;
+    let wire = |f: &dyn Fn(usize) -> i16| -> Vec<u8> {
+        (1..=levels.len())
+            .flat_map(|class| f(class).to_le_bytes())
+            .collect()
+    };
+    let level_bytes = wire(&|class| levels.get(class).copied().unwrap_or(0));
+    let cap_bytes = wire(&|class| match levels.get(class) {
+        Some(&level) if level > 0 => cap,
+        _ => 0,
+    });
+    let mut out = Vec::new();
+    for (name, bytes, first_page) in [
+        ("charaWork.battleSave.skillLevel", level_bytes, 0u8),
+        ("charaWork.battleSave.skillLevelCap", cap_bytes, 1u8),
+    ] {
+        let pages = bytes.len().div_ceil(PAGE_BYTES);
+        for (i, page) in bytes.chunks(PAGE_BYTES).enumerate() {
+            let last = i + 1 == pages;
+            let mut run = vec![page.len() as u8 + 1];
+            run.extend_from_slice(&common::utils::murmur_hash2(name, 0).to_le_bytes());
+            run.extend_from_slice(page);
+            run.push(if last { 3 } else { first_page });
+            // 0xA4 = an array page; the group's very last page closes it.
+            let done = last && first_page == 1;
+            run.push(if done { 0x82 } else { 0xA4 } + TARGET.len() as u8);
+            run.extend_from_slice(TARGET);
+            let mut data = body(0xA8);
+            data[0] = run.len() as u8;
+            data[1..=run.len()].copy_from_slice(&run);
+            out.push(SubPacket::new(OP_SET_ACTOR_PROPERTY, actor_id, data));
+        }
+    }
+    out
+}
+
 /// Player-specific `/_init` property dump, modelled on C#
 /// `Player.GetInitPackets()` + `ActorPropertyPacketUtil`. Emits the
 /// "always-sent" property set for a fresh character: HP/MP/class state,
@@ -1690,6 +1736,35 @@ mod move_actor_to_position_tests {
 #[cfg(test)]
 mod player_property_init_tests {
     use super::*;
+
+    /// #808: the reply to `charaWork/exp` holds all 52 class slots of
+    /// levels, then of caps, each in two pages ending with page mark 3.
+    #[test]
+    fn class_levels_fill_both_arrays_by_class_id() {
+        let mut levels = [0i16; crate::battle::save::NUM_SKILLS];
+        levels[4] = 50; // Marauder
+        levels[41] = 36; // Fisher
+        let subs = build_class_levels(7, &levels, 50);
+        assert_eq!(subs.len(), 4);
+        let mut arrays = vec![Vec::new(), Vec::new()];
+        for (i, sub) in subs.iter().enumerate() {
+            let d = &sub.data;
+            let n = d[1] as usize - 1;
+            arrays[i / 2].extend_from_slice(&d[6..6 + n]);
+            assert_eq!(d[6 + n], [0, 3, 1, 3][i], "page mark {i}");
+            assert_eq!(d[7 + n], if i == 3 { 0x8F } else { 0xB1 });
+            assert_eq!(&d[8 + n..21 + n], b"charaWork/exp");
+            assert_eq!(d[0] as usize, 20 + n);
+        }
+        for a in &arrays {
+            assert_eq!(a.len(), 104);
+            let at = |class: usize| i16::from_le_bytes([a[class * 2 - 2], a[class * 2 - 1]]);
+            assert_eq!(at(4), 50);
+            assert_eq!(at(3), 0);
+        }
+        assert_eq!(arrays[0][80..82], 36i16.to_le_bytes());
+        assert_eq!(arrays[1][80..82], 50i16.to_le_bytes());
+    }
 
     /// The init property stream must carry pmeteor's 16 starter command
     /// bindings (`charaWork.command[0..15]`, Player.cs:235-251). Slot 0/1
