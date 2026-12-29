@@ -350,8 +350,12 @@ pub(crate) fn move_open_at_hp(command: &BattleCommand, hp: i16, max_hp: i16) -> 
 /// How far past its stop ring a target may stand before a melee
 /// monster steps after it (yalms).
 pub const CHASE_SLACK: f32 = 0.1;
-/// Least time between two TP moves from one monster.
-pub const MONSTER_SKILL_GAP_MS: u64 = 10_000;
+/// Least time between two TP moves from one monster. Retail 1.23b
+/// captures (#835): 8 level 30 leve monsters used about 12 moves in 65
+/// swings, roughly one per 5 swings, mostly at 1,600-2,800 TP. 20 s is
+/// about 5 swings at the usual 4.2 s delay, and with 300 TP a swing the
+/// monster holds about that much TP when the gap ends.
+pub const MONSTER_SKILL_GAP_MS: u64 = 20_000;
 /// A healer ally cures someone whose HP is below this percentage.
 pub const ALLY_HEAL_BELOW_HPP: u8 = 60;
 /// Least time between two cures from one healer ally.
