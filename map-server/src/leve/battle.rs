@@ -4199,6 +4199,7 @@ mod tests {
         let mut farthest = 0.0f32;
         let mut calib = (0usize, 0usize);
         let mut cut_off = Vec::new();
+        let (mut center_ms, mut spots_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
 
         let mut camp_calib = (0usize, 0usize);
         for gd in &leves {
@@ -4224,6 +4225,7 @@ mod tests {
                 .battlenpc_hostile_points(zone_id)
                 .await
                 .unwrap_or_default();
+            let t = std::time::Instant::now();
             let (center, from) = placement::pick_center(
                 center_points(&all_points, &points, camp, &floors_at),
                 camp,
@@ -4231,6 +4233,7 @@ mod tests {
                 &hostile,
                 &floors_at,
             );
+            center_ms.push(t.elapsed().as_secs_f64() * 1000.0);
             let aims: Vec<usize> = gd
                 .aim_num
                 .iter()
@@ -4285,7 +4288,9 @@ mod tests {
                     &floors_at,
                 )
             };
+            let t = std::time::Instant::now();
             let spots = layout(widest);
+            spots_ms.push(t.elapsed().as_secs_f64() * 1000.0);
             let narrow = layout(placement::TARGET_SPACING);
             let flat = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).hypot(a.2 - b.2);
             let far = |s: &placement::Spots| {
@@ -4413,6 +4418,20 @@ mod tests {
             short.len()
         );
         println!("farthest target from its center: {farthest:.1} yalms");
+        // time per leve (build with --release for numbers that mean anything)
+        for (what, ms) in [
+            ("pick_center", &mut center_ms),
+            ("target_spots", &mut spots_ms),
+        ] {
+            ms.sort_by(f64::total_cmp);
+            if let (Some(max), false) = (ms.last(), ms.is_empty()) {
+                println!(
+                    "{what}: median {:.1} ms, max {max:.1} ms over {} leves",
+                    ms[ms.len() / 2],
+                    ms.len()
+                );
+            }
+        }
         println!(
             "for scale, spawn points near a center reached on foot from it: {} of {}",
             calib.1, calib.0
