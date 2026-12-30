@@ -665,16 +665,18 @@ pub async fn apply_runtime_lua_command(
             guildleve_id,
             difficulty,
         } => {
-            crate::leve::battle::start(
-                player_id,
-                guildleve_id,
-                difficulty,
-                registry,
-                world,
-                db,
-                lua,
-                crate::runtime::clock::server_now_ms(),
-            )
+            crate::stack::boxed(|| {
+                crate::leve::battle::start(
+                    player_id,
+                    guildleve_id,
+                    difficulty,
+                    registry,
+                    world,
+                    db,
+                    lua,
+                    crate::runtime::clock::server_now_ms(),
+                )
+            })
             .await;
             true
         }
@@ -957,7 +959,10 @@ pub async fn apply_runtime_lua_command(
             director_actor_id,
             member_actor_id,
         } => {
-            apply_director_add_member(director_actor_id, member_actor_id, world).await;
+            crate::stack::boxed(|| {
+                apply_director_add_member(director_actor_id, member_actor_id, world)
+            })
+            .await;
             true
         }
         LC::PartyAddMember {
@@ -1098,7 +1103,10 @@ pub async fn apply_runtime_lua_command(
             trigger,
             args,
         } => {
-            apply_kick_event(player_id, actor_id, &trigger, &args, registry, world).await;
+            crate::stack::boxed(|| {
+                apply_kick_event(player_id, actor_id, &trigger, &args, registry, world)
+            })
+            .await;
             true
         }
         LC::DoZoneChange {
@@ -1112,26 +1120,28 @@ pub async fn apply_runtime_lua_command(
             z,
             rotation,
         } => {
-            apply_do_zone_change(
-                player_id,
-                zone_id,
-                private_area,
-                private_area_type,
-                spawn_type,
-                x,
-                y,
-                z,
-                rotation,
-                registry,
-                db,
-                world,
-                lua,
-            )
+            crate::stack::boxed(|| {
+                apply_do_zone_change(
+                    player_id,
+                    zone_id,
+                    private_area,
+                    private_area_type,
+                    spawn_type,
+                    x,
+                    y,
+                    z,
+                    rotation,
+                    registry,
+                    db,
+                    world,
+                    lua,
+                )
+            })
             .await;
             true
         }
         LC::LeaveContent { player_id } => {
-            apply_leave_content(player_id, registry, world, lua).await;
+            crate::stack::boxed(|| apply_leave_content(player_id, registry, world, lua)).await;
             true
         }
         LC::ContentFinished {
@@ -1139,14 +1149,16 @@ pub async fn apply_runtime_lua_command(
             area_name,
             instance_id,
         } => {
-            apply_content_finished(
-                parent_zone_id,
-                &area_name,
-                instance_id,
-                registry,
-                world,
-                lua,
-            )
+            crate::stack::boxed(|| {
+                apply_content_finished(
+                    parent_zone_id,
+                    &area_name,
+                    instance_id,
+                    registry,
+                    world,
+                    lua,
+                )
+            })
             .await;
             true
         }
@@ -1257,9 +1269,11 @@ pub async fn apply_runtime_lua_command(
                 return true;
             };
             let (zone_id, x, y, z, rotation) = warp_origin(&handle, target).await;
-            apply_do_zone_change(
-                player_id, zone_id, None, 0, 15, x, y, z, rotation, registry, db, world, lua,
-            )
+            crate::stack::boxed(|| {
+                apply_do_zone_change(
+                    player_id, zone_id, None, 0, 15, x, y, z, rotation, registry, db, world, lua,
+                )
+            })
             .await;
             true
         }
@@ -1279,21 +1293,23 @@ pub async fn apply_runtime_lua_command(
                 return true;
             };
             let (zone_id, x, y, z, rotation) = warp_origin(&handle, target).await;
-            apply_do_zone_change(
-                player_id,
-                zone_id,
-                Some(area_class),
-                area_index,
-                15,
-                x,
-                y,
-                z,
-                rotation,
-                registry,
-                db,
-                world,
-                lua,
-            )
+            crate::stack::boxed(|| {
+                apply_do_zone_change(
+                    player_id,
+                    zone_id,
+                    Some(area_class),
+                    area_index,
+                    15,
+                    x,
+                    y,
+                    z,
+                    rotation,
+                    registry,
+                    db,
+                    world,
+                    lua,
+                )
+            })
             .await;
             true
         }

@@ -1516,7 +1516,7 @@ impl PacketProcessor {
                         class_path: class_path.clone(),
                         class_name: class_name.clone(),
                     });
-                    self.world.upsert_session(snap).await;
+                    crate::stack::boxed(|| self.world.upsert_session(snap)).await;
                 }
                 // Register the director in the zone's actor registry so
                 // the subsequent `event::dispatcher::dispatch_director_event_started`
@@ -1604,12 +1604,14 @@ impl PacketProcessor {
                 director_name,
                 spawn_immediate,
             } => {
-                self.apply_start_director_main(
-                    director_actor_id,
-                    class_path,
-                    director_name,
-                    spawn_immediate,
-                )
+                crate::stack::boxed(|| {
+                    self.apply_start_director_main(
+                        director_actor_id,
+                        class_path,
+                        director_name,
+                        spawn_immediate,
+                    )
+                })
                 .await;
             }
             LC::SetLoginDirector {
@@ -1641,7 +1643,7 @@ impl PacketProcessor {
                         class_path: class_path.clone(),
                         class_name: class_name.clone(),
                     });
-                    self.world.upsert_session(snap).await;
+                    crate::stack::boxed(|| self.world.upsert_session(snap)).await;
                 }
                 tracing::info!(
                     player = player_id,
@@ -1680,7 +1682,7 @@ impl PacketProcessor {
                     snap.destination_y = y;
                     snap.destination_z = z;
                     snap.destination_rot = rotation;
-                    self.world.upsert_session(snap).await;
+                    crate::stack::boxed(|| self.world.upsert_session(snap)).await;
                 }
                 tracing::debug!(
                     actor = actor_id,
@@ -1767,7 +1769,7 @@ impl PacketProcessor {
                     // `pending_kick_event` route unchanged.
                     if snap.reload_in_flight {
                         snap.pending_content_kick_event = Some(kick);
-                        self.world.upsert_session(snap).await;
+                        crate::stack::boxed(|| self.world.upsert_session(snap)).await;
                         tracing::info!(
                             player = player_id,
                             target = actor_id,
@@ -1776,7 +1778,7 @@ impl PacketProcessor {
                         );
                     } else {
                         snap.pending_kick_event = Some(kick);
-                        self.world.upsert_session(snap).await;
+                        crate::stack::boxed(|| self.world.upsert_session(snap)).await;
                         tracing::info!(
                             player = player_id,
                             target = actor_id,
@@ -1813,8 +1815,10 @@ impl PacketProcessor {
                 emote_id,
                 message_id,
             } => {
-                self.apply_do_emote(actor_id, target_actor_id, emote_id, message_id)
-                    .await;
+                crate::stack::boxed(|| {
+                    self.apply_do_emote(actor_id, target_actor_id, emote_id, message_id)
+                })
+                .await;
             }
             LC::SetSNpc {
                 player_id,
@@ -2033,14 +2037,16 @@ impl PacketProcessor {
                 let Some(zone) = self.world.zone(handle.zone_id).await else {
                     return;
                 };
-                crate::runtime::dispatcher::apply_die(
-                    actor_id,
-                    &self.registry,
-                    &self.world,
-                    &zone,
-                    self.lua.as_ref(),
-                    Some(&self.db),
-                )
+                crate::stack::boxed(|| {
+                    crate::runtime::dispatcher::apply_die(
+                        actor_id,
+                        &self.registry,
+                        &self.world,
+                        &zone,
+                        self.lua.as_ref(),
+                        Some(&self.db),
+                    )
+                })
                 .await;
             }
             LC::Revive { actor_id } => {
@@ -2203,16 +2209,18 @@ impl PacketProcessor {
                 guildleve_id,
                 difficulty,
             } => {
-                crate::leve::battle::start(
-                    player_id,
-                    guildleve_id,
-                    difficulty,
-                    &self.registry,
-                    &self.world,
-                    &self.db,
-                    self.lua.as_ref(),
-                    crate::runtime::clock::server_now_ms(),
-                )
+                crate::stack::boxed(|| {
+                    crate::leve::battle::start(
+                        player_id,
+                        guildleve_id,
+                        difficulty,
+                        &self.registry,
+                        &self.world,
+                        &self.db,
+                        self.lua.as_ref(),
+                        crate::runtime::clock::server_now_ms(),
+                    )
+                })
                 .await;
             }
             LC::AbandonBattleleve { player_id } => {
@@ -2450,7 +2458,7 @@ impl PacketProcessor {
                     .await;
             }
             LC::WarpToPublicArea { player_id, target } => {
-                self.apply_warp_to_public_area(player_id, target).await;
+                crate::stack::boxed(|| self.apply_warp_to_public_area(player_id, target)).await;
             }
             LC::WarpToPrivateArea {
                 player_id,
@@ -2458,8 +2466,10 @@ impl PacketProcessor {
                 area_index,
                 target,
             } => {
-                self.apply_warp_to_private_area(player_id, area_class, area_index, target)
-                    .await;
+                crate::stack::boxed(|| {
+                    self.apply_warp_to_private_area(player_id, area_class, area_index, target)
+                })
+                .await;
             }
             LC::DoZoneChange {
                 player_id,
@@ -2472,17 +2482,19 @@ impl PacketProcessor {
                 z,
                 rotation,
             } => {
-                self.apply_do_zone_change(
-                    player_id,
-                    zone_id,
-                    private_area,
-                    private_area_type,
-                    spawn_type,
-                    x,
-                    y,
-                    z,
-                    rotation,
-                )
+                crate::stack::boxed(|| {
+                    self.apply_do_zone_change(
+                        player_id,
+                        zone_id,
+                        private_area,
+                        private_area_type,
+                        spawn_type,
+                        x,
+                        y,
+                        z,
+                        rotation,
+                    )
+                })
                 .await;
             }
             LC::SpawnMyRetainer {
@@ -2491,12 +2503,14 @@ impl PacketProcessor {
                 bell_position,
                 retainer_index,
             } => {
-                self.apply_spawn_my_retainer(
-                    player_id,
-                    bell_actor_id,
-                    bell_position,
-                    retainer_index,
-                )
+                crate::stack::boxed(|| {
+                    self.apply_spawn_my_retainer(
+                        player_id,
+                        bell_actor_id,
+                        bell_position,
+                        retainer_index,
+                    )
+                })
                 .await;
             }
             LC::DespawnMyRetainer { player_id } => {
@@ -2607,17 +2621,19 @@ impl PacketProcessor {
                 content_area_actor_id,
                 instance_id,
             } => {
-                self.apply_create_content_area(
-                    player_id,
-                    parent_zone_id,
-                    area_class_path,
-                    area_name,
-                    content_script,
-                    director_name,
-                    director_actor_id,
-                    content_area_actor_id,
-                    instance_id,
-                )
+                crate::stack::boxed(|| {
+                    self.apply_create_content_area(
+                        player_id,
+                        parent_zone_id,
+                        area_class_path,
+                        area_name,
+                        content_script,
+                        director_name,
+                        director_actor_id,
+                        content_area_actor_id,
+                        instance_id,
+                    )
+                })
                 .await;
             }
             LC::DoZoneChangeContent {
@@ -2633,28 +2649,32 @@ impl PacketProcessor {
                 instance_id,
                 with_party,
             } => {
-                self.apply_do_zone_change_content(
-                    player_id,
-                    parent_zone_id,
-                    area_name,
-                    director_actor_id,
-                    spawn_type,
-                    x,
-                    y,
-                    z,
-                    rotation,
-                    instance_id,
-                    with_party,
-                )
+                crate::stack::boxed(|| {
+                    self.apply_do_zone_change_content(
+                        player_id,
+                        parent_zone_id,
+                        area_name,
+                        director_actor_id,
+                        spawn_type,
+                        x,
+                        y,
+                        z,
+                        rotation,
+                        instance_id,
+                        with_party,
+                    )
+                })
                 .await;
             }
             LC::LeaveContent { player_id } => {
-                crate::runtime::quest_apply::apply_leave_content(
-                    player_id,
-                    &self.registry,
-                    &self.world,
-                    self.lua.as_ref(),
-                )
+                crate::stack::boxed(|| {
+                    crate::runtime::quest_apply::apply_leave_content(
+                        player_id,
+                        &self.registry,
+                        &self.world,
+                        self.lua.as_ref(),
+                    )
+                })
                 .await;
             }
             LC::ContentFinished {
@@ -2662,14 +2682,16 @@ impl PacketProcessor {
                 area_name,
                 instance_id,
             } => {
-                crate::runtime::quest_apply::apply_content_finished(
-                    parent_zone_id,
-                    &area_name,
-                    instance_id,
-                    &self.registry,
-                    &self.world,
-                    self.lua.as_ref(),
-                )
+                crate::stack::boxed(|| {
+                    crate::runtime::quest_apply::apply_content_finished(
+                        parent_zone_id,
+                        &area_name,
+                        instance_id,
+                        &self.registry,
+                        &self.world,
+                        self.lua.as_ref(),
+                    )
+                })
                 .await;
             }
             // Event-flavoured commands (`RunEventFunction`, `EndEvent`)
@@ -2739,13 +2761,15 @@ impl PacketProcessor {
             // runtime applier so the equip + 0x014E refresh actually run.
             // (Garlemald-Server #28.)
             cmd @ LC::EquipFromPackage { .. } => {
-                crate::runtime::quest_apply::apply_runtime_lua_command(
-                    cmd,
-                    &self.registry,
-                    &self.db,
-                    &self.world,
-                    self.lua.as_ref(),
-                )
+                crate::stack::boxed(|| {
+                    crate::runtime::quest_apply::apply_runtime_lua_command(
+                        cmd,
+                        &self.registry,
+                        &self.db,
+                        &self.world,
+                        self.lua.as_ref(),
+                    )
+                })
                 .await;
             }
             // `player:SendDataPacket(n)` from a quest/NPC hook drained on
@@ -2757,23 +2781,27 @@ impl PacketProcessor {
             // client masked. (Garlemald-Server #46 live test.)
             // `player:HideActor(id)` from a quest talk (Pgl200's coins).
             cmd @ (LC::HideActor { .. } | LC::HideActorByUniqueId { .. }) => {
-                crate::runtime::quest_apply::apply_runtime_lua_command(
-                    cmd,
-                    &self.registry,
-                    &self.db,
-                    &self.world,
-                    self.lua.as_ref(),
-                )
+                crate::stack::boxed(|| {
+                    crate::runtime::quest_apply::apply_runtime_lua_command(
+                        cmd,
+                        &self.registry,
+                        &self.db,
+                        &self.world,
+                        self.lua.as_ref(),
+                    )
+                })
                 .await;
             }
             cmd @ LC::SendDataPacket { .. } => {
-                crate::runtime::quest_apply::apply_runtime_lua_command(
-                    cmd,
-                    &self.registry,
-                    &self.db,
-                    &self.world,
-                    self.lua.as_ref(),
-                )
+                crate::stack::boxed(|| {
+                    crate::runtime::quest_apply::apply_runtime_lua_command(
+                        cmd,
+                        &self.registry,
+                        &self.db,
+                        &self.world,
+                        self.lua.as_ref(),
+                    )
+                })
                 .await;
             }
             other => {
