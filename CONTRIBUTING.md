@@ -1,4 +1,4 @@
-# Contributing to Garlemald Server
+# Contributing to XIVLegacy Server
 
 Thanks for wanting to help port FINAL FANTASY XIV 1.23b to Rust. This page is the
 **step-by-step for a brand-new contributor**: from zero to a merged pull request.
@@ -13,32 +13,20 @@ assigned issue → PR using only these docs:
 
 ---
 
-## 1. Request access
+## 1. Join in
 
-Development is coordinated through the project **Discord** and a shared **GitHub
-project board**.
-
-- Join the Discord: <https://discord.gg/CVjwWs6jnX>.
-- Ask a maintainer (in Discord) to add you as a **collaborator** on:
-  - the **Garlemald-Server** repository, and
-  - the **Garlemald project board** —
-    <https://github.com/users/swstegall/projects/4>.
-
-You can read the code and open a fork-based PR without any access, but board
-access is what lets you claim issues so two people don't pick up the same thing.
+Questions, testing and news are on the XIVLegacy Discord:
+<https://discord.gg/D9k3khqvy8>. You can read the code and open a pull request
+from a fork without asking for access.
 
 ---
 
 ## 2. Pick an issue
 
-On the [project board](https://github.com/users/swstegall/projects/4):
-
-1. Choose an issue from the **Ready** column.
-2. **Assign it to yourself.**
-3. Move the card to **In progress**.
-
-This signals you've taken it. If you're unsure where to start, ask in Discord for
-a good first issue.
+Open issues are listed at
+<https://github.com/tagban/xivlegacy-server/issues>. Comment on the one you want
+to take, so two people don't work on the same thing. If you're unsure where to
+start, ask in Discord for a good first issue.
 
 ---
 
@@ -49,10 +37,10 @@ integration branch — see the branching model in
 [`docs/RELEASING.md`](docs/RELEASING.md)).
 
 ```sh
-# Fork swstegall/Garlemald-Server on GitHub, then:
-git clone git@github.com:<you>/Garlemald-Server.git
-cd Garlemald-Server
-git remote add upstream https://github.com/swstegall/Garlemald-Server.git
+# Fork tagban/xivlegacy-server on GitHub, then:
+git clone git@github.com:<you>/xivlegacy-server.git
+cd xivlegacy-server
+git remote add upstream https://github.com/tagban/xivlegacy-server.git
 
 # Always branch off the latest upstream develop:
 git fetch upstream
@@ -107,15 +95,14 @@ git push -u origin <your-branch>
 
 Then open a PR on GitHub:
 
-- **Base:** `swstegall/Garlemald-Server` → **`develop`**.
+- **Base:** `tagban/xivlegacy-server` → **`develop`**.
 - **Link the issue** (e.g. "Closes #NN") so it auto-closes on merge.
 - Describe what changed and how you verified it.
 - Make sure CI is green. `main` is protected and release-driven; you only ever PR
   into `develop`.
 
-After you open the PR, move your board card to the appropriate column (e.g. **In
-review**). A maintainer (or you, once CI passes and you have merge rights) merges
-it into `develop`; it ships in the next `develop` → `main` release.
+A maintainer (or you, once CI passes and you have merge rights) merges the PR
+into `develop`; it ships in the next `develop` → `main` release.
 
 ---
 
