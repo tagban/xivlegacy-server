@@ -57,7 +57,7 @@ PLACES = {
 }
 # Camps with no 1.x pool of their own whose leves need points: (region, aetheryte id, grade,
 # camp whose pools they reuse, commands). Crimson Bark's fieldcraft leves are level 20 (grade 2).
-REUSE = {"Crimson Bark": ("The Black Shroud", 1280066, 2, "Emerald Moss", ["Mine", "Log"])}
+REUSE = {"Crimson Bark": ("The Black Shroud", 1280066, 2, "Emerald Moss", ["Mine", "Log", "Fish"])}
 # Hand-picked points where tools/terrain has no ground (zone 176 has no layout it can read):
 # near the Min200 quest points at Nanawa Mines, which stand at y 168.
 HAND_SPOTS = {("Mine", "Nanawa Mines"): [(58.0, 168.0, -1232.0), (118.0, 168.0, -1272.0), (60.0, 168.0, -1292.0)]}
@@ -91,6 +91,12 @@ FISH_SPOTS = {
     "Gridania": [(-84.3, 16.76, -1475.8, -104.3, -1475.8)],
     "Ul'dah": [(-177.44, 229.0, 236.03, -163.3, 221.9)],
     "Limsa Lominsa": [(-640.0, 1.0, 405.0, -654.1, 419.1), (-586.0, 0.26, 375.0, -566.0, 375.0)],
+    # Aetheryte 1280066's camp (zone 154), for the Fisher leves 5264 and 5266 that start there:
+    # the pond east shore, found by fish_water.py, the three nearest the camp that tools/nav
+    # plans a walk to, walked to and fished in the client (2026-12-30, 5264 played to the end).
+    # Its pool is Emerald Moss's (REUSE).
+    "Crimson Bark": [(590.0, -15.7, 1078.0, 575.9, 1092.1), (582.0, -14.51, 1054.0, 567.9, 1068.1),
+                     (574.0, -15.08, 1030.0, 559.9, 1044.1)],
     "Riversmeet": [(-1952.0, 251.85, 0.0, -2143.6, 194.7), (-1888.0, 251.85, 192.0, -2015.6, 578.7), (-2080.0, 267.85, 64.0, -2399.6, 322.7)],
 }
 # The other camps' spots were walked to and fished in the client too (2026-11-21). Moved after
@@ -275,10 +281,15 @@ def main():
         for cmd in cmds:
             tid = tids[(cmd, src)]
             harvest, cls = COMMANDS[cmd]
-            pts = place(terrain, zone, ax, ay, az, POINTS_PER_POOL, tid + aid % 97, taken[zone])
-            taken[zone] += pts
+            if cmd == "Fish":  # hand-picked water spots, facing the water
+                pts = [(x, y, z) for x, y, z, _, _ in FISH_SPOTS[name]]
+                faces = [(wx, wz) for _, _, _, wx, wz in FISH_SPOTS[name]]
+            else:
+                pts = place(terrain, zone, ax, ay, az, POINTS_PER_POOL, tid + aid % 97, taken[zone])
+                faces = [(ax, az)] * len(pts)
+                taken[zone] += pts
             for i, (x, y, z) in enumerate(pts):
-                rot = round(math.atan2(ax - x, az - z), 2)
+                rot = round(math.atan2(faces[i][0] - x, faces[i][1] - z), 2)
                 spawns.append(f"({sid}, {cls}, '{cmd.lower()}_{slug}_{i + 1}', {zone}, '', 0, {x}, {y}, {z}, {rot}, {tid}, {harvest})")
                 sid += 1
             print(f"{tid} {cmd} @ {name} (reuses {src}, zone {zone}): {len(pts)} points")
