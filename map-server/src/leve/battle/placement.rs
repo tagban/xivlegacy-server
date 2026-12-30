@@ -84,6 +84,10 @@ const WALK_STEP: f32 = 2.0;
 /// leve center, and around the camp when picking the center.
 const WALK_RANGE: f32 = 64.0;
 pub const CAMP_WALK_RANGE: f32 = 200.0;
+/// A player uses a camp's aetheryte from anywhere this close to it, in
+/// yalms across and up or down: the Treespeak gate stands on a small ledge
+/// of a slope 5 yalms above the path, and is used from the path (#847).
+pub const CAMP_STAND: f32 = 6.0;
 
 /// The ground a player reaches on foot from a start: a flood fill over a
 /// [`WALK_STEP`] grid, stepping to a neighbor whose floor nearest the
@@ -101,6 +105,26 @@ impl Reach {
     }
 
     pub fn within(start: P, range: f32, floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>) -> Self {
+        Self::flood(start, range, 0.0, floors_at)
+    }
+
+    /// The ground a player reaches on foot from a camp: as [`Reach::within`],
+    /// starting from every floor within [`CAMP_STAND`] of the aetheryte
+    /// (where a player stands to use it), not only the one under it.
+    pub fn from_camp(
+        camp: P,
+        range: f32,
+        floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+    ) -> Self {
+        Self::flood(camp, range, CAMP_STAND, floors_at)
+    }
+
+    fn flood(
+        start: P,
+        range: f32,
+        stand: f32,
+        floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+    ) -> Self {
         let mut reach = Reach {
             origin: (start.0, start.2),
             known: floors_at(start.0, start.2).is_some(),
@@ -119,6 +143,26 @@ impl Reach {
         let max = (range / WALK_STEP) as i32;
         let mut queue = std::collections::VecDeque::from([((0, 0), y0)]);
         reach.cells.insert((0, 0), y0);
+        // and every floor around it a player stands on to use it
+        let n = (stand / WALK_STEP).ceil() as i32;
+        for i in -n..=n {
+            for j in -n..=n {
+                let c = (i, j);
+                let (x, z) = reach.at(c);
+                if c == (0, 0) || (x - start.0).hypot(z - start.2) > stand {
+                    continue;
+                }
+                if let Some(g) = floors_at(x, z)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|g| (g - y0).abs() <= stand)
+                    .min_by(|a, b| (a - y0).abs().total_cmp(&(b - y0).abs()))
+                {
+                    reach.cells.insert(c, g);
+                    queue.push_back((c, g));
+                }
+            }
+        }
         while let Some(((i, j), y)) = queue.pop_front() {
             for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let c: (i32, i32) = (i + di, j + dj);
@@ -240,7 +284,7 @@ pub fn pick_center(
     floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
 ) -> (P, CenterFrom) {
     let by_camp = |a: &P, b: &P| flat(*a, camp).total_cmp(&flat(*b, camp));
-    let from_camp = Reach::within(camp, CAMP_WALK_RANGE, floors_at);
+    let from_camp = Reach::from_camp(camp, CAMP_WALK_RANGE, floors_at);
     let all_off: Vec<P> = points
         .iter()
         .copied()
@@ -401,6 +445,23 @@ pub fn ring_spot(center: P, radius: f32, k: usize, hostile: &[P]) -> P {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_camp_on_a_ledge_reaches_the_path_below() {
+        // the aetheryte on a 2-yalm-wide ledge at y 40, the path at y 35
+        // around it: a 5-yalm drop the flood won't step down
+        let floors = |x: f32, z: f32| {
+            Some(vec![if x.abs() <= 1.0 && z.abs() <= 1.0 {
+                40.0
+            } else {
+                35.0
+            }])
+        };
+        let camp = (0.0, 40.0, 0.0);
+        let path = (30.0, 35.0, 0.0);
+        assert!(!Reach::within(camp, 64.0, &floors).reaches(path));
+        assert!(Reach::from_camp(camp, 64.0, &floors).reaches(path));
+    }
 
     fn flat_ground(_: f32, _: f32) -> Option<Vec<f32>> {
         Some(vec![10.0])
