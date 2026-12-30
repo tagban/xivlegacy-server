@@ -118,6 +118,9 @@ struct Report {
     used: BTreeMap<String, BTreeMap<String, u32>>,
     /// Statuses on the player at the end.
     player_statuses: BTreeSet<u32>,
+    /// Every status the player had at any tick of the fight (a KO clears
+    /// them, so the end alone can miss a Protect that landed).
+    player_statuses_seen: BTreeSet<u32>,
 }
 
 impl Report {
@@ -477,6 +480,9 @@ async fn run(sc: &Scene, seconds: u64) -> Report {
         let (hp, max_hp) = {
             let h = sc.ticker.registry.get(PLAYER).await.unwrap();
             let c = h.character.read().await;
+            report
+                .player_statuses_seen
+                .extend(c.status_effects.iter().map(|s| s.id));
             (c.chara.hp, c.chara.max_hp)
         };
         if hp < last_hp {
@@ -577,8 +583,8 @@ async fn ally_behavior_fights_report() {
             if r.any_uses("protect") == 0 {
                 problems.push(format!("{}: no Protect", fight.name));
             }
-            if !r.player_statuses.contains(&PROTECT_STATUS) {
-                problems.push(format!("{}: the player has no Protect", fight.name));
+            if !r.player_statuses_seen.contains(&PROTECT_STATUS) {
+                problems.push(format!("{}: Protect never landed on the player", fight.name));
             }
         }
     }
