@@ -4670,8 +4670,8 @@ mod tests {
         assert_eq!(monster_level_at(40, 2), 43);
         assert_eq!(monster_level_at(40, 5), 52);
         // lowering 2 -> 1 undoes it, as lower_difficulty works it back
-        let at2 = monster_level_at(40, 2);
-        assert_eq!(monster_level_at(at2 - 3 * (2 - 1), 1), 40);
+        let (at2, from) = (monster_level_at(40, 2), 2u32);
+        assert_eq!(monster_level_at(at2 - 3 * (from - 1), 1), 40);
         assert!(reward_gil(40, 1) < reward_gil(40, 2));
     }
 

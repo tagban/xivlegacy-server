@@ -727,8 +727,11 @@ pub async fn apply_runtime_lua_command(
             player_id,
             difficulty,
         } => {
-            crate::leve::battle::lower_difficulty(player_id, difficulty, registry, world, db, lua)
-                .await;
+            // boxed, as in the processor: keeps this match's future small
+            Box::pin(crate::leve::battle::lower_difficulty(
+                player_id, difficulty, registry, world, db, lua,
+            ))
+            .await;
             true
         }
         LC::AcceptRegionalLeve {
