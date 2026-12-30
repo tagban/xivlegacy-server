@@ -21,8 +21,10 @@
 //! (`server_battlenpc_spawn_locations`), equipped the way the spawn path
 //! equips them, engages them the way the scripts do (the foes on the
 //! player, the allies on the first foe), and runs a minute of 100 ms ticks
-//! with a player who keeps hitting their target. It then reports who the
-//! foes went after, what the allies used and how the player came out:
+//! with a player who keeps hitting their target. The player is a Lancer
+//! (no self-heal) in ordinary armor for their level, with the stats the
+//! real stat rebuild gives (#880). It then reports who the foes went after,
+//! what the allies used and how the player came out:
 //!
 //! ```sh
 //! cargo test -p map-server ally_behavior -- --nocapture
@@ -34,12 +36,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use common::Vector3;
+use common::db::ConnCallExt;
+use common::sql::named_params;
 
 use super::actor_registry::{ActorHandle, ActorKindTag, ActorRegistry};
 use super::battle_audit_tests::{script_root, tempdb};
 use super::ticker::{GameTicker, TickerConfig};
 use crate::actor::Character;
+use crate::actor::modifier::Modifier;
+use crate::actor::player::{SLOT_BODY, SLOT_FEET, SLOT_HANDS, SLOT_HEAD, SLOT_LEGS, SLOT_WAIST};
 use crate::database::Database;
+use crate::runtime::dispatcher::dispatch_status_event;
+use crate::status::outbox::StatusEvent;
 use crate::world_manager::WorldManager;
 use crate::zone::area::{ActorKind, StoredActor};
 use crate::zone::navmesh::StubNavmeshLoader;
@@ -51,6 +59,18 @@ const PLAYER: u32 = 1;
 const SESSION: u32 = 42;
 /// Protect's status (`server_battle_commands` 27351 → status 223129).
 const PROTECT_STATUS: u32 = 223129;
+/// The player's class: Lancer, a melee class with no heal of its own.
+const PLAYER_CLASS: i16 = 8;
+/// Armor slots the player fills, with each slot's catalog id range
+/// (`catalogID / 10000`).
+const ARMOR_SLOTS: &[(u16, u32)] = &[
+    (SLOT_HEAD, 801),
+    (SLOT_BODY, 803),
+    (SLOT_LEGS, 805),
+    (SLOT_HANDS, 807),
+    (SLOT_FEET, 808),
+    (SLOT_WAIST, 809),
+];
 
 /// One fight: the seed spawns on each side and the player's level.
 struct Fight {
@@ -58,6 +78,8 @@ struct Fight {
     allies: &'static [u32],
     foes: &'static [u32],
     player_level: i16,
+    /// The player in ordinary armor comes through without a KO.
+    player_survives: bool,
 }
 
 const FIGHTS: &[Fight] = &[
@@ -66,42 +88,50 @@ const FIGHTS: &[Fight] = &[
         allies: &[6, 7],
         foes: &[3, 4, 5],
         player_level: 1,
+        player_survives: false,
     },
     Fight {
         name: "Limsa opening (Sthalmann, Y'shtola vs 3 aurelia)",
         allies: &[11, 12],
         foes: &[8, 9, 10],
         player_level: 1,
+        player_survives: false,
     },
     Fight {
         name: "Ul'dah opening (Thancred, Niellefresne vs goobbue)",
         allies: &[14, 15],
         foes: &[13],
         player_level: 1,
+        player_survives: false,
     },
     Fight {
         name: "MSQ man2g0 (Grinnaux, Handeloup, T'kebbe vs Spirit of the Wood)",
         allies: &[3463, 3464, 3465],
         foes: &[3462],
         player_level: 16,
+        player_survives: false,
     },
     Fight {
         name: "MSQ man2u0 (Niellefresne, Greinfarr vs 6 minemites)",
         allies: &[3472, 3473],
         foes: &[3466, 3467, 3468, 3469, 3470, 3471],
         player_level: 16,
+        // A main story fight: #869 made it KO a player with no armor.
+        player_survives: true,
     },
     Fight {
         name: "Escort man0l1 (Sisipu vs ankle biters)",
         allies: &[16],
         foes: &[17, 18, 19],
         player_level: 5,
+        player_survives: false,
     },
     Fight {
         name: "Escort man206 Together We Stand (Path companion vs troopers)",
         allies: &[52],
         foes: &[53, 54, 55, 56],
         player_level: 22,
+        player_survives: false,
     },
 ];
 
@@ -121,6 +151,11 @@ struct Report {
     /// Every status the player had at any tick of the fight (a KO clears
     /// them, so the end alone can miss a Protect that landed).
     player_statuses_seen: BTreeSet<u32>,
+    /// The player's max HP and armor Defense at the start and at the end.
+    player_max_hp: (i16, i16),
+    player_armor: (f64, f64),
+    /// The player hit 0 HP at some tick.
+    player_ko: bool,
 }
 
 impl Report {
@@ -153,6 +188,9 @@ async fn lua_and_db() -> (Arc<Database>, Arc<crate::lua::LuaEngine>) {
         .install_battle_traits(db.load_global_battle_trait_list().await.unwrap().0);
     lua.catalogs()
         .install_monster_skill_lists(db.load_monster_skill_lists().await.unwrap());
+    // The stat rebuild reads worn gear from the item catalog.
+    lua.catalogs()
+        .install_items(db.get_item_gamedata().await.unwrap());
     (db, lua)
 }
 
@@ -217,9 +255,86 @@ async fn build_npc(
     (actor_id, bnpc.npc.character, spawn.script_name, pos)
 }
 
-/// Player hit points by level (a little over a fresh character's).
-fn player_hp(level: i16) -> i16 {
-    200 + level * 40
+/// Ordinary armor for a player of `level`: in each armor slot, the
+/// middle piece by Defense of the common (not rare, not exclusive) ones
+/// made for levels `level - 3` to `level`. Level 1 gets the level 1
+/// pieces, starter clothes among them. Returns `(slot, catalog id,
+/// Defense)`.
+async fn ordinary_armor(db: &Database, level: i16) -> Vec<(u16, u32, i64)> {
+    let mut worn = Vec::new();
+    for &(slot, range) in ARMOR_SLOTS {
+        let lo = i64::from((level - 3).max(1));
+        let hi = i64::from(level);
+        let mut pieces: Vec<(i64, u32)> = db
+            .conn_for_test()
+            .call_db(move |c| {
+                let mut stmt = c.prepare(
+                    "SELECT a.defense, i.catalogID FROM gamedata_items i
+                     JOIN gamedata_items_armor a ON a.catalogID = i.catalogID
+                     WHERE i.catalogID DIV 10000 = :range AND i.level BETWEEN :lo AND :hi
+                       AND i.isRare = 0 AND i.isExclusive = 0 AND a.defense > 0",
+                )?;
+                let rows = stmt
+                    .query_map(
+                        named_params! { ":range": range, ":lo": lo, ":hi": hi },
+                        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?)),
+                    )?
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .unwrap();
+        pieces.sort();
+        if let Some(&(defense, id)) = pieces.get(pieces.len() / 2) {
+            worn.push((slot, id, defense));
+        }
+    }
+    worn
+}
+
+/// Put `worn` on the player (as the Lancer's gear) and run the stat
+/// rebuild a login runs, so the player's HP, attributes and armor Defense
+/// are the ones every later rebuild in the fight gives too.
+async fn dress_player(
+    db: &Database,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    lua: &crate::lua::LuaEngine,
+    worn: &[(u16, u32, i64)],
+) {
+    for (n, &(slot, id, _)) in worn.iter().enumerate() {
+        let server_item = 20_000 + n as u64;
+        db.conn_for_test()
+            .call_db(move |c| {
+                c.execute(
+                    "INSERT INTO server_items (id, itemId, quantity, quality) VALUES (:sid, :iid, 1, 1)",
+                    named_params! { ":sid": server_item, ":iid": id },
+                )?;
+                c.execute(
+                    "INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId)
+                     VALUES (:cid, :class, :slot, :sid)",
+                    named_params! {
+                        ":cid": PLAYER,
+                        ":class": PLAYER_CLASS,
+                        ":slot": slot,
+                        ":sid": server_item,
+                    },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    dispatch_status_event(
+        &StatusEvent::RecalcStats {
+            owner_actor_id: PLAYER,
+        },
+        registry,
+        world,
+        db,
+        lua.catalogs(),
+    )
+    .await;
 }
 
 /// The enmity a player's swings and weaponskills build each second
@@ -236,6 +351,8 @@ struct Scene {
     allies: Vec<(u32, String)>,
     foes: Vec<u32>,
     player_level: i16,
+    /// The player's armor: `(slot, catalog id, Defense)`.
+    armor: Vec<(u16, u32, i64)>,
 }
 
 async fn scene(fight: &Fight) -> Scene {
@@ -342,9 +459,8 @@ async fn scene_at(fight: &Fight, ally_level: Option<u32>) -> Scene {
 
     let first_foe = foes[0].0;
     let mut player = Character::new(PLAYER);
+    player.chara.class = PLAYER_CLASS;
     player.chara.level = fight.player_level;
-    player.chara.hp = player_hp(fight.player_level);
-    player.chara.max_hp = player_hp(fight.player_level);
     player.base.zone_id = ZONE;
     player.base.position_x = player_pos.x;
     player.base.position_y = player_pos.y;
@@ -382,6 +498,8 @@ async fn scene_at(fight: &Fight, ally_level: Option<u32>) -> Scene {
             .await;
     }
 
+    let armor = ordinary_armor(&db, fight.player_level).await;
+    dress_player(&db, &registry, &world, &lua, &armor).await;
     let ticker = GameTicker::with_lua(TickerConfig::default(), world, registry, db, Some(lua));
     Scene {
         ticker,
@@ -389,6 +507,7 @@ async fn scene_at(fight: &Fight, ally_level: Option<u32>) -> Scene {
         allies: ally_ids,
         foes: foe_ids,
         player_level: fight.player_level,
+        armor,
     }
 }
 
@@ -451,7 +570,10 @@ async fn run(sc: &Scene, seconds: u64) -> Report {
     };
     let mut last_hp = {
         let h = sc.ticker.registry.get(PLAYER).await.unwrap();
-        h.character.read().await.chara.hp
+        let c = h.character.read().await;
+        report.player_max_hp.0 = c.chara.max_hp;
+        report.player_armor.0 = c.chara.mods.get(Modifier::ArmorDefense);
+        c.chara.hp
     };
     let mut player_target = sc.foes[0];
     for i in 1..=seconds * 10 {
@@ -488,6 +610,7 @@ async fn run(sc: &Scene, seconds: u64) -> Report {
         if hp < last_hp {
             report.player_hp_lost += i32::from(last_hp - hp);
         }
+        report.player_ko |= hp <= 0;
         last_hp = hp;
         report.player_min_hpp = report
             .player_min_hpp
@@ -525,6 +648,8 @@ async fn run(sc: &Scene, seconds: u64) -> Report {
     let h = sc.ticker.registry.get(PLAYER).await.unwrap();
     let c = h.character.read().await;
     report.player_statuses = c.status_effects.iter().map(|s| s.id).collect();
+    report.player_max_hp.1 = c.chara.max_hp;
+    report.player_armor.1 = c.chara.mods.get(Modifier::ArmorDefense);
     report
 }
 
@@ -537,17 +662,35 @@ async fn ally_behavior_fights_report() {
         let sc = scene(fight).await;
         let r = run(&sc, 60).await;
         println!(
-            "{}\n  foes on player {}% ({} on player / {} on allies), player HP lost {}, \
-             lowest {}%, statuses {:?}\n  used {:?}",
+            "{}\n  player L{} max HP {:?}, armor Defense {:?} ({:?})\n  \
+             foes on player {}% ({} on player / {} on allies), player HP lost {}, \
+             lowest {}%, KO {}, statuses {:?}\n  used {:?}",
             fight.name,
+            sc.player_level,
+            r.player_max_hp,
+            r.player_armor,
+            sc.armor.iter().map(|a| (a.1, a.2)).collect::<Vec<_>>(),
             r.on_player_pct(),
             r.foe_on_player,
             r.foe_on_ally,
             r.player_hp_lost,
             r.player_min_hpp,
+            r.player_ko,
             r.player_statuses,
             r.used,
         );
+        if fight.player_survives && r.player_ko {
+            problems.push(format!("{}: the player was KO'd", fight.name));
+        }
+        // The stat rebuilds in the fight keep the player's gear: the armor
+        // worn is what the player has all fight.
+        let worn: i64 = sc.armor.iter().map(|a| a.2).sum();
+        if sc.armor.is_empty() || r.player_armor != (worn as f64, worn as f64) {
+            problems.push(format!(
+                "{}: armor Defense {:?}, worn {worn}",
+                fight.name, r.player_armor
+            ));
+        }
         let enmity = r.any_uses("provoke") + r.any_uses("flash") + r.any_uses("taunt");
         let escort = fight.name.starts_with("Escort");
         if escort {
