@@ -468,6 +468,9 @@ struct Leve {
     /// Ground spots the targets use.
     spots: Vec<(f32, f32, f32)>,
     next_spot: usize,
+    /// The spot each living target stands on (an index into `spots`), so
+    /// one that comes in after a kill takes a free spot.
+    spot_of: HashMap<u32, usize>,
     reward_gil: i32,
     phase: Phase,
     /// Director class (`/Director/Guildleve/<class>`), for spawning it
@@ -1141,7 +1144,8 @@ pub async fn start(
         MAX_UP,
         placement::TARGET_SPACING,
         &floors_at,
-    );
+    )
+    .spots;
 
     let field = match field_harvest_type(&gd) {
         Some(harvest_type) => {
@@ -1272,6 +1276,7 @@ pub async fn start(
         spawned: HashMap::new(),
         spots,
         next_spot: 0,
+        spot_of: HashMap::new(),
         reward_gil: reward_gil(gd.level, difficulty),
         phase: Phase::Running {
             deadline_ms: now_ms + time_limit_ms,
@@ -1503,7 +1508,7 @@ pub async fn start(
             break;
         }
     }
-    leve.spots = leve_spots(
+    let mut spots = leve_spots(
         leve.guildleve_id,
         center,
         &leve.points,
@@ -1513,6 +1518,22 @@ pub async fn start(
         widest,
         &floors_at,
     );
+    if leve.disguise_classes.is_empty()
+        && let Some(up) = solo_up(&leve, center, spots.spacing, wave.len(), &floors_at)
+    {
+        wave = solo_wave(wave, up);
+        spots = leve_spots(
+            leve.guildleve_id,
+            center,
+            &leve.points,
+            leve.camp,
+            &leve.hostile,
+            wave.len(),
+            widest,
+            &floors_at,
+        );
+    }
+    leve.spots = spots.spots;
     leve.next_spot = 0;
     for (class_id, objective, hides) in wave {
         if let Some(actor_id) =
@@ -2385,14 +2406,20 @@ async fn spawn_one(
     let class = db.load_actor_class(class_id).await.ok().flatten()?;
     let genus = crate::processor::gm_spawn::genus_for(db, class_id, &class.class_path).await;
     let k = (leve.next_spot + 1) as f32;
+    let mut used_spot = None;
     let (x, y, z) = match at {
         Some(p) => p,
         None => {
-            let (x, y, z) = leve.spots[leve.next_spot % leve.spots.len()];
-            // spread out around the spot, wider on each pass when targets
-            // share spots
-            let r = spot_spread(leve.next_spot, leve.spots.len());
+            // a spot no living target stands on, else share one, spread
+            // out around it, wider on each pass
+            let len = leve.spots.len();
+            let (idx, r) = match free_spot(leve.next_spot, len, &leve.spot_of) {
+                Some(j) => (j, 0.0),
+                None => (leve.next_spot % len, spot_spread(leve.next_spot, len)),
+            };
+            let (x, y, z) = leve.spots[idx];
             leve.next_spot += 1;
+            used_spot = Some(idx);
             let (dx, dz) = away_from_camp(
                 (x, z),
                 (r * (k * 2.4).sin(), r * (k * 2.4).cos()),
@@ -2462,7 +2489,18 @@ async fn spawn_one(
     if let Err(e) = db.gm_spawn_delete(bnpc_ids, group_id, pool_id).await {
         tracing::warn!(error = %e, "guildleve: removing the temporary spawn rows failed");
     }
+    if let (Some(id), Some(j)) = (spawned, used_spot) {
+        leve.spot_of.insert(id, j);
+    }
     spawned
+}
+
+/// The first spot from `next` (cycling over `len`) no living target
+/// stands on.
+fn free_spot(next: usize, len: usize, spot_of: &HashMap<u32, usize>) -> Option<usize> {
+    (0..len)
+        .map(|j| (next + j) % len)
+        .find(|j| !spot_of.values().any(|s| s == j))
 }
 
 /// A battle NPC died: count it for the leve that spawned it.
@@ -2480,19 +2518,26 @@ pub async fn on_death(
             matches!(l.phase, Phase::Running { .. }) && l.spawned.contains_key(&victim_id)
         })?;
         let objective = leve.spawned.remove(&victim_id)?;
+        leve.spot_of.remove(&victim_id);
         if let Some(i) = leve.disguises.remove(&victim_id) {
             // a disguise put down before it was found: another beast
             // hides the target
-            return Some((leve.clone(), i, false, false, true));
+            return Some((leve.clone(), i, None, false, true));
         }
         let i = objective?;
         if leve.now[i] >= leve.aim[i] {
             return None;
         }
         leve.now[i] += 1;
-        let up = (leve.spawned.values().filter(|o| **o == Some(i)).count()
-            + leve.disguises.values().filter(|o| **o == i).count()) as i8;
-        let respawn = leve.now[i] + up < leve.aim[i];
+        let up: [i8; 4] = std::array::from_fn(|k| {
+            (leve.spawned.values().filter(|o| **o == Some(k)).count()
+                + leve.disguises.values().filter(|o| **o == k).count()) as i8
+        });
+        let respawn = if leve.staged || !leve.disguise_classes.is_empty() {
+            (leve.now[i] + up[i] < leve.aim[i]).then_some(i)
+        } else {
+            bring_in(i, &leve.aim, &leve.now, &up, &leve.classes)
+        };
         if leve.necrologos && (0..3).all(|k| leve.now[k] >= leve.aim[k]) {
             // every page is in: the tome is destroyed
             leve.now[3] = leve.aim[3];
@@ -2553,7 +2598,9 @@ pub async fn on_death(
         }
         return;
     }
-    if respawn && let Some(db) = db {
+    if let Some(i) = respawn
+        && let Some(db) = db
+    {
         let mut leve = leve;
         if !leve.disguise_classes.is_empty() {
             // a target found and lost: it hides again
@@ -2574,10 +2621,36 @@ pub async fn on_death(
                 if let Some(l) = a.iter_mut().find(|l| l.director_id == leve.director_id) {
                     l.spawned.insert(actor_id, Some(i));
                     l.next_spot = leve.next_spot;
+                    if let Some(&j) = leve.spot_of.get(&actor_id) {
+                        l.spot_of.insert(actor_id, j);
+                    }
                 }
             });
         }
     }
+}
+
+/// After a kill for objective `i`, which objective a new target comes in
+/// for: `i` while it needs more than are up (`now + up < aim`); once it
+/// doesn't, another that does, the one needing most (lowest index on ties),
+/// with fewer than [`MAX_UP`] of it up. A soloist with fewer up than
+/// objectives (#849) otherwise never sees the ones left out of the first
+/// wave. One comes in for each one down, so no more are ever up than at
+/// the start. `up`: how many of each are up now, the victim not counted.
+fn bring_in(
+    i: usize,
+    aim: &[i8; 4],
+    now: &[i8; 4],
+    up: &[i8; 4],
+    classes: &[u32; 4],
+) -> Option<usize> {
+    let need = |k: usize| aim[k] - now[k] - up[k];
+    if need(i) > 0 {
+        return Some(i);
+    }
+    (0..4)
+        .filter(|&k| classes[k] != 0 && need(k) > 0 && (up[k] as usize) < MAX_UP)
+        .max_by_key(|&k| (need(k), std::cmp::Reverse(k)))
 }
 
 /// A disguised target for objective `i` hides in a new local beast.
@@ -2601,6 +2674,9 @@ async fn hide_again(
                 l.spawned.insert(actor_id, None);
                 l.disguises.insert(actor_id, i);
                 l.next_spot = leve.next_spot;
+                if let Some(&j) = leve.spot_of.get(&actor_id) {
+                    l.spot_of.insert(actor_id, j);
+                }
             }
         });
     }
@@ -2728,7 +2804,7 @@ async fn next_stage(
         )
         .unwrap_or(near);
     }
-    let count = (leve.aim[next].max(0) as usize).min(MAX_UP);
+    let mut count = (leve.aim[next].max(0) as usize).min(MAX_UP);
     let widest = if db
         .monster_class_aggressive(leve.classes[next])
         .await
@@ -2738,7 +2814,7 @@ async fn next_stage(
     } else {
         placement::TARGET_SPACING
     };
-    leve.spots = leve_spots(
+    let mut spots = leve_spots(
         leve.guildleve_id,
         center,
         &leve.points,
@@ -2748,11 +2824,26 @@ async fn next_stage(
         widest,
         &floors_at,
     );
+    if let Some(up) = solo_up(&leve, center, spots.spacing, count, &floors_at) {
+        count = up;
+        spots = leve_spots(
+            leve.guildleve_id,
+            center,
+            &leve.points,
+            leve.camp,
+            &leve.hostile,
+            count,
+            widest,
+            &floors_at,
+        );
+    }
+    leve.spots = spots.spots;
     leve.next_spot = 0;
+    leve.spot_of.clear();
     leve.marker = center;
     let mut new = Vec::new();
     if leve.classes[next] != 0 {
-        for _ in 0..(leve.aim[next] as usize).min(MAX_UP) {
+        for _ in 0..count {
             let class_id = leve.classes[next];
             if let Some(actor_id) =
                 spawn_one(&mut leve, class_id, None, None, registry, world, db, lua).await
@@ -2771,6 +2862,7 @@ async fn next_stage(
         };
         l.spots = leve.spots.clone();
         l.next_spot = leve.next_spot;
+        l.spot_of = leve.spot_of.clone();
         l.marker = leve.marker;
         for a in &new {
             l.spawned.insert(*a, Some(next));
@@ -2881,7 +2973,7 @@ fn leve_spots(
     count: usize,
     widest: f32,
     floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
-) -> Vec<(f32, f32, f32)> {
+) -> placement::Spots {
     let s = placement::target_spots(
         center,
         &off_camp(points, camp),
@@ -2903,7 +2995,74 @@ fn leve_spots(
             "guildleve: targets couldn't all stand apart; using the widest spacing that fits"
         );
     }
-    s.spots
+    s
+}
+
+/// For a soloist whose targets can't all stand [`placement::TARGET_SPACING`]
+/// apart (they'd come two and three at a time): how many to put up at once,
+/// as many as fit that far apart (at least 1). The rest come in as those
+/// fall ([`on_death`]), on free spots; the number to defeat, the time and
+/// the reward don't change. Our sizing, not retail's. `None`: all of them.
+fn solo_up(
+    leve: &Leve,
+    center: (f32, f32, f32),
+    spacing: f32,
+    count: usize,
+    floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+) -> Option<usize> {
+    if !leve.members.is_empty() || spacing >= placement::TARGET_SPACING {
+        return None;
+    }
+    let fit = placement::fit_at(
+        center,
+        &off_camp(&leve.points, leve.camp),
+        leve.camp,
+        MIN_CAMP_DISTANCE,
+        MAX_SPOT_RANGE,
+        &leve.hostile,
+        placement::TARGET_SPACING,
+        floors_at,
+    );
+    (fit < count).then(|| {
+        tracing::info!(
+            gl_id = leve.guildleve_id,
+            count,
+            up = fit,
+            "guildleve: solo, and the targets can't all stand apart; fewer up at once"
+        );
+        fit
+    })
+}
+
+/// The first `up` of a wave: the targets, one of each objective in turn,
+/// then the decoys.
+fn solo_wave<W: Copy>(
+    wave: Vec<(u32, Option<usize>, W)>,
+    up: usize,
+) -> Vec<(u32, Option<usize>, W)> {
+    if wave.len() <= up {
+        return wave;
+    }
+    let mut by_objective: [Vec<(u32, Option<usize>, W)>; 4] = Default::default();
+    let mut decoys = Vec::new();
+    for w in wave {
+        match w.1 {
+            Some(i) if i < 4 => by_objective[i].push(w),
+            _ => decoys.push(w),
+        }
+    }
+    let mut out = Vec::new();
+    let mut k = 0;
+    while out.len() < up && by_objective.iter().any(|b| k < b.len()) {
+        for b in &by_objective {
+            if out.len() < up && k < b.len() {
+                out.push(b[k]);
+            }
+        }
+        k += 1;
+    }
+    out.extend(decoys.into_iter().take(up - out.len()));
+    out
 }
 
 /// A target's spread (`dx`, `dz`) from its spot at (`x`, `z`), turned to
@@ -2974,8 +3133,6 @@ fn on_ground(
     spot
 }
 
-/// The spawn points near the camp's height (`MAX_SPOT_RISE`), or all of
-/// them when too few are (`MIN_LEVEL_SPOTS`).
 /// The spawn points a leve center is picked from. Where the terrain at the
 /// camp is known, every one: [`placement::pick_center`] keeps to points a
 /// player walks to from the camp, on its level first. Only without terrain
@@ -2995,6 +3152,8 @@ fn center_points<'a>(
     }
 }
 
+/// The spawn points near the camp's height (`MAX_SPOT_RISE`), or all of
+/// them when too few are (`MIN_LEVEL_SPOTS`).
 fn at_camp_height(points: Vec<(f32, f32, f32)>, camp: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
     let level: Vec<(f32, f32, f32)> = points
         .iter()
@@ -3843,6 +4002,96 @@ mod tests {
     }
 
     #[test]
+    fn a_soloists_wave_keeps_targets_of_each_objective_first() {
+        // 3 of objective 0, 2 of objective 1, 2 decoys; 3 up at once
+        let wave = vec![
+            (1, Some(0), ()),
+            (1, Some(0), ()),
+            (1, Some(0), ()),
+            (2, Some(1), ()),
+            (2, Some(1), ()),
+            (9, None, ()),
+            (9, None, ()),
+        ];
+        let up = solo_wave(wave.clone(), 3);
+        assert_eq!(
+            up.iter().map(|w| w.1).collect::<Vec<_>>(),
+            [Some(0), Some(1), Some(0)]
+        );
+        assert_eq!(
+            solo_wave(wave.clone(), 6)
+                .iter()
+                .filter(|w| w.1.is_none())
+                .count(),
+            1
+        );
+        assert_eq!(solo_wave(wave.clone(), 9), wave);
+    }
+
+    /// A soloist's leve from the first wave to done, `cap` up at a time,
+    /// the oldest up killed first. The most ever up, or `None` if it gets
+    /// stuck with objectives short and nothing up.
+    fn play_solo(aim: [i8; 4], classes: [u32; 4], cap: usize, pages: bool) -> Option<usize> {
+        let mut wave = Vec::new();
+        for i in (0..4).filter(|&i| classes[i] != 0) {
+            for _ in 0..(aim[i] as usize).min(MAX_UP) {
+                wave.push((classes[i], Some(i), ()));
+            }
+        }
+        let mut live: std::collections::VecDeque<usize> =
+            solo_wave(wave, cap).iter().filter_map(|w| w.1).collect();
+        let (mut now, mut most) = ([0i8; 4], live.len());
+        let done = |now: &[i8; 4]| (0..4).all(|k| now[k] >= aim[k] || (pages && k == 3));
+        while !done(&now) {
+            let i = live.pop_front()?;
+            now[i] += 1;
+            let mut up = [0i8; 4];
+            for &k in &live {
+                up[k] += 1;
+            }
+            if let Some(k) = bring_in(i, &aim, &now, &up, &classes) {
+                live.push_back(k);
+            }
+            most = most.max(live.len());
+        }
+        Some(most)
+    }
+
+    #[test]
+    fn a_soloist_with_fewer_up_than_objectives_sees_every_objective() {
+        // aims 3/2, one up at a time: objective 1 comes in once 0 is done
+        assert_eq!(play_solo([3, 2, 0, 0], [1, 2, 0, 0], 1, false), Some(1));
+        // three objectives, one up
+        assert_eq!(play_solo([2, 3, 1, 0], [1, 2, 3, 0], 1, false), Some(1));
+        // two up over three objectives, never more than two
+        assert_eq!(play_solo([2, 3, 1, 0], [1, 2, 3, 0], 2, false), Some(2));
+        // a Necrologos: pages 0-2 (the tome, 3, is no monster), one up
+        assert_eq!(play_solo([2, 1, 3, 1], [1, 2, 3, 0], 1, true), Some(1));
+        // the objective still short keeps coming before any other
+        let (aim, classes) = ([3, 2, 0, 0], [1, 2, 0, 0]);
+        assert_eq!(bring_in(0, &aim, &[1, 0, 0, 0], &[0; 4], &classes), Some(0));
+        assert_eq!(bring_in(0, &aim, &[3, 0, 0, 0], &[0; 4], &classes), Some(1));
+        // the most needed of the others, and none past MAX_UP of one
+        let (aim, classes) = ([1, 2, 9, 0], [1, 2, 3, 0]);
+        assert_eq!(bring_in(0, &aim, &[1, 0, 0, 0], &[0; 4], &classes), Some(2));
+        assert_eq!(
+            bring_in(0, &aim, &[1, 0, 0, 0], &[0, 0, MAX_UP as i8, 0], &classes),
+            Some(1)
+        );
+        assert_eq!(bring_in(0, &aim, &[1, 2, 9, 0], &[0; 4], &classes), None);
+    }
+
+    #[test]
+    fn a_target_after_a_kill_takes_a_free_spot() {
+        // spots 0-2, targets on 0 and 2: the next goes on 1 whatever comes next
+        let spot_of = HashMap::from([(10, 0), (12, 2)]);
+        assert_eq!(free_spot(3, 3, &spot_of), Some(1));
+        assert_eq!(free_spot(5, 3, &spot_of), Some(1));
+        let full = HashMap::from([(10, 0), (11, 1), (12, 2)]);
+        assert_eq!(free_spot(3, 3, &full), None);
+    }
+
+    #[test]
     fn leve_center_picks_from_every_point_where_terrain_is_known() {
         // Treespeak (#847): the gate at y 40, the spawn points near it at
         // y 20-33; the only ones at the gate's height are far off
@@ -4034,6 +4283,7 @@ mod tests {
         let mut farthest = 0.0f32;
         let mut calib = (0usize, 0usize);
         let mut cut_off = Vec::new();
+        let (mut center_ms, mut spots_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
 
         let mut camp_calib = (0usize, 0usize);
         for gd in &leves {
@@ -4059,6 +4309,7 @@ mod tests {
                 .battlenpc_hostile_points(zone_id)
                 .await
                 .unwrap_or_default();
+            let t = std::time::Instant::now();
             let (center, from) = placement::pick_center(
                 center_points(&all_points, &points, camp, &floors_at),
                 camp,
@@ -4066,6 +4317,7 @@ mod tests {
                 &hostile,
                 &floors_at,
             );
+            center_ms.push(t.elapsed().as_secs_f64() * 1000.0);
             let aims: Vec<usize> = gd
                 .aim_num
                 .iter()
@@ -4120,7 +4372,9 @@ mod tests {
                     &floors_at,
                 )
             };
+            let t = std::time::Instant::now();
             let spots = layout(widest);
+            spots_ms.push(t.elapsed().as_secs_f64() * 1000.0);
             let narrow = layout(placement::TARGET_SPACING);
             let flat = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).hypot(a.2 - b.2);
             let far = |s: &placement::Spots| {
@@ -4218,6 +4472,22 @@ mod tests {
                         String::new()
                     }
                 );
+                // a soloist gets as many up at once as fit 15 apart
+                let line = if count > 0 && spots.spacing < placement::TARGET_SPACING {
+                    let up = placement::fit_at(
+                        center,
+                        &off_camp(&points, camp),
+                        camp,
+                        MIN_CAMP_DISTANCE,
+                        MAX_SPOT_RANGE,
+                        &hostile,
+                        placement::TARGET_SPACING,
+                        &floors_at,
+                    );
+                    format!("{line}; solo {} up at once", up.min(count))
+                } else {
+                    line
+                };
                 if fits_15 && center_ok && in_camp == 0 {
                     at_15.push(line);
                 } else {
@@ -4232,6 +4502,20 @@ mod tests {
             short.len()
         );
         println!("farthest target from its center: {farthest:.1} yalms");
+        // time per leve (build with --release for numbers that mean anything)
+        for (what, ms) in [
+            ("pick_center", &mut center_ms),
+            ("target_spots", &mut spots_ms),
+        ] {
+            ms.sort_by(f64::total_cmp);
+            if let (Some(max), false) = (ms.last(), ms.is_empty()) {
+                println!(
+                    "{what}: median {:.1} ms, max {max:.1} ms over {} leves",
+                    ms[ms.len() / 2],
+                    ms.len()
+                );
+            }
+        }
         println!(
             "for scale, spawn points near a center reached on foot from it: {} of {}",
             calib.1, calib.0
