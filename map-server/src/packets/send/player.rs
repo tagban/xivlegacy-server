@@ -146,11 +146,24 @@ pub fn build_set_grand_company(
     rank_gridania: u8,
     rank_uldah: u8,
 ) -> SubPacket {
+    // Only the current company's rank goes to the client; the others are
+    // sent as 127 (no rank). The client's text macros print the rank of
+    // every company whose value is 1-126 (the Gc?107 lines check all
+    // three), so a player who switched companies and keeps a rank in the
+    // old one would see two titles in a row (#841). The server still keeps
+    // every company's rank; this only changes what the client is told.
+    let shown = |company: u8, rank: u8| {
+        if company == current_allegiance {
+            rank
+        } else {
+            crate::actor::gc::RANK_RECRUIT
+        }
+    };
     let mut data = body(0x28);
     data[0] = current_allegiance;
-    data[1] = rank_limsa;
-    data[2] = rank_gridania;
-    data[3] = rank_uldah;
+    data[1] = shown(crate::actor::gc::GC_MAELSTROM, rank_limsa);
+    data[2] = shown(crate::actor::gc::GC_TWIN_ADDER, rank_gridania);
+    data[3] = shown(crate::actor::gc::GC_IMMORTAL_FLAMES, rank_uldah);
     SubPacket::new(OP_SET_GRAND_COMPANY, actor_id, data)
 }
 
@@ -266,4 +279,21 @@ pub fn build_generic_data(actor_id: u32, params: &[LuaParam]) -> SubPacket {
         let _ = luaparam::write_lua_params(&mut c, params);
     }
     SubPacket::new(OP_GENERIC_DATA, actor_id, data)
+}
+
+#[cfg(test)]
+mod grand_company_tests {
+    use super::build_set_grand_company;
+
+    /// #841: a rank kept in a company the player left must not reach the
+    /// client, or the Gc?107 text macros print two rank titles.
+    #[test]
+    fn only_current_company_rank_is_sent() {
+        let p = build_set_grand_company(1, 1, 11, 11, 127);
+        assert_eq!(&p.data[..4], &[1, 11, 127, 127]);
+        let p = build_set_grand_company(1, 2, 21, 13, 15);
+        assert_eq!(&p.data[..4], &[2, 127, 13, 127]);
+        let p = build_set_grand_company(1, 3, 11, 11, 31);
+        assert_eq!(&p.data[..4], &[3, 127, 127, 31]);
+    }
 }
