@@ -490,6 +490,25 @@ pub fn install_globals(
         globals.set("print", print_fn)?;
     }
 
+    // `logWarning(...)` → tracing::warn, for script faults an operator
+    // should see (a duty wave that spawned nothing, #882).
+    {
+        let warn_fn: Function = lua.create_function(|_, args: MultiValue| {
+            let pieces: Vec<String> = args
+                .into_iter()
+                .map(|v| match v {
+                    Value::String(s) => s.to_str().map(|c| c.to_string()).unwrap_or_default(),
+                    Value::Integer(i) => i.to_string(),
+                    Value::Number(n) => n.to_string(),
+                    other => format!("{other:?}"),
+                })
+                .collect();
+            tracing::warn!(target: "lua", "{}", pieces.join("\t"));
+            Ok(())
+        })?;
+        globals.set("logWarning", warn_fn)?;
+    }
+
     // `bit32` polyfill — Lua 5.2's `bit32` library was removed in
     // 5.3+, but every Meteor/garlemald script that touches bitfield
     // data (`battleutils.lua`, `hiteffect.lua`, `guildleve.lua`,

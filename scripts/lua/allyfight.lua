@@ -50,7 +50,7 @@ end
 
 function allyFight.create(fight, player, area, director)
 	local state = {
-		done = false, startTick = nil, wave = 1, seenFoe = {},
+		done = false, startTick = nil, wave = 1, seenFoe = {}, waveSize = {},
 		allyIds = {}, foeWave = {}, fallen = {}, seenAllies = false,
 	};
 	allyFight.states[player.actorId] = state;
@@ -63,11 +63,21 @@ function allyFight.create(fight, player, area, director)
 		state.allyIds[npc.actorId] = id;
 	end
 	for w, ids in ipairs(fight.waves) do
+		state.waveSize[w] = 0;
 		for _, id in ipairs(ids) do
 			local npc = spawn(area, id, director);
-			-- The first wave stands ready; the others wait their turn.
-			npc:ChangeState(w == 1 and 2 or 0);
-			state.foeWave[npc.actorId] = w;
+			if npc ~= nil then
+				-- The first wave stands ready; the others wait their turn.
+				npc:ChangeState(w == 1 and 2 or 0);
+				state.foeWave[npc.actorId] = w;
+				state.waveSize[w] = state.waveSize[w] + 1;
+			end
+		end
+		if state.waveSize[w] == 0 then
+			-- Never counted down: the duty waits for its time limit rather
+			-- than skipping (or winning) a fight that never spawned.
+			logWarning(string.format("allyFight: wave %d spawned no foes (battle npc ids %s)",
+				w, table.concat(ids, ", ")));
 		end
 	end
 	player:SetMod(modifiersGlobal.MinimumHpLock, 1);
@@ -137,7 +147,7 @@ function allyFight.update(fight, tick, area, onLose)
 	-- A wave is down once each of its foes has been seen and none is left,
 	-- whenever they fell: a waiting wave's foe stands in reach, and one
 	-- killed before its turn must not hold the fight up (#882).
-	local waveDown = #foes == 0;
+	local waveDown = #foes == 0 and (state.waveSize[state.wave] or 0) > 0;
 	for id, w in pairs(state.foeWave) do
 		if w == state.wave and not state.seenFoe[id] then
 			waveDown = false;
