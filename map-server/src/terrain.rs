@@ -2,10 +2,12 @@
 //! time (a port of `tools/terrain/xivterrain.py`; nothing from the client
 //! is stored in the repo). An area's MapLayout file places collision meshes
 //! (PHB files) in the world; floors are the up-facing triangles under a
-//! point. Layout coordinates are server world coordinates.
+//! point. Field layout coordinates are server world coordinates.
 //!
-//! Only field zones are answered (`*Field*`): town and dungeon coordinates
-//! don't line up with their layouts yet (tools/terrain/README.md).
+//! Field zones are answered (`*Field*`), and the dungeons in [`DUNGEONS`]:
+//! each of those lines up with its layout after one constant offset
+//! (server = layout + offset), checked by walking it with tools/nav. Towns
+//! and other dungeons don't line up yet (tools/terrain/README.md).
 //!
 //! The install is found from `XIVLEGACY_CLIENT_DIR`, then `XIV_CLIENT`.
 //! Without one every query answers `None` and callers keep their height.
@@ -121,6 +123,29 @@ pub fn area_name(zone_name: &str) -> Option<String> {
         &reg[..1],
         &zone_name[3..4]
     ))
+}
+
+/// Dungeon zones whose layout lines up after one offset: (server zone name,
+/// layout area, server = layout + offset). From `tools/nav/zones.json`,
+/// where each was checked against the zone's monster spawns and walked
+/// with go.py; these are the dungeons with battle leves (#845).
+const DUNGEONS: &[(&str, &str, [f32; 3])] = &[
+    ("sea0Dungeon01", "sea_s0_dun01", [-1730.0, 4.0, -1599.0]), // 131 Mistbeard Cove
+    ("sea0Dungeon03", "sea_s0_dun03", [1184.0, -19.9, -767.0]), // 132 Cassiopeia Hollow
+    ("fst0Dungeon01", "fst_f0_dun01", [-864.0, -24.0, -2208.0]), // 157 The Mun-Tuy Cellars
+    ("wil0Dungeon02", "wil_w0_dun02", [128.0, 168.0, -1376.0]), // 176 Nanawa Mines
+];
+
+/// The layout area answering for `zone_name` and its offset (server =
+/// layout + offset): a field zone at no offset, or one of [`DUNGEONS`].
+fn area_of(zone_name: &str) -> Option<(String, [f32; 3])> {
+    if let Some(name) = area_name(zone_name) {
+        return Some((name, [0.0; 3]));
+    }
+    DUNGEONS
+        .iter()
+        .find(|(zone, _, _)| *zone == zone_name)
+        .map(|(_, area, off)| (area.to_string(), *off))
 }
 
 /// One MapLayout file: its resource table and its collision placements.
@@ -540,7 +565,7 @@ pub fn floors(zone_name: &str, x: f32, z: f32) -> Floors {
     let Some(t) = terrain() else {
         return Floors::Unknown;
     };
-    let Some(name) = area_name(zone_name) else {
+    let Some((name, [ox, oy, oz])) = area_of(zone_name) else {
         return Floors::Unknown;
     };
     let mut areas = match t.areas.lock() {
@@ -548,7 +573,12 @@ pub fn floors(zone_name: &str, x: f32, z: f32) -> Floors {
         Err(_) => return Floors::Unknown,
     };
     match areas.get(&name) {
-        Some(Slot::Ready(Some(a))) => Floors::Known(a.floors(x, z)),
+        Some(Slot::Ready(Some(a))) => Floors::Known(
+            a.floors(x - ox, z - oz)
+                .into_iter()
+                .map(|y| y + oy)
+                .collect(),
+        ),
         Some(Slot::Ready(None)) | Some(Slot::Loading) => Floors::Unknown,
         None => {
             areas.insert(name.clone(), Slot::Loading);
@@ -573,7 +603,7 @@ pub fn floors(zone_name: &str, x: f32, z: f32) -> Floors {
 /// Whether `zone_name`'s terrain is loading right now (after `preload` or
 /// a first `floors` call), so a caller that can afford to may wait for it.
 pub fn loading(zone_name: &str) -> bool {
-    let (Some(t), Some(name)) = (terrain(), area_name(zone_name)) else {
+    let (Some(t), Some((name, _))) = (terrain(), area_of(zone_name)) else {
         return false;
     };
     t.areas
@@ -591,6 +621,45 @@ mod tests {
         assert_eq!(area_name("fst0Field03").as_deref(), Some("fst_f0_fld03"));
         assert_eq!(area_name("wil0Town01"), None, "towns aren't trusted");
         assert_eq!(area_name(""), None);
+    }
+
+    /// Needs the 1.23b install (`XIV_CLIENT`): spots walked or stood on in
+    /// the client land on a dungeon floor once the offset is applied.
+    #[test]
+    #[ignore]
+    fn dungeon_floors_match_walked_spots() {
+        let spots = [
+            ("sea0Dungeon01", -1694.5, -19.0, -1534.0), // Mistbeard Cove gate
+            ("sea0Dungeon03", 1343.5, -54.38, -870.84), // Cassiopeia gate
+            ("sea0Dungeon03", 1326.7, -79.4, -780.6),   // stood on, 11421
+            ("fst0Dungeon01", -1043.0, -11.8, -2365.0), // Mun-Tuy entrance 1
+        ];
+        for (zone, x, y, z) in spots {
+            let mut f = floors(zone, x, z);
+            for _ in 0..600 {
+                if !loading(zone) {
+                    f = floors(zone, x, z);
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let Floors::Known(f) = f else {
+                panic!("{zone}: no terrain")
+            };
+            let near = f.iter().map(|g| (g - y).abs()).fold(f32::MAX, f32::min);
+            println!("{zone} ({x}, {z}): floors {f:?}, nearest {near:.2} from {y}");
+            assert!(near < 1.5, "{zone} ({x}, {y}, {z}): floors {f:?}");
+        }
+    }
+
+    #[test]
+    fn leve_dungeons_answer_with_their_offset() {
+        let (area, off) = area_of("sea0Dungeon03").unwrap();
+        assert_eq!(area, "sea_s0_dun03");
+        assert_eq!(off, [1184.0, -19.9, -767.0]);
+        assert_eq!(area_of("sea0Field01").unwrap().1, [0.0; 3]);
+        assert_eq!(area_of("wil0Town01"), None, "towns aren't trusted");
+        assert_eq!(area_of("fst0Dungeon03"), None, "only the listed dungeons");
     }
 
     #[test]
