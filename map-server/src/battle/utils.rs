@@ -347,12 +347,13 @@ pub fn player_vit_defense(level: i16) -> f64 {
 
 /// The share of each Defense point a monster's hit loses, by
 /// `d = monster level - player level`. At or below the player: retail
-/// 1.20 tests (0.235 at the same level, 0.0085 less a level below, never
-/// under 0.05). Above: 0.010 more a level (**ours**).
+/// 1.20 tests (0.235 at the same level, 0.0085 less a level below). The
+/// tests stop 10 levels below, so further down it is held at the -10 value,
+/// 0.15 (**ours**). Above: 0.010 more a level (**ours**).
 pub fn monster_hit_defense_share(d: i16) -> f64 {
     let d = f64::from(d);
     if d <= 0.0 {
-        (0.235 + 0.0085 * d).max(0.05)
+        (0.235 + 0.0085 * d).max(0.15)
     } else {
         (0.235 + 0.010 * d).min(1.0)
     }
@@ -1522,7 +1523,7 @@ mod tests {
                 let mut def = def.clone();
                 def.set(Modifier::ArmorDefense, f64::from(d));
                 let mut last = 0.0;
-                for ml in (pl - 15).max(1)..=(pl + 10).min(60) {
+                for ml in 1..=(pl + 10).min(60) {
                     let v = monster_hits(ml, pl, &def, 1.0);
                     // (one HP: the monster stats are whole numbers)
                     assert!(v >= last - 1.0, "P{pl} D{d}: L{ml} {v} < {last}");
@@ -1542,6 +1543,20 @@ mod tests {
             assert!(three > 0.6 * same, "P{pl} -3 {three} vs {same}");
             assert!(ten > 0.2 * same && ten < three, "P{pl} -10 {ten}");
         }
+    }
+
+    /// Below the 1.20 tests' range (10 levels down) the slope is held, so a
+    /// far lower monster still lands a small hit: a level 30 monster on a
+    /// level 50 player in ordinary armor takes 1.5-2.5% of max HP.
+    #[test]
+    fn far_lower_monsters_land_small_hits() {
+        assert_eq!(
+            monster_hit_defense_share(-10),
+            monster_hit_defense_share(-25)
+        );
+        let v = monster_hits(30, 50, &player_mods(50, ordinary_armor(50)), 1.0);
+        let share = v / player_base_hp(50);
+        assert!((0.015..=0.025).contains(&share), "{v} = {share}");
     }
 
     #[test]

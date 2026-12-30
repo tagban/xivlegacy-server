@@ -101,7 +101,7 @@ A monster's physical hit on a player (`monster_hit_on_player`):
 
 ```
 d     = monster level − player level
-k     = 0.235 + 0.0085 × d  (d ≤ 0, never under 0.05)
+k     = 0.235 + 0.0085 × d  (d ≤ 0; held at 0.15 below d = −10)
         0.235 + 0.010 × d   (d > 0, at most 1)
 A     = 0.235 × (ordinaryArmor(monster level) + 0.667 × VIT(monster level))
 hit   = the hit without the monster's VIT-only allowance (below)
@@ -125,6 +125,7 @@ seven classes' starter kits come to 21–28, and the race undergarments add
 |---|---|
 | Damage taken falls linearly with Defense | **retail patch 1.20 community tests** (kanican "stat testing 3", bluegartr "Stats and how they work"; xivl-captures studies `kanican-tables`, `bluegartr-stat-tests`). Not 1.23b: no 1.23b capture shows a player's Defense |
 | `k` = 0.235 at the same level, 0.0085 less a level below | **retail 1.20 tests**: 0.158 per point from a monster 10 below a level 50 conjurer, 0.179 at −7, 0.213 at −4, 0.228 at −1 |
+| `k` held at 0.15 more than 10 levels below | **ours**: the 1.20 tests stop at −10 |
 | `k` rises 0.010 a level above | **ours** (the 1.20 tests show 0.295 at +2 on a steeper raw curve we don't model) |
 | Floor 15% of the hit | **ours**, sized to the 1.20 tests' floor of 35–42 against a +2 monster |
 | `ordinaryArmor` | **ours**, from the item data above |
