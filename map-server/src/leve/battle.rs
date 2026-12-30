@@ -1106,10 +1106,8 @@ pub async fn start(
             (c.base.position_x, c.base.position_y, c.base.position_z)
         }
     };
-    let points = at_camp_height(
-        db.battlenpc_spawn_points(zone_id).await.unwrap_or_default(),
-        camp,
-    );
+    let all_points = db.battlenpc_spawn_points(zone_id).await.unwrap_or_default();
+    let points = at_camp_height(all_points.clone(), camp);
     // Clear of the zone's aggressive open-world monsters (#840): the spawn
     // point nearest the camp that none of them would notice a player at,
     // else clear ground moved off the nearest one.
@@ -1118,8 +1116,13 @@ pub async fn start(
         .await
         .unwrap_or_default();
     let floors_at = zone_floors(world, zone_id).await;
-    let (center, center_from) =
-        placement::pick_center(&points, camp, MIN_CAMP_DISTANCE, &hostile, &floors_at);
+    let (center, center_from) = placement::pick_center(
+        center_points(&all_points, &points, camp, &floors_at),
+        camp,
+        MIN_CAMP_DISTANCE,
+        &hostile,
+        &floors_at,
+    );
     if center_from != placement::CenterFrom::SpawnPoint {
         tracing::info!(
             gl_id,
@@ -2973,6 +2976,25 @@ fn on_ground(
 
 /// The spawn points near the camp's height (`MAX_SPOT_RISE`), or all of
 /// them when too few are (`MIN_LEVEL_SPOTS`).
+/// The spawn points a leve center is picked from. Where the terrain at the
+/// camp is known, every one: [`placement::pick_center`] keeps to points a
+/// player walks to from the camp, on its level first. Only without terrain
+/// does it need [`at_camp_height`], which over a whole zone can leave
+/// nothing near a camp on a rise: the Treespeak gate stands at y 40 over
+/// ground at 19-33, and 12521's center went 295 yalms off (#847).
+fn center_points<'a>(
+    all: &'a [(f32, f32, f32)],
+    level: &'a [(f32, f32, f32)],
+    camp: (f32, f32, f32),
+    floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+) -> &'a [(f32, f32, f32)] {
+    if floors_at(camp.0, camp.2).is_some() {
+        all
+    } else {
+        level
+    }
+}
+
 fn at_camp_height(points: Vec<(f32, f32, f32)>, camp: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
     let level: Vec<(f32, f32, f32)> = points
         .iter()
@@ -3821,6 +3843,21 @@ mod tests {
     }
 
     #[test]
+    fn leve_center_picks_from_every_point_where_terrain_is_known() {
+        // Treespeak (#847): the gate at y 40, the spawn points near it at
+        // y 20-33; the only ones at the gate's height are far off
+        let camp = (-888.0, 40.0, -2192.0);
+        let mut all = vec![(-930.0, 32.0, -2175.0), (-945.0, 20.0, -2174.0)];
+        all.extend((0..6).map(|i| (-1069.0 - i as f32, 43.9, -1960.0)));
+        let level = at_camp_height(all.clone(), camp);
+        assert_eq!(level.len(), 6);
+        let known = |_: f32, _: f32| Some(vec![40.0]);
+        let unknown = |_: f32, _: f32| None;
+        assert_eq!(center_points(&all, &level, camp, &known).len(), 8);
+        assert_eq!(center_points(&all, &level, camp, &unknown).len(), 6);
+    }
+
+    #[test]
     fn leve_spots_keep_everything_when_few_are_level() {
         let camp = (0.0, 0.0, 0.0);
         let points = vec![(10.0, 0.0, 0.0), (20.0, 12.0, 0.0), (30.0, 15.0, 0.0)];
@@ -3997,6 +4034,7 @@ mod tests {
         let mut farthest = 0.0f32;
         let mut calib = (0usize, 0usize);
         let mut cut_off = Vec::new();
+
         let mut camp_calib = (0usize, 0usize);
         for gd in &leves {
             let Ok(Some((zone_id, x, y, z))) = db.aetheryte_spot(gd.aetheryte).await else {
@@ -4015,16 +4053,19 @@ mod tests {
                 crate::terrain::Floors::Known(f) => Some(f),
                 crate::terrain::Floors::Unknown => None,
             };
-            let points = at_camp_height(
-                db.battlenpc_spawn_points(zone_id).await.unwrap_or_default(),
-                camp,
-            );
+            let all_points = db.battlenpc_spawn_points(zone_id).await.unwrap_or_default();
+            let points = at_camp_height(all_points.clone(), camp);
             let hostile = db
                 .battlenpc_hostile_points(zone_id)
                 .await
                 .unwrap_or_default();
-            let (center, from) =
-                placement::pick_center(&points, camp, MIN_CAMP_DISTANCE, &hostile, &floors_at);
+            let (center, from) = placement::pick_center(
+                center_points(&all_points, &points, camp, &floors_at),
+                camp,
+                MIN_CAMP_DISTANCE,
+                &hostile,
+                &floors_at,
+            );
             let aims: Vec<usize> = gd
                 .aim_num
                 .iter()
@@ -4096,7 +4137,8 @@ mod tests {
                     gd.id
                 ));
             }
-            let from_camp = placement::Reach::within(camp, placement::CAMP_WALK_RANGE, &floors_at);
+            let from_camp =
+                placement::Reach::from_camp(camp, placement::CAMP_WALK_RANGE, &floors_at);
             for &p in points
                 .iter()
                 .filter(|p| flat(**p, camp) <= placement::CAMP_WALK_RANGE)
@@ -4109,11 +4151,15 @@ mod tests {
                 }
             }
             if count > 0
-                && flat(center, camp) <= placement::CAMP_WALK_RANGE
-                && !from_camp.reaches(center)
+                && (flat(center, camp) > placement::CAMP_WALK_RANGE || !from_camp.reaches(center))
             {
-                cut_off.push(format!("{} zone {zone_id}: center {center:?}", gd.id));
+                cut_off.push(format!(
+                    "{} zone {zone_id}: center {center:?}, {:.0} yalms from the camp",
+                    gd.id,
+                    flat(center, camp)
+                ));
             }
+
             let reach = placement::Reach::from(center, &floors_at);
             let walk = |to: (f32, f32, f32)| reach.reaches(to);
             // for scale: the spawn points near the center the same walk check reaches
@@ -4213,12 +4259,13 @@ mod tests {
             println!("{line}");
         }
         println!(
-            "\n## Center within {} yalms of the camp but not reached on foot from it",
+            "\n## Center not reached on foot from the camp (or over {} yalms from it)",
             placement::CAMP_WALK_RANGE
         );
         for line in &cut_off {
             println!("{line}");
         }
+
         println!("\n## No camp spot in the data ({})", no_camp.len());
         for line in &no_camp {
             println!("{line}");
