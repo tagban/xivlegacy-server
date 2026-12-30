@@ -9,8 +9,8 @@
 //!   one at a time: [`SIGHT_SPACING`] for aggressive ones, which see a
 //!   player they face from the detection range, and [`TARGET_SPACING`] for
 //!   the rest, which only come at the leve's 12-yalm notice range. When
-//!   there isn't room for all of them, the spacing is the widest of
-//!   [`SPACING_STEPS`] that fits.
+//!   there isn't room for all of them, the spacing is the widest (in
+//!   [`SPACING_STEP`]s) that fits them all.
 //! - Spots stay at least the camp distance from the camp.
 //! - Where no spawn point qualifies, a spot is moved off the nearest one
 //!   onto walkable ground (a floor within [`MAX_GROUND_STEP`] of it).
@@ -33,9 +33,9 @@ pub const TARGET_SPACING: f32 = 15.0;
 /// Aggressive leve targets stand this far apart: past the detection range
 /// they see a player they face from (#840).
 pub const SIGHT_SPACING: f32 = HOSTILE_CLEARANCE + 1.0;
-/// The spacings tried in turn, from the widest asked for down, when not
-/// every target fits; 0 at the end lets targets share spots.
-pub const SPACING_STEPS: [f32; 7] = [SIGHT_SPACING, TARGET_SPACING, 12.0, 9.0, 6.0, 3.0, 0.0];
+/// When not every target fits at the spacing asked for, narrower ones are
+/// tried this much apart, down to 0 (targets share spots).
+pub const SPACING_STEP: f32 = 0.5;
 /// How far a spot may step up or down from where it was moved off.
 pub const MAX_GROUND_STEP: f32 = 6.0;
 /// Searching for a clear spot: rings this far apart, out to this far,
@@ -337,9 +337,8 @@ pub struct Spots {
 /// Spots for `count` targets around `center`: the center, the spawn points
 /// within `max_range` of it and rings of ground a player walks to from it,
 /// keeping the ones clear of `hostile` and at least `min_camp` from the
-/// camp. Nearest the center first, each at least the spacing from the ones
-/// before, trying [`SPACING_STEPS`] from `widest` down until all `count`
-/// fit.
+/// camp. The widest spacing (from `widest` down, in [`SPACING_STEP`]s) at
+/// which `count` of them stand that far apart, nearest the center first.
 #[allow(clippy::too_many_arguments)]
 pub fn target_spots(
     center: P,
@@ -352,6 +351,41 @@ pub fn target_spots(
     widest: f32,
     floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
 ) -> Spots {
+    let pool = spot_pool(
+        center, points, camp, min_camp, max_range, hostile, floors_at,
+    );
+    widest_fit(&pool, count.max(1), widest)
+}
+
+/// How many targets fit around `center` at `spacing` (at least 1), on the
+/// spots [`target_spots`] picks from.
+#[allow(clippy::too_many_arguments)]
+pub fn fit_at(
+    center: P,
+    points: &[P],
+    camp: P,
+    min_camp: f32,
+    max_range: f32,
+    hostile: &[P],
+    spacing: f32,
+    floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+) -> usize {
+    let pool = spot_pool(
+        center, points, camp, min_camp, max_range, hostile, floors_at,
+    );
+    spaced(&pool, &distances(&pool), spacing).len().max(1)
+}
+
+/// The spots targets may stand on, nearest `center` first.
+fn spot_pool(
+    center: P,
+    points: &[P],
+    camp: P,
+    min_camp: f32,
+    max_range: f32,
+    hostile: &[P],
+    floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+) -> Vec<P> {
     let reach = Reach::from(center, floors_at);
     let mut candidates = vec![center];
     candidates.extend(
@@ -393,22 +427,33 @@ pub fn target_spots(
         vec![center]
     };
     pool.sort_by(|a, b| flat(*a, center).total_cmp(&flat(*b, center)));
-    let count = count.max(1);
+    pool
+}
+
+fn distances(pool: &[P]) -> Vec<Vec<f32>> {
+    pool.iter()
+        .map(|a| pool.iter().map(|b| flat(*a, *b)).collect())
+        .collect()
+}
+
+/// The widest spacing from `widest` down at which `count` spots of `pool`
+/// (nearest the center first) stand apart; at 0 they share spots.
+fn widest_fit(pool: &[P], count: usize, widest: f32) -> Spots {
+    let d = distances(pool);
     let mut best = Spots {
         spots: vec![pool[0]],
         spacing: 0.0,
     };
-    for &spacing in SPACING_STEPS.iter().filter(|&&s| s <= widest) {
-        let mut picked: Vec<P> = Vec::new();
-        for &p in &pool {
-            if picked.len() >= count {
-                break;
-            }
-            if picked.iter().all(|q| flat(p, *q) >= spacing) {
-                picked.push(p);
-            }
-        }
+    let steps = (widest / SPACING_STEP).round() as i32;
+    for k in (0..=steps).rev() {
+        let spacing = if k == steps {
+            widest
+        } else {
+            k as f32 * SPACING_STEP
+        };
+        let mut picked = spaced(pool, &d, spacing);
         if picked.len() >= count {
+            picked.truncate(count);
             return Spots {
                 spots: picked,
                 spacing,
@@ -422,6 +467,48 @@ pub fn target_spots(
         }
     }
     best
+}
+
+/// As many spots of `pool` as stand `spacing` apart, in the pool's order
+/// (nearest the center first): the larger of two picks, nearest the center first (compact) and
+/// fewest crowded neighbors first (fits more where spots are tight).
+fn spaced(pool: &[P], d: &[Vec<f32>], spacing: f32) -> Vec<P> {
+    let n = pool.len();
+    let near = |i: usize, j: usize| i != j && d[i][j] < spacing;
+    // nearest the center first (the pool is in that order)
+    let mut first: Vec<usize> = Vec::new();
+    for i in 0..n {
+        if first.iter().all(|&j| !near(i, j)) {
+            first.push(i);
+        }
+    }
+    // fewest neighbors first, ties to the nearer one
+    let mut alive = vec![true; n];
+    let mut degree: Vec<usize> = (0..n)
+        .map(|i| (0..n).filter(|&j| near(i, j)).count())
+        .collect();
+    let mut fewest: Vec<usize> = Vec::new();
+    while let Some(i) = (0..n).filter(|&i| alive[i]).min_by_key(|&i| (degree[i], i)) {
+        fewest.push(i);
+        alive[i] = false;
+        for j in 0..n {
+            if alive[j] && near(i, j) {
+                alive[j] = false;
+                for k in 0..n {
+                    if alive[k] && near(j, k) {
+                        degree[k] -= 1;
+                    }
+                }
+            }
+        }
+    }
+    let mut pick = if fewest.len() > first.len() {
+        fewest
+    } else {
+        first
+    };
+    pick.sort_unstable();
+    pick.into_iter().map(|i| pool[i]).collect()
 }
 
 /// The `k`th hold monster's spot on a ring of `radius` around `center`:
@@ -674,6 +761,54 @@ mod tests {
                 assert!(flat(*a, *b) >= s.spacing);
             }
         }
+    }
+
+    #[test]
+    fn packing_takes_the_widest_spacing_that_fits() {
+        // the center crowds both neighbors: nearest-first fits only it at 9,
+        // the two outer spots stand 10 apart
+        let pool = vec![(0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (-5.0, 0.0, 0.0)];
+        let s = widest_fit(&pool, 2, TARGET_SPACING);
+        assert_eq!(s.spots.len(), 2);
+        assert_eq!(s.spacing, 10.0);
+        assert!(!s.spots.contains(&(0.0, 0.0, 0.0)));
+        // all three only by sharing
+        assert_eq!(widest_fit(&pool, 3, TARGET_SPACING).spacing, 5.0);
+    }
+
+    #[test]
+    fn fit_at_counts_what_stands_apart() {
+        let tight = |x: f32, z: f32| {
+            if (x - 50.0).hypot(z) <= 10.0 {
+                Some(vec![10.0])
+            } else {
+                Some(vec![])
+            }
+        };
+        let center = (50.0, 10.0, 0.0);
+        let n = fit_at(
+            center,
+            &[center],
+            CAMP,
+            30.0,
+            50.0,
+            &[],
+            TARGET_SPACING,
+            &tight,
+        );
+        assert!((1..=2).contains(&n), "{n}");
+        assert!(
+            fit_at(
+                center,
+                &[center],
+                CAMP,
+                30.0,
+                50.0,
+                &[],
+                TARGET_SPACING,
+                &flat_ground
+            ) >= 8
+        );
     }
 
     #[test]
