@@ -76,6 +76,7 @@ for later.
 |---|---|---|---|
 | Level modifier | `dlvl ≥ 0: 0.35 × dlvl + 0.225`, else `0.01 × dlvl + 0.25`; clamped 0–1 | pmeteor | `calculate_dlvl_modifier` |
 | Physical damage taken | `(amount − levelMod × Defense) × (1 − DamageTakenDown / 100)` | pmeteor | `calculate_physical_damage_taken` |
+| A monster's physical hit on a player | `max(0.15 × (hit + A), hit + A − k × (Defense + armor))`, then DamageTakenDown. See [Armor](#armor-863) | retail 1.20 tests for `k` at or below the player; the rest ours | `monster_hit_on_player` |
 | Spell damage taken | `(amount − levelMod × (Defense + 0.67 × VIT + element resistance)) × (1 − DamageTakenDown / 100)` | pmeteor; elemental resistance term ours (#128). After patch 1.19, elements reduce damage taken. Negative resistance adds damage. Monster values: [Monster elements](#monster-elements-333) | `calculate_spell_damage_taken`, `elemental_resistance` |
 | Crit | `amount × clamp(0.04 × dlvl² − 2 × dlvl + 1.20, 1.15, 1.75)` | pmeteor | `calculate_crit_damage` |
 | Block | blocks `0.2% × Block + 0.1% × VIT` of the damage (all of it under Aegis Boon) | pmeteor | `calculate_block_damage` |
@@ -83,6 +84,82 @@ for later.
 | Stoneskin | absorbs up to its remaining pool, which shrinks by what it took | pmeteor | `handle_stoneskin` |
 
 Every amount is clamped to 0–9999.
+
+Only the second row counts armor. Players' hits on monsters, allies' and
+other NPCs' hits, players' hits on each other, and every spell use the
+first and third rows with `Defense` alone, as before #863.
+
+### Armor (#863)
+
+Armor Defense (`gamedata_items_armor.defense`, every equipped piece with a
+value: body armor, shields, belts and the rest) goes into its own modifier,
+`ArmorDefense`. The stat rebuild resets and re-sums it on login, equip,
+unequip and class change. The attributes window's Defense (slot 18) is
+`Defense + ArmorDefense`, which is what a monster's hit is checked against.
+
+A monster's physical hit on a player (`monster_hit_on_player`):
+
+```
+d     = monster level − player level
+k     = 0.235 + 0.0085 × d  (d ≤ 0, never under 0.05)
+        0.235 + 0.010 × d   (d > 0, at most 1)
+A     = 0.235 × (ordinaryArmor(monster level) + 0.667 × VIT(monster level))
+hit   = the hit without the monster's VIT-only allowance (below)
+taken = max(0.15 × (hit + A), hit + A − k × (Defense + ArmorDefense))
+```
+
+For a hit smaller than the monster's normal swing (a piece of a multi-hit,
+a multiplier under 1), `A` and `k × Defense` shrink by the same share. A
+move's multiplier never scales `A`. The result is also never less than the
+same blow from any lower-level monster: far beyond the level's heavy armor,
+the shallower slope below the player would otherwise let a weaker monster
+hit harder.
+
+`ordinaryArmor(L) = 30 + 0.15 × L²`: the median armor Defense in
+`gamedata_items_armor` summed over the six armor slots by item level (51 at
+10, 87 at 20, 148 at 30, 242 at 40, 406 at 50). At level 1 it is 30. The
+seven classes' starter kits come to 21–28, and the race undergarments add
+4, for 25–32.
+
+| Number | Source |
+|---|---|
+| Damage taken falls linearly with Defense | **retail patch 1.20 community tests** (kanican "stat testing 3", bluegartr "Stats and how they work"; xivl-captures studies `kanican-tables`, `bluegartr-stat-tests`). Not 1.23b: no 1.23b capture shows a player's Defense |
+| `k` = 0.235 at the same level, 0.0085 less a level below | **retail 1.20 tests**: 0.158 per point from a monster 10 below a level 50 conjurer, 0.179 at −7, 0.213 at −4, 0.228 at −1 |
+| `k` rises 0.010 a level above | **ours** (the 1.20 tests show 0.295 at +2 on a steeper raw curve we don't model) |
+| Floor 15% of the hit | **ours**, sized to the 1.20 tests' floor of 35–42 against a +2 monster |
+| `ordinaryArmor` | **ours**, from the item data above |
+| A same-level swing takes about 7% of max HP in ordinary armor | **retail 1.23b** (a level 30 monster on a level 27 gladiator: 56–63) |
+
+pmeteor's level modifier reads `dlvl` as defender − attacker, so on a
+monster's hit a stronger monster made the player's Defense count more. The
+1.20 slopes match pmeteor's numbers with `dlvl` = attacker − defender. The
+new path uses the 1.20 slopes. Spells still use the old reading (#865).
+
+Same-level swing, as a share of max HP (`battle_balance_auto_attacks`, all
+seven classes):
+
+| Level | No armor | Cloth (p10) | Ordinary | Heavy (p90) |
+|---|---|---|---|---|
+| 1 | 11–13% | 7–8% | 6–7% | 5–6% |
+| 3 | 12–13% | 6–7% | 6–7% | 5–6% |
+| 5 | 11–12% | 6% | 6–7% | 5% |
+| 10 | 11–12% | 6–8% | 6–7% | 4–6% |
+| 20 | 11% | 7–8% | 7% | 5–6% |
+| 30 | 10–11% | 7–8% | 6–7% | 6–7% |
+| 40 | 10–11% | 8% | 7% | 6–7% |
+| 50 | 11% | 7–8% | 7% | 6% |
+
+A monster below the player's level now hits for less a level, gradually:
+a level 30 player in ordinary armor takes 67 from a level 30 swing, 55 at
+level 27, 47 at 25 and 33 at 20. Before, the reversed level modifier took
+it to 0 by about 5 levels down (level 20 player: 3 at −3, 0 at −5). Above
+the player's level the numbers barely move (level 30: 80 at +3, 89 at +5;
+before 80 and 90).
+
+Before #863, armor didn't count and every player took about 7%. Monster TP
+moves land within about 15% of their old size in ordinary armor (up to 20%
+smaller at levels 10–20, where the dropped VIT allowance is large next to
+HP), and `MONSTER_SKILL_MULTIPLIER` stays 1.8.
 
 ### Auto-attack
 
@@ -110,15 +187,16 @@ Monster fallback stats divide by the same scale, so monster hits don't change.
 
 ### Balance targets (levels 1–20)
 
-`battle_balance_auto_attacks` checks these at levels 1, 5, 10, 15 and 20 for
-all seven classes, with real weapons and no armor:
+`battle_balance_auto_attacks` checks these at levels 1, 3, 5, 10, 15 and 20
+for all seven classes, with real weapons, and monster swings in no armor,
+cloth, ordinary and heavy armor for the level ([Armor](#armor-863)):
 
 | Fight | Target | Now |
 |---|---|---|
 | A player's swing on a same-level monster | 5–15% of its HP | 6–13% (casters 6–7%, LNC and MRD 10–13%) |
-| A monster's swing on a same-level player | 4–10% of the player's HP | 6–7% |
+| A monster's swing on a same-level player in ordinary armor | 5.5–9% of the player's HP | 6–7% (no armor 11–13%, heavy 4–6%) |
 | Level 27 GLA on a level 30 monster | retail 18–23 | 17 |
-| Level 30 monster on a level 27 GLA | retail 56–63 | 64 |
+| Level 30 monster on a level 27 GLA in ordinary armor | retail 56–63 | 63 |
 | A weaponskill or attack spell (`battle_behavior_l20_numbers`) | 4–75% of a same-level monster's HP | 18–65% (PUG's retail 5× multipliers are at the top) |
 
 A monster's TP move takes 17–24% of a same-level player's HP.
@@ -136,9 +214,12 @@ Monsters whose pool and genus rows give no stats get fallback stats
 
 - Melee power `0.07 × player HP at that level + 1.5 + 0.3 × level` is split a
   quarter, a half and a quarter over WeaponDamagePower, STR (÷ 0.85) and
-  Attack, before the 0.4 scale. A same-level swing then takes about 7% of a
-  player's HP. Retail: a level 30 monster took 56–63 off a gladiator with 750
-  HP.
+  Attack, before the 0.4 scale. The `1.5 + 0.3 × level` is what a
+  same-level player's VIT Defense takes off, so a same-level swing takes
+  about 7% of a player's HP. Retail: a level 30 monster took 56–63 off a
+  gladiator with 750 HP. On a player the hit drops that allowance and
+  takes the armor allowance `A` instead ([Armor](#armor-863)). On allies
+  and other NPCs it keeps it.
 - Defense equals the level. With the full level modifier, a level 30 monster
   takes about 30 off a level 27 player's swing. At the same level it takes
   0.225 × level.

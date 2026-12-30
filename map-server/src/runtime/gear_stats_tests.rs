@@ -329,6 +329,8 @@ async fn gear_bonuses_reach_the_character_window_and_leave_on_unequip() {
         {
             bonus[17] += i32::from(w.attack);
         }
+        // The piece's armor Defense shows in the window's Defense (#863).
+        bonus[18] += i32::from(item.armor_defense);
         let mut prim_after = before.params;
         for i in 3..=8 {
             prim_after[i] += bonus[i];
@@ -345,6 +347,23 @@ async fn gear_bonuses_reach_the_character_window_and_leave_on_unequip() {
                 item.name,
                 &after.params[3..],
                 &want[3..]
+            ));
+        }
+        // The window's Defense is what a monster's hit is checked against
+        // (`monster_hit_on_player`), armor counted once.
+        let (combat_def, armor) = {
+            let h = registry.get(1).await.unwrap();
+            let c = h.character.read().await;
+            (
+                c.chara.mods.get(crate::actor::Modifier::Defense)
+                    + c.chara.mods.get(crate::actor::Modifier::ArmorDefense),
+                c.chara.mods.get(crate::actor::Modifier::ArmorDefense),
+            )
+        };
+        if after.params[18] != combat_def.floor() as i32 || armor != f64::from(item.armor_defense) {
+            failures.push(format!(
+                "{} {}: window Defense {}, combat {combat_def}, armor {armor} (item {})",
+                p.id, item.name, after.params[18], item.armor_defense
             ));
         }
         if after.max_hp != before.max_hp + hp || after.max_mp != before.max_mp + mp {

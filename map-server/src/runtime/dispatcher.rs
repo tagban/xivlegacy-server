@@ -800,6 +800,7 @@ async fn resolve_auto_attack(
         has_protect: false,
         has_shell: false,
         has_stoneskin: false,
+        is_player: attacker_handle.is_player(),
     };
     let base = battle_utils::attack_calculate_base_damage(&atk_view_for_base, &mut rng);
     // Extra hits from statuses (Spinning Heel) grow the swing; the
@@ -841,6 +842,7 @@ async fn resolve_auto_attack(
             has_protect: false,
             has_shell: false,
             has_stoneskin: false,
+            is_player: attacker_handle.is_player(),
         };
         let def_view = battle_utils::CombatView {
             actor_id: defender_actor_id,
@@ -852,6 +854,7 @@ async fn resolve_auto_attack(
             has_protect: has_any(&d, &PROTECT_IDS),
             has_shell: has_any(&d, &SHELL_IDS),
             has_stoneskin: has_any(&d, &STONESKIN_IDS),
+            is_player: defender_handle.is_player(),
         };
 
         let direction = crate::status::hooks::hit_direction(
@@ -2789,6 +2792,7 @@ async fn resolve_action(
             has_protect: false,
             has_shell: false,
             has_stoneskin: false,
+            is_player: attacker_handle.is_player(),
         };
         let def_view = battle_utils::CombatView {
             actor_id: target_id,
@@ -2802,6 +2806,7 @@ async fn resolve_action(
             has_protect: has_any(&d_write, &PROTECT_IDS),
             has_shell: has_any(&d_write, &SHELL_IDS),
             has_stoneskin: has_any(&d_write, &STONESKIN_IDS),
+            is_player: defender_handle.is_player(),
         };
 
         // Skill power from seed 291 (`battle_utils::skill_amount`). A row

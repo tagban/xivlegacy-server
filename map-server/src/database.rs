@@ -1243,7 +1243,8 @@ impl Database {
                              e.paramBonusType9,  e.paramBonusValue9,
                              e.paramBonusType10, e.paramBonusValue10,
                              w.damageInterval, w.damageAttributeType1, w.frequency,
-                             w.damagePower,    w.attack,               w.parry
+                             w.damagePower,    w.attack,               w.parry,
+                             ar.defense
                       FROM gamedata_items i
                       LEFT JOIN gamedata_items_equipment      e ON i.catalogID = e.catalogID
                       LEFT JOIN gamedata_items_accessory      a ON i.catalogID = a.catalogID
@@ -1339,6 +1340,14 @@ impl Database {
                                 gear_bonuses: bonuses,
                                 hq_bonuses,
                                 weapon,
+                                // column 39: the armor table's Defense (#863)
+                                armor_defense: r
+                                    .get::<_, Option<i32>>(39)
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or(0)
+                                    .clamp(0, i32::from(u16::MAX))
+                                    as u16,
                                 ..Default::default()
                             },
                         ))
@@ -8442,6 +8451,7 @@ mod monster_element_tests {
             has_protect: false,
             has_shell: false,
             has_stoneskin: false,
+            is_player: false,
         };
         let mut a = CommandResult::for_target(2, 0, 0);
         a.amount = 300;

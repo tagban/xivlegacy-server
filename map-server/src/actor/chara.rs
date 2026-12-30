@@ -38,7 +38,7 @@ const ARCHER_ATTACK_RANGE: f32 = 20.0;
 
 /// Modifiers the player stat rebuild recomputes from scratch (class
 /// baseline, gear, weapon, derivation, food).
-const PLAYER_PIPELINE_MODS: [Modifier; 23] = {
+const PLAYER_PIPELINE_MODS: [Modifier; 24] = {
     use Modifier::*;
     [
         Hp,
@@ -67,6 +67,8 @@ const PLAYER_PIPELINE_MODS: [Modifier; 23] = {
         HitCount,
         Parry,
         WeaponDamagePower,
+        // Summed from the armor worn (#863).
+        ArmorDefense,
     ]
 };
 
@@ -546,6 +548,13 @@ impl Character {
                 self.chara.mods.add_raw(*mod_id, *delta as f64);
                 self.gear_mods.push((*mod_id, *delta as f64));
             }
+            // Armor Defense (#863) goes to its own modifier: only a
+            // monster's hit on a player counts it.
+            if item.armor_defense > 0 {
+                self.chara
+                    .mods
+                    .add(Modifier::ArmorDefense, f64::from(item.armor_defense));
+            }
         }
     }
 
@@ -765,8 +774,13 @@ impl Character {
         p[1] = 1;
         p[2] = 1;
         for (i, slot) in p.iter_mut().enumerate().skip(3) {
-            let v = self.chara.mods.get_raw(i as u32).floor();
-            *slot = v.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+            let mut v = self.chara.mods.get_raw(i as u32);
+            // The window's Defense is what a monster's hit meets: the
+            // armor's on top of Defense (#863).
+            if i as u32 == Modifier::Defense.as_u32() {
+                v += self.chara.mods.get(Modifier::ArmorDefense);
+            }
+            *slot = v.floor().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
         }
         p
     }

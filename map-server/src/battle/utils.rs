@@ -126,6 +126,9 @@ pub struct CombatView<'a> {
     pub has_protect: bool,
     pub has_shell: bool,
     pub has_stoneskin: bool,
+    /// A player character (not a monster, ally or other NPC). A monster's
+    /// physical hit on a player counts the player's armor (#863).
+    pub is_player: bool,
 }
 
 impl CombatView<'_> {
@@ -296,12 +299,140 @@ pub fn calculate_physical_damage_taken(
     defender: &CombatView<'_>,
     action: &mut CommandResult,
 ) {
-    let dlvl = defender.level - attacker.level;
     let dmg_down = 1.0 - defender.get_mod(Modifier::DamageTakenDown) / 100.0;
-    let mitigation = calculate_dlvl_modifier(dlvl) * defender.get_mod(Modifier::Defense);
-    let pre = (action.amount as f64 - mitigation).max(0.0);
+    let pre = if defender.is_player && !attacker.is_player {
+        monster_hit_on_player(attacker, defender, f64::from(action.amount))
+    } else {
+        let dlvl = defender.level - attacker.level;
+        let mitigation = calculate_dlvl_modifier(dlvl) * defender.get_mod(Modifier::Defense);
+        (action.amount as f64 - mitigation).max(0.0)
+    };
     action.amount = clamp_damage(pre);
     action.amount = clamp_damage(action.amount as f64 * dmg_down * damage_dealt_scale(attacker));
+}
+
+// ---------------------------------------------------------------------------
+// A monster's physical hit on a player (#863).
+//
+// Retail patch 1.20 community tests (kanican "stat testing 3", bluegartr
+// "Stats and how they work"; xivl-captures studies kanican-tables and
+// bluegartr-stat-tests): damage taken falls linearly with the player's
+// Defense, `raw - k x (DEF + 0.67 x VIT)`, and the slope k depends on how
+// far the monster is above or below the player: 0.158 per point from a
+// monster 10 below, 0.179 at -7, 0.213 at -4, 0.228 at -1, 0.295 at +2.
+// More Defense stops helping at a floor (35-42 against a +2 monster).
+//
+// Ours: the slope above the player (+0.010 a level; retail's steeper rise
+// comes with a steeper raw curve we don't model), the floor (15% of the
+// hit), and the ordinary armor a monster's hit is sized against.
+// ---------------------------------------------------------------------------
+
+/// Defense of a full set of ordinary armor for a level (**ours**): the
+/// median armor Defense in `gamedata_items_armor` summed over the six
+/// armor slots by item level (51 at 10, 87 at 20, 148 at 30, 242 at 40,
+/// 406 at 50). At level 1 it is 30, what a class's starter kit and the
+/// race undergarments come to (25-32).
+pub fn ordinary_armor(level: i16) -> f64 {
+    let l = f64::from(level.max(1));
+    30.0 + 0.15 * l * l
+}
+
+/// A player's Defense from VIT at a level, with the placeholder stats
+/// (`apply_player_stat_baseline`): VIT `8 + 2 x level`, Defense
+/// `0.667 x VIT`.
+pub fn player_vit_defense(level: i16) -> f64 {
+    let l = f64::from(level.max(1));
+    0.667 * (8.0 + 2.0 * l)
+}
+
+/// The share of each Defense point a monster's hit loses, by
+/// `d = monster level - player level`. At or below the player: retail
+/// 1.20 tests (0.235 at the same level, 0.0085 less a level below, never
+/// under 0.05). Above: 0.010 more a level (**ours**).
+pub fn monster_hit_defense_share(d: i16) -> f64 {
+    let d = f64::from(d);
+    if d <= 0.0 {
+        (0.235 + 0.0085 * d).max(0.05)
+    } else {
+        (0.235 + 0.010 * d).min(1.0)
+    }
+}
+
+/// What a monster's hit is sized against (**ours**): the mitigation a
+/// player of the monster's level in ordinary armor gets from a same-level
+/// hit, so that player takes about 7% of max HP a swing. Never scaled by a
+/// move's multiplier.
+pub fn monster_armor_allowance(monster_level: i16) -> f64 {
+    monster_hit_defense_share(0)
+        * (ordinary_armor(monster_level) + player_vit_defense(monster_level))
+}
+
+/// Floor of a monster's hit on a player, as a share of the hit before
+/// Defense (**ours**, sized to the retail 1.20 floor of 35-42 on a hit
+/// of about 275).
+pub const MONSTER_HIT_FLOOR: f64 = 0.15;
+
+/// A monster's ordinary swing before mitigation, without the random
+/// spread: what [`attack_calculate_base_damage`] centers on.
+fn monster_normal_swing(attacker: &CombatView<'_>) -> f64 {
+    physical_damage_scale(attacker.level.max(1))
+        * (attacker.get_mod(Modifier::WeaponDamagePower)
+            + 0.85 * attacker.get_mod(Modifier::Strength)
+            + attacker.get_mod(Modifier::Attack))
+}
+
+/// A monster's physical hit of `amount` on a player, after the player's
+/// Defense (armor, VIT, buffs):
+/// `max(floor, hit + A - k x Defense)`, `floor = 0.15 x (hit + A)`, where
+/// `hit` is `amount` without the VIT-only allowance of
+/// [`monster_melee_power`] (so a same-level swing's `hit` is 7% of HP).
+/// `A` is [`monster_armor_allowance`] and `k` [`monster_hit_defense_share`].
+/// A hit smaller than the monster's normal swing (a multi-hit's piece, a
+/// multiplier under 1) gets `A` and the Defense term in proportion, so it
+/// isn't inflated on an unarmored player. The result is never less than
+/// the same blow (as a share of HP) from a lower-level monster.
+pub fn monster_hit_on_player(
+    attacker: &CombatView<'_>,
+    defender: &CombatView<'_>,
+    amount: f64,
+) -> f64 {
+    if amount <= 0.0 {
+        return 0.0;
+    }
+    // A monster without melee stats (a script-set hit) is sized against
+    // what its fallback stats would swing for.
+    let swing = match monster_normal_swing(attacker) {
+        s if s > 0.0 => s,
+        _ => monster_melee_power(attacker.level),
+    };
+    // The hit as a multiple of the monster's normal swing (a move's 1.8x,
+    // a multi-hit's piece).
+    let ratio = amount / swing;
+    // Take the VIT-only allowance back out of the monster's stats (it
+    // scaled with the move's multiplier): what's left is the 7%-of-HP hit.
+    let vit_part = monster_melee_vit_allowance(attacker.level).min(swing);
+    let hit = (amount - ratio * vit_part).max(0.0);
+    let share = ratio.min(1.0);
+    let defense = defender.get_mod(Modifier::Defense) + defender.get_mod(Modifier::ArmorDefense);
+    let taken = |level: i16, hit: f64| {
+        let before = hit + share * monster_armor_allowance(level);
+        let k = monster_hit_defense_share(level - defender.level);
+        (before - share * k * defense).max(MONSTER_HIT_FLOOR * before)
+    };
+    // Each Defense point counts for less against a lower monster (the
+    // retail slope), so with far more Defense than the level's heavy armor
+    // a lower monster could out-hit a higher one. It never does: the hit is
+    // at least what the same blow from each lower level would be.
+    let mut best = taken(attacker.level, hit);
+    let per_hp = if attacker.level >= 1 {
+        hit / player_base_hp(attacker.level).max(1.0)
+    } else {
+        0.0
+    };
+    for level in 1..attacker.level {
+        best = best.max(taken(level, per_hp * player_base_hp(level)));
+    }
+    best
 }
 
 pub fn calculate_spell_damage_taken(
@@ -1037,9 +1168,18 @@ pub fn monster_base_hp(level: i16) -> u32 {
 /// Defense: about 7% of that player's HP (retail: a level 30 monster hit a
 /// level 27 gladiator with 750 HP for 56-63), plus what the player's own
 /// Defense takes off at the same level.
+///
+/// The `1.5 + 0.3 x level` part ([`monster_melee_vit_allowance`]) is that
+/// Defense: what VIT alone takes off at the same level. A hit on a player
+/// swaps it for [`monster_armor_allowance`] (#863); hits on allies and
+/// other NPCs keep it.
 pub fn monster_melee_power(level: i16) -> f64 {
-    let l = f64::from(level.max(1));
-    0.07 * player_base_hp(level) + 1.5 + 0.3 * l
+    0.07 * player_base_hp(level) + monster_melee_vit_allowance(level)
+}
+
+/// The VIT-only allowance in [`monster_melee_power`].
+pub fn monster_melee_vit_allowance(level: i16) -> f64 {
+    1.5 + 0.3 * f64::from(level.max(1))
 }
 
 /// Fallback melee stats for a monster with none of its own: WeaponDamagePower,
@@ -1263,6 +1403,7 @@ mod tests {
             has_protect: false,
             has_shell: false,
             has_stoneskin: false,
+            is_player: false,
         }
     }
 
@@ -1317,6 +1458,221 @@ mod tests {
         handle_stoneskin(&mut mods, &mut action);
         assert_eq!(action.amount, 0);
         assert_eq!(mods.get(Modifier::Stoneskin), 150.0);
+    }
+
+    // ----- A monster's hit on a player (#863) -----------------------------
+
+    fn monster_mods(level: i16) -> ModifierMap {
+        let mut m = zero_mods();
+        for (k, v) in monster_melee_stats(level) {
+            m.set(k, v);
+        }
+        m
+    }
+
+    fn player_mods(level: i16, armor: f64) -> ModifierMap {
+        let mut m = zero_mods();
+        m.set(Modifier::Defense, player_vit_defense(level));
+        m.set(Modifier::ArmorDefense, armor);
+        m
+    }
+
+    /// The monster's hit of `mult` times its normal swing on the player.
+    fn monster_hits(ml: i16, pl: i16, defense: &ModifierMap, mult: f64) -> f64 {
+        let atk_mods = monster_mods(ml);
+        let atk = stub_view(ml, 1000, &atk_mods, 0x4000_0001);
+        let mut def = stub_view(pl, 1000, defense, 1);
+        def.is_player = true;
+        monster_hit_on_player(&atk, &def, mult * monster_normal_swing(&atk))
+    }
+
+    /// Today's formula, for the pairs that keep it.
+    fn old_taken(amount: f64, atk_level: i16, def_level: i16, defense: f64) -> f64 {
+        (amount - calculate_dlvl_modifier(def_level - atk_level) * defense).max(0.0)
+    }
+
+    #[test]
+    fn monster_hit_on_player_sizes() {
+        let hp = |l| player_base_hp(l);
+        for l in [1i16, 3, 5, 10, 20, 30, 40, 50] {
+            let at = |armor: f64| monster_hits(l, l, &player_mods(l, armor), 1.0) / hp(l);
+            let (none, ord) = (at(0.0), at(ordinary_armor(l)));
+            // ordinary armor for the level: about 7% of max HP a swing
+            assert!((0.06..=0.08).contains(&ord), "L{l} ordinary {ord}");
+            // no armor takes more, more armor less, never 0
+            assert!(none > ord + 0.02, "L{l} none {none} ord {ord}");
+            assert!(at(2.0 * ordinary_armor(l)) < ord, "L{l} heavy");
+            assert!(at(5000.0) > 0.0, "L{l} floor");
+        }
+        // the retail 1.23b case: a level 30 monster on a level 27 gladiator
+        // in ordinary armor, swings 56-63 and moves about 1.8x a swing
+        let gla = player_mods(27, ordinary_armor(27));
+        let swing = monster_hits(30, 27, &gla, 1.0);
+        let mv = monster_hits(30, 27, &gla, MONSTER_SKILL_MULTIPLIER);
+        // (today 68; ours 63-68 by how much VIT the class has)
+        assert!((52.0..=70.0).contains(&swing), "{swing}");
+        assert!((1.6..=2.0).contains(&(mv / swing)), "{mv} / {swing}");
+    }
+
+    #[test]
+    fn monster_hit_never_shrinks_as_the_monster_levels_up() {
+        for pl in (10i16..=50).step_by(5) {
+            for d in (0..=1000).step_by(25) {
+                let def = player_mods(pl, 0.0);
+                let mut def = def.clone();
+                def.set(Modifier::ArmorDefense, f64::from(d));
+                let mut last = 0.0;
+                for ml in (pl - 15).max(1)..=(pl + 10).min(60) {
+                    let v = monster_hits(ml, pl, &def, 1.0);
+                    // (one HP: the monster stats are whole numbers)
+                    assert!(v >= last - 1.0, "P{pl} D{d}: L{ml} {v} < {last}");
+                    last = v;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn monster_hits_fall_off_gradually_below_the_player() {
+        for pl in [20i16, 30, 40, 50] {
+            let def = player_mods(pl, ordinary_armor(pl));
+            let same = monster_hits(pl, pl, &def, 1.0);
+            let three = monster_hits(pl - 3, pl, &def, 1.0);
+            let ten = monster_hits(pl - 10, pl, &def, 1.0);
+            assert!(three > 0.6 * same, "P{pl} -3 {three} vs {same}");
+            assert!(ten > 0.2 * same && ten < three, "P{pl} -10 {ten}");
+        }
+    }
+
+    #[test]
+    fn monster_moves_stay_near_todays_size_in_ordinary_armor() {
+        for l in [10i16, 20, 30, 40, 50] {
+            let def = player_mods(l, ordinary_armor(l));
+            for mult in [MONSTER_SKILL_MULTIPLIER, 2.5, 4.0] {
+                let new = monster_hits(l, l, &def, mult);
+                let atk_mods = monster_mods(l);
+                let atk = stub_view(l, 1000, &atk_mods, 0x4000_0001);
+                let today = old_taken(
+                    mult * monster_normal_swing(&atk),
+                    l,
+                    l,
+                    player_vit_defense(l),
+                );
+                let r = new / today;
+                // A big move no longer multiplies the VIT-only allowance
+                // (1.5 + 0.3 x level), which is large next to the HP up to
+                // about level 20.
+                let lo = if l <= 20 { 0.8 } else { 0.85 };
+                assert!(
+                    (lo..=1.1).contains(&r),
+                    "L{l} x{mult}: {new} vs today {today}"
+                );
+            }
+        }
+    }
+
+    /// The job quest bosses (#249) and Whm0j6's elementals were tuned in
+    /// client runs, at the quest's level, before armor counted. In ordinary
+    /// armor for that level their swings and moves stay within a tenth of
+    /// what the tuning saw, so the fights stay winnable; heavy armor
+    /// doesn't make them trivial, and no armor doesn't make them a wall.
+    #[test]
+    fn quest_bosses_hit_about_as_hard_as_when_they_were_tuned() {
+        // (group, level, pool combatDmgMult) from server_battlenpc_groups /
+        // _pools; the server's quest floor (35%) applies to the multiplier.
+        const BOSSES: [(&str, i16, f64); 10] = [
+            ("war0j6_curious_gorge", 50, 0.25),
+            ("mnk0j6_widargelt", 50, 0.25),
+            ("whm0j4_bandit", 36, 1.0),
+            ("whm0j6_wind_elemental", 45, 0.4),
+            ("whm0j6_earth_elemental", 45, 0.4),
+            ("pld0j5_jenlyns", 45, 0.25),
+            ("pld0j5_sultansworn_elite", 41, 0.25),
+            ("brd0j4_ixali_limbcutter", 42, 1.0),
+            ("brd0j6_ixali_cloudwalker", 46, 1.0),
+            ("drg0j6_drake", 46, 1.0),
+        ];
+        let floor = crate::gameplay::QUEST_DAMAGE_FLOOR_DEFAULT as f64 / 100.0;
+        for (name, l, mult) in BOSSES {
+            let m = mult.max(floor);
+            let atk_mods = monster_mods(l);
+            let atk = stub_view(l, 1000, &atk_mods, 0x4000_0001);
+            for (what, x) in [("swing", 1.0), ("move", MONSTER_SKILL_MULTIPLIER)] {
+                let amount = x * monster_normal_swing(&atk);
+                let today = m * old_taken(amount, l, l, player_vit_defense(l));
+                let at = |armor: f64| m * monster_hits(l, l, &player_mods(l, armor), x);
+                let (cl, hv) = (0.85 * ordinary_armor(l), 1.3 * ordinary_armor(l));
+                let ord = at(ordinary_armor(l)) / today;
+                assert!(
+                    (0.88..=1.1).contains(&ord),
+                    "{name} {what}: ordinary x{ord:.2} of tuned"
+                );
+                assert!(
+                    at(hv) / today >= 0.7,
+                    "{name} {what}: heavy x{:.2}",
+                    at(hv) / today
+                );
+                assert!(
+                    at(cl) / today <= 1.25,
+                    "{name} {what}: cloth x{:.2}",
+                    at(cl) / today
+                );
+                assert!(
+                    at(0.0) / today <= 1.8,
+                    "{name} {what}: no armor x{:.2}",
+                    at(0.0) / today
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_hit_is_not_inflated_on_an_unarmored_player() {
+        for l in [5i16, 20, 40] {
+            let def = player_mods(l, 0.0);
+            let full = monster_hits(l, l, &def, 1.0);
+            let half = monster_hits(l, l, &def, 0.5);
+            assert!((half - 0.5 * full).abs() <= 1.0, "L{l}: {half} vs {full}");
+        }
+    }
+
+    #[test]
+    fn armor_counts_only_on_a_monsters_physical_hit_on_a_player() {
+        let mut armored = zero_mods();
+        armored.set(Modifier::Defense, 40.0);
+        armored.set(Modifier::ArmorDefense, 300.0);
+        let plain = zero_mods();
+        let mut bare = zero_mods();
+        bare.set(Modifier::Defense, 40.0);
+        let hit = |atk_player: bool, def_player: bool, def: &ModifierMap, spell: bool| {
+            let mut atk = stub_view(30, 1000, &plain, 1);
+            atk.is_player = atk_player;
+            let mut d = stub_view(30, 1000, def, 2);
+            d.is_player = def_player;
+            let mut a = CommandResult::for_target(2, 0, 0);
+            a.amount = 200;
+            if spell {
+                calculate_spell_damage_taken(&atk, &d, &mut a);
+            } else {
+                calculate_physical_damage_taken(&atk, &d, &mut a);
+            }
+            a.amount
+        };
+        // player on monster, ally on monster, player on player: today's numbers, armor ignored
+        for (ap, dp) in [(true, false), (false, false), (true, true)] {
+            assert_eq!(hit(ap, dp, &armored, false), hit(ap, dp, &bare, false));
+            assert_eq!(
+                f64::from(hit(ap, dp, &bare, false)),
+                old_taken(200.0, 30, 30, 40.0).floor()
+            );
+        }
+        // spells keep today's numbers on a player too
+        assert_eq!(
+            hit(false, true, &armored, true),
+            hit(false, true, &bare, true)
+        );
+        // a monster's swing on a player counts it
+        assert!(hit(false, true, &armored, false) < hit(false, true, &bare, false));
     }
 
     #[test]
