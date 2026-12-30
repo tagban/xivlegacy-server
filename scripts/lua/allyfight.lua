@@ -50,7 +50,7 @@ end
 
 function allyFight.create(fight, player, area, director)
 	local state = {
-		done = false, startTick = nil, wave = 1, seenWave = false,
+		done = false, startTick = nil, wave = 1, seenFoe = {},
 		allyIds = {}, foeWave = {}, fallen = {}, seenAllies = false,
 	};
 	allyFight.states[player.actorId] = state;
@@ -122,18 +122,30 @@ function allyFight.update(fight, tick, area, onLose)
 		return;
 	end
 
-	-- This wave's foes still up (the roster only holds the living).
+	-- This wave's foes still up (the roster only holds the living). Every
+	-- foe is remembered once it has been in the roster, which lags the
+	-- spawns by a tick or two.
 	local foes = {};
 	for _, m in ipairs(area:GetMonsters()) do
-		if m and state.foeWave[m.actorId] == state.wave then
-			table.insert(foes, m);
+		if m and state.foeWave[m.actorId] ~= nil then
+			state.seenFoe[m.actorId] = true;
+			if state.foeWave[m.actorId] == state.wave then
+				table.insert(foes, m);
+			end
 		end
 	end
-	-- The roster lags the spawns by a tick or two.
-	if #foes > 0 then state.seenWave = true end
+	-- A wave is down once each of its foes has been seen and none is left,
+	-- whenever they fell: a waiting wave's foe stands in reach, and one
+	-- killed before its turn must not hold the fight up (#882).
+	local waveDown = #foes == 0;
+	for id, w in pairs(state.foeWave) do
+		if w == state.wave and not state.seenFoe[id] then
+			waveDown = false;
+		end
+	end
 
 	-- A wave down: the next one joins, or the fight is won.
-	if state.seenWave and #foes == 0 then
+	if waveDown then
 		if state.wave >= #fight.waves then
 			state.done = true;
 			owner:ChangeState(0);
@@ -142,7 +154,6 @@ function allyFight.update(fight, tick, area, onLose)
 			return;
 		end
 		state.wave = state.wave + 1;
-		state.seenWave = false;
 		return;
 	end
 
