@@ -43,6 +43,7 @@ use crate::world_manager::WorldManager;
 
 mod errand;
 pub mod journal;
+mod placement;
 pub use errand::{is_crate, on_crate};
 
 const WORLD_MASTER: u32 = 0x5FF8_0001;
@@ -82,8 +83,6 @@ const MIN_LEVEL_SPOTS: usize = 6;
 /// out, so every target stands where the player fights. With few spawn
 /// points near a camp the targets share spots instead (#441).
 const MAX_SPOT_RANGE: f32 = 50.0;
-/// Most ground spots a leve keeps.
-const MAX_SPOTS: usize = 24;
 /// Party members this close to the leader (yalms) join the leve they
 /// start at the camp.
 const PARTY_JOIN_RANGE: f32 = 50.0;
@@ -477,6 +476,9 @@ struct Leve {
     /// staged leve's next group.
     camp: (f32, f32, f32),
     points: Vec<(f32, f32, f32)>,
+    /// Spawn points of the zone's aggressive open-world monsters: leve
+    /// spots keep out of their detection range (#840).
+    hostile: Vec<(f32, f32, f32)>,
     /// Members who dropped off (left the zone, logged out); they rejoin
     /// when they are back in the zone and still in the party.
     dropped: Vec<u32>,
@@ -1094,15 +1096,35 @@ pub async fn start(
         db.battlenpc_spawn_points(zone_id).await.unwrap_or_default(),
         camp,
     );
-    let dist =
-        |a: (f32, f32, f32), b: (f32, f32, f32)| ((a.0 - b.0).powi(2) + (a.2 - b.2).powi(2)).sqrt();
-    let center = points
-        .iter()
-        .copied()
-        .filter(|p| dist(*p, camp) >= MIN_CAMP_DISTANCE)
-        .min_by(|a, b| dist(*a, camp).total_cmp(&dist(*b, camp)))
-        .unwrap_or((camp.0 + MIN_CAMP_DISTANCE, camp.1, camp.2));
-    let spots = ground_spots(&off_camp(&points, camp), center);
+    // Clear of the zone's aggressive open-world monsters (#840): the spawn
+    // point nearest the camp that none of them would notice a player at,
+    // else clear ground moved off the nearest one.
+    let hostile = db
+        .battlenpc_hostile_points(zone_id)
+        .await
+        .unwrap_or_default();
+    let floors_at = zone_floors(world, zone_id).await;
+    let (center, center_from) =
+        placement::pick_center(&points, camp, MIN_CAMP_DISTANCE, &hostile, &floors_at);
+    if center_from != placement::CenterFrom::SpawnPoint {
+        tracing::info!(
+            gl_id,
+            zone = zone_id,
+            ?center,
+            ?center_from,
+            "guildleve: no spawn point clear of aggressive monsters for the center"
+        );
+    }
+    let spots = leve_spots(
+        gl_id,
+        center,
+        &points,
+        camp,
+        &hostile,
+        MAX_UP,
+        placement::TARGET_SPACING,
+        &floors_at,
+    );
 
     let field = match field_harvest_type(&gd) {
         Some(harvest_type) => {
@@ -1247,6 +1269,7 @@ pub async fn start(
         reveal_on_hit: gd.plate_id == PLATE_VERACITY,
         camp,
         points: points.clone(),
+        hostile,
         dropped: Vec::new(),
         back_since: HashMap::new(),
         tutorial: TUTORIALS.contains(&gl_id),
@@ -1454,6 +1477,26 @@ pub async fn start(
             }
         }
     }
+    // one spot each, spaced so they can be pulled one at a time (#836):
+    // past sight range when any of them is aggressive (#840)
+    let mut widest = placement::TARGET_SPACING;
+    for &(class_id, _, _) in &wave {
+        if db.monster_class_aggressive(class_id).await.unwrap_or(false) {
+            widest = placement::SIGHT_SPACING;
+            break;
+        }
+    }
+    leve.spots = leve_spots(
+        leve.guildleve_id,
+        center,
+        &leve.points,
+        leve.camp,
+        &leve.hostile,
+        wave.len(),
+        widest,
+        &floors_at,
+    );
+    leve.next_spot = 0;
     for (class_id, objective, hides) in wave {
         if let Some(actor_id) =
             spawn_one(&mut leve, class_id, None, None, registry, world, db, lua).await
@@ -1658,13 +1701,8 @@ async fn hold_tick(
         let (waves, join) = hold_step(leve.hold_waves, alive, now_ms, people, &hold.waves);
         leve.hold_waves = waves;
         if let Some(w) = join {
-            let angle = leve.next_spot as f32 * 2.4;
+            let at = placement::ring_spot(leve.marker, HOLD_RING, leve.next_spot, &leve.hostile);
             leve.next_spot += 1;
-            let at = (
-                leve.marker.0 + HOLD_RING * angle.sin(),
-                leve.marker.1,
-                leve.marker.2 + HOLD_RING * angle.cos(),
-            );
             let class_id = leve.hold_classes[w];
             if let Some(actor_id) = spawn_one(
                 &mut leve,
@@ -2656,8 +2694,44 @@ async fn next_stage(
         return;
     };
     let points = off_camp(&leve.points, leve.camp);
-    let center = next_stage_center(&points, leve.camp, leve.marker);
-    leve.spots = ground_spots(&points, center);
+    let floors_at = zone_floors(world, leve.zone_id).await;
+    let clear_points: Vec<(f32, f32, f32)> = points
+        .iter()
+        .copied()
+        .filter(|p| placement::clear(*p, &leve.hostile))
+        .collect();
+    let mut center = next_stage_center(&clear_points, leve.camp, leve.marker);
+    if !placement::clear(center, &leve.hostile) {
+        let near = next_stage_center(&points, leve.camp, leve.marker);
+        center = placement::clear_spot_near(
+            near,
+            leve.camp,
+            MIN_CAMP_DISTANCE,
+            &leve.hostile,
+            &floors_at,
+        )
+        .unwrap_or(near);
+    }
+    let count = (leve.aim[next].max(0) as usize).min(MAX_UP);
+    let widest = if db
+        .monster_class_aggressive(leve.classes[next])
+        .await
+        .unwrap_or(false)
+    {
+        placement::SIGHT_SPACING
+    } else {
+        placement::TARGET_SPACING
+    };
+    leve.spots = leve_spots(
+        leve.guildleve_id,
+        center,
+        &leve.points,
+        leve.camp,
+        &leve.hostile,
+        count,
+        widest,
+        &floors_at,
+    );
     leve.next_spot = 0;
     leve.marker = center;
     let mut new = Vec::new();
@@ -2759,24 +2833,61 @@ fn off_camp(points: &[(f32, f32, f32)], camp: (f32, f32, f32)) -> Vec<(f32, f32,
         .collect()
 }
 
-/// A leve's ground spots: the spawn points nearest `center`, up to
-/// [`MAX_SPOTS`], within [`MAX_SPOT_RANGE`] of it (always at least the
-/// nearest one; the center itself when there are no points).
-fn ground_spots(points: &[(f32, f32, f32)], center: (f32, f32, f32)) -> Vec<(f32, f32, f32)> {
-    let d = |a: &(f32, f32, f32)| ((a.0 - center.0).powi(2) + (a.2 - center.2).powi(2)).sqrt();
-    let mut spots = points.to_vec();
-    spots.sort_by(|a, b| d(a).total_cmp(&d(b)));
-    spots.truncate(MAX_SPOTS);
-    let near = spots
-        .iter()
-        .filter(|p| d(p) <= MAX_SPOT_RANGE)
-        .count()
-        .max(1);
-    spots.truncate(near);
-    if spots.is_empty() {
-        spots.push(center);
+/// The zone's floor heights at (x, z) for placing leve spots, `None`
+/// where the terrain is unknown; waits for the terrain to load.
+async fn zone_floors(
+    world: &WorldManager,
+    zone_id: u32,
+) -> impl Fn(f32, f32) -> Option<Vec<f32>> + use<> {
+    let name = match world.zone(zone_id).await {
+        Some(zone) => Some(zone.read().await.core.zone_name.clone()),
+        None => None,
+    };
+    if let Some(name) = &name {
+        await_terrain(name).await;
     }
-    spots
+    move |x, z| match crate::terrain::floors(name.as_deref()?, x, z) {
+        crate::terrain::Floors::Known(f) => Some(f),
+        crate::terrain::Floors::Unknown => None,
+    }
+}
+
+/// Spots for `count` targets around `center` (see [`placement`]), logging
+/// when they couldn't all stand `widest` apart: [`placement::SIGHT_SPACING`]
+/// for aggressive targets, [`placement::TARGET_SPACING`] for the rest.
+#[allow(clippy::too_many_arguments)]
+fn leve_spots(
+    gl_id: u32,
+    center: (f32, f32, f32),
+    points: &[(f32, f32, f32)],
+    camp: (f32, f32, f32),
+    hostile: &[(f32, f32, f32)],
+    count: usize,
+    widest: f32,
+    floors_at: &impl Fn(f32, f32) -> Option<Vec<f32>>,
+) -> Vec<(f32, f32, f32)> {
+    let s = placement::target_spots(
+        center,
+        &off_camp(points, camp),
+        camp,
+        MIN_CAMP_DISTANCE,
+        MAX_SPOT_RANGE,
+        hostile,
+        count,
+        widest,
+        floors_at,
+    );
+    if s.spacing < widest || s.spots.len() < count {
+        tracing::info!(
+            gl_id,
+            count,
+            spots = s.spots.len(),
+            spacing = s.spacing,
+            wanted = widest,
+            "guildleve: targets couldn't all stand apart; using the widest spacing that fits"
+        );
+    }
+    s.spots
 }
 
 /// A target's spread (`dx`, `dz`) from its spot at (`x`, `z`), turned to
@@ -2794,10 +2905,11 @@ fn away_from_camp(spot: (f32, f32), spread: (f32, f32), camp: (f32, f32, f32)) -
     }
 }
 
-/// How far (yalms) the `n`th target stands from its spot: 2 on the first
-/// pass over the `len` spots, 3 more on each pass after.
+/// How far (yalms) the `n`th target stands from its spot: on it on the
+/// first pass over the `len` spots (they are spaced already, #836), 3 more
+/// on each pass after, when targets come back and share spots.
 fn spot_spread(n: usize, len: usize) -> f32 {
-    2.0 + 3.0 * (n / len.max(1)) as f32
+    3.0 * (n / len.max(1)) as f32
 }
 
 /// Start loading the zone's terrain if it isn't loaded and wait for it,
@@ -3714,7 +3826,19 @@ mod tests {
             vec![(-1026.0, 22.0, -1744.0), (-1010.0, 22.0, -1730.0)]
         );
         let center = (-1026.0, 22.0, -1744.0);
-        assert!(ground_spots(&kept, center).iter().all(|p| {
+        let s = placement::target_spots(
+            center,
+            &kept,
+            camp,
+            MIN_CAMP_DISTANCE,
+            MAX_SPOT_RANGE,
+            &[],
+            8,
+            placement::TARGET_SPACING,
+            &|_, _| None,
+        );
+        assert_eq!(s.spots.len(), 8);
+        assert!(s.spots.iter().all(|p| {
             ((p.0 - camp.0).powi(2) + (p.2 - camp.2).powi(2)).sqrt() >= MIN_CAMP_DISTANCE
         }));
     }
@@ -3732,18 +3856,38 @@ mod tests {
             (338.0, 5.5, -509.0),
             (260.0, 3.5, -380.0),
         ];
-        assert_eq!(
-            ground_spots(&points, center),
-            vec![
-                (322.0, 5.3, -508.0),
-                (338.0, 5.5, -509.0),
-                (346.0, 5.0, -512.0)
-            ],
+        let camp = (290.0, 5.0, -540.0);
+        let s = placement::target_spots(
+            center,
+            &points,
+            camp,
+            MIN_CAMP_DISTANCE,
+            MAX_SPOT_RANGE,
+            &[],
+            8,
+            placement::TARGET_SPACING,
+            &|_, _| None,
         );
-        // Nothing in range: the nearest one still serves.
-        let far = vec![(500.0, 4.0, -500.0), (400.0, 4.0, -500.0)];
-        assert_eq!(ground_spots(&far, center), vec![(400.0, 4.0, -500.0)]);
-        assert_eq!(ground_spots(&[], center), vec![center]);
+        assert_eq!(s.spots.len(), 8);
+        let d = |p: &(f32, f32, f32)| ((p.0 - center.0).powi(2) + (p.2 - center.2).powi(2)).sqrt();
+        assert!(
+            s.spots.iter().all(|p| d(p) <= MAX_SPOT_RANGE),
+            "{:?}",
+            s.spots
+        );
+        // Nothing around: the center still serves.
+        let s = placement::target_spots(
+            center,
+            &[],
+            camp,
+            MIN_CAMP_DISTANCE,
+            MAX_SPOT_RANGE,
+            &[],
+            3,
+            placement::TARGET_SPACING,
+            &|_, _| Some(vec![]),
+        );
+        assert_eq!(s.spots, vec![center]);
     }
 
     #[test]
@@ -3798,13 +3942,278 @@ mod tests {
         );
     }
 
+    /// Every battle leve against the placement rules (#836, #840): its
+    /// center clear of aggressive open-world spawns, its first group 15
+    /// yalms apart. Prints the leves that can't meet them. Needs the
+    /// client install for terrain (`XIV_CLIENT`) and a test database:
+    /// `cargo test -p map-server --lib -- --ignored leve_placement_report --nocapture`
+    #[tokio::test]
+    #[ignore = "a report over the game data; needs XIV_CLIENT"]
+    async fn leve_placement_report() {
+        let db = Database::open(common::test_db::fresh().await.expect("test db"))
+            .await
+            .expect("db");
+        let zones: HashMap<u32, String> = db
+            .load_zones("127.0.0.1", 1989)
+            .await
+            .expect("zones")
+            .into_iter()
+            .map(|z| (z.id, z.zone_name))
+            .collect();
+        let mut leves: Vec<GuildleveGamedata> = db
+            .get_guildleve_gamedata()
+            .await
+            .expect("leves")
+            .into_values()
+            .filter(|g| g.class_type == 1 && field_harvest_type(g).is_none())
+            .collect();
+        leves.sort_by_key(|g| g.id);
+        let (mut ok, mut short, mut at_15, mut grew, mut unwalked, mut no_camp) = (
+            0,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut farthest = 0.0f32;
+        let mut calib = (0usize, 0usize);
+        let mut cut_off = Vec::new();
+        let mut camp_calib = (0usize, 0usize);
+        for gd in &leves {
+            let Ok(Some((zone_id, x, y, z))) = db.aetheryte_spot(gd.aetheryte).await else {
+                no_camp.push(format!(
+                    "{} zone {} L{} aetheryte {}",
+                    gd.id, gd.zone_id, gd.level, gd.aetheryte
+                ));
+                continue;
+            };
+            let camp = (x, y, z);
+            let name = zones.get(&zone_id).cloned();
+            if let Some(n) = &name {
+                await_terrain(n).await;
+            }
+            let floors_at = |x: f32, z: f32| match crate::terrain::floors(name.as_deref()?, x, z) {
+                crate::terrain::Floors::Known(f) => Some(f),
+                crate::terrain::Floors::Unknown => None,
+            };
+            let points = at_camp_height(
+                db.battlenpc_spawn_points(zone_id).await.unwrap_or_default(),
+                camp,
+            );
+            let hostile = db
+                .battlenpc_hostile_points(zone_id)
+                .await
+                .unwrap_or_default();
+            let (center, from) =
+                placement::pick_center(&points, camp, MIN_CAMP_DISTANCE, &hostile, &floors_at);
+            let aims: Vec<usize> = gd
+                .aim_num
+                .iter()
+                .map(|&a| (a.max(0) as usize).min(MAX_UP))
+                .collect();
+            let decoys = gd
+                .mobs
+                .iter()
+                .enumerate()
+                .filter(|&(j, &m)| m != 0 && gd.aim_num[j] <= 0 && !gd.mobs[..j].contains(&m))
+                .count();
+            let count = if gd.plate_id == PLATE_SURVIVE {
+                0
+            } else if gd.plate_id == PLATE_CHASE {
+                aims.iter().copied().max().unwrap_or(0)
+            } else {
+                let per = if gd.plate_id == PLATE_DISGUISED { 2 } else { 1 };
+                aims.iter().sum::<usize>() * per + EXTRAS * decoys
+            };
+            // aggressive when any target or decoy class is
+            let mut aggressive = false;
+            for k in 0..4 {
+                let m = if gd.aim_num[k] > 0 {
+                    target_of(gd, k)
+                } else {
+                    gd.mobs[k]
+                };
+                if m == 0 {
+                    continue;
+                }
+                if let Ok(Some(c)) = db.monster_class_for_name(m).await
+                    && db.monster_class_aggressive(c).await.unwrap_or(false)
+                {
+                    aggressive = true;
+                }
+            }
+            let widest = if aggressive {
+                placement::SIGHT_SPACING
+            } else {
+                placement::TARGET_SPACING
+            };
+            let layout = |widest: f32| {
+                placement::target_spots(
+                    center,
+                    &off_camp(&points, camp),
+                    camp,
+                    MIN_CAMP_DISTANCE,
+                    MAX_SPOT_RANGE,
+                    &hostile,
+                    count,
+                    widest,
+                    &floors_at,
+                )
+            };
+            let spots = layout(widest);
+            let narrow = layout(placement::TARGET_SPACING);
+            let flat = |a: (f32, f32, f32), b: (f32, f32, f32)| (a.0 - b.0).hypot(a.2 - b.2);
+            let far = |s: &placement::Spots| {
+                s.spots
+                    .iter()
+                    .map(|&p| flat(p, center))
+                    .fold(0.0f32, f32::max)
+            };
+            let (far_w, far_n) = (far(&spots), far(&narrow));
+            farthest = farthest.max(far_w);
+            if count > 0 && far_w - far_n >= 10.0 {
+                grew.push(format!(
+                    "{} zone {zone_id}: farthest target {far_n:.0} -> {far_w:.0} yalms from the center",
+                    gd.id
+                ));
+            }
+            let from_camp = placement::Reach::within(camp, placement::CAMP_WALK_RANGE, &floors_at);
+            for &p in points
+                .iter()
+                .filter(|p| flat(**p, camp) <= placement::CAMP_WALK_RANGE)
+            {
+                if floors_at(p.0, p.2).is_some() {
+                    camp_calib.0 += 1;
+                    if from_camp.reaches(p) {
+                        camp_calib.1 += 1;
+                    }
+                }
+            }
+            if count > 0
+                && flat(center, camp) <= placement::CAMP_WALK_RANGE
+                && !from_camp.reaches(center)
+            {
+                cut_off.push(format!("{} zone {zone_id}: center {center:?}", gd.id));
+            }
+            let reach = placement::Reach::from(center, &floors_at);
+            let walk = |to: (f32, f32, f32)| reach.reaches(to);
+            // for scale: the spawn points near the center the same walk check reaches
+            for &p in points
+                .iter()
+                .filter(|p| flat(**p, center) <= MAX_SPOT_RANGE && flat(**p, center) > 1.0)
+            {
+                if floors_at(p.0, p.2).is_some() {
+                    calib.0 += 1;
+                    if reach.reaches(p) {
+                        calib.1 += 1;
+                    }
+                }
+            }
+            let in_camp = spots
+                .spots
+                .iter()
+                .filter(|&&p| flat(p, camp) < MIN_CAMP_DISTANCE)
+                .count();
+            // spawn points are ground monsters walk already: only the new spots
+            let no_walk = spots
+                .spots
+                .iter()
+                .filter(|&&p| !points.contains(&p) && !walk(p))
+                .count();
+            if count > 0 && no_walk > 0 {
+                unwalked.push(format!(
+                    "{} zone {zone_id}: {no_walk} of {} targets (not spawn points) not reached on foot from the center",
+                    gd.id,
+                    spots.spots.len()
+                ));
+            }
+            let terrain = if floors_at(center.0, center.2).is_some() {
+                ""
+            } else {
+                " (no terrain)"
+            };
+            let fits = count == 0 || (spots.spacing >= widest && spots.spots.len() >= count);
+            let fits_15 = count == 0
+                || (spots.spacing >= placement::TARGET_SPACING && spots.spots.len() >= count);
+            let center_ok = from != placement::CenterFrom::Blocked;
+            if center_ok && fits && in_camp == 0 {
+                ok += 1;
+            } else {
+                let line = format!(
+                    "{} zone {zone_id} plate {} L{}{}: center {from:?}, {count} targets at {} yalms ({} spots){}{terrain}",
+                    gd.id,
+                    gd.plate_id,
+                    gd.level,
+                    if aggressive { " aggressive" } else { "" },
+                    spots.spacing,
+                    spots.spots.len(),
+                    if in_camp > 0 {
+                        format!(", {in_camp} in camp")
+                    } else {
+                        String::new()
+                    }
+                );
+                if fits_15 && center_ok && in_camp == 0 {
+                    at_15.push(line);
+                } else {
+                    short.push(line);
+                }
+            }
+        }
+        println!(
+            "{ok} of {} battle leves with a camp meet the placement rules; {} more fall back to 15 yalms; {} can't meet 15",
+            leves.len() - no_camp.len(),
+            at_15.len(),
+            short.len()
+        );
+        println!("farthest target from its center: {farthest:.1} yalms");
+        println!(
+            "for scale, spawn points near a center reached on foot from it: {} of {}",
+            calib.1, calib.0
+        );
+        println!(
+            "for scale, spawn points within {} of a camp reached on foot from it: {} of {}",
+            placement::CAMP_WALK_RANGE,
+            camp_calib.1,
+            camp_calib.0
+        );
+        println!("\n## Can't meet 15 yalms or a clear center");
+        for line in &short {
+            println!("{line}");
+        }
+        println!("\n## Aggressive, fall back to 15 yalms");
+        for line in &at_15 {
+            println!("{line}");
+        }
+        println!("\n## Farthest target grew 10+ yalms with the wider spacing");
+        for line in &grew {
+            println!("{line}");
+        }
+        println!("\n## Targets not reached on foot from the center");
+        for line in &unwalked {
+            println!("{line}");
+        }
+        println!(
+            "\n## Center within {} yalms of the camp but not reached on foot from it",
+            placement::CAMP_WALK_RANGE
+        );
+        for line in &cut_off {
+            println!("{line}");
+        }
+        println!("\n## No camp spot in the data ({})", no_camp.len());
+        for line in &no_camp {
+            println!("{line}");
+        }
+    }
+
     #[test]
     fn shared_spots_spread_wider_each_pass() {
-        assert_eq!(spot_spread(0, 3), 2.0);
-        assert_eq!(spot_spread(2, 3), 2.0);
-        assert_eq!(spot_spread(3, 3), 5.0);
-        assert_eq!(spot_spread(6, 3), 8.0);
-        assert_eq!(spot_spread(5, 24), 2.0);
+        assert_eq!(spot_spread(0, 3), 0.0);
+        assert_eq!(spot_spread(2, 3), 0.0);
+        assert_eq!(spot_spread(3, 3), 3.0);
+        assert_eq!(spot_spread(6, 3), 6.0);
+        assert_eq!(spot_spread(5, 24), 0.0);
     }
 
     #[test]
