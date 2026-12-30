@@ -567,6 +567,48 @@ impl Database {
             .context("leve data query")
     }
 
+    /// Whether a monster class spawned for a leve is aggressive: the pool
+    /// `gm_spawn_insert` gives it (the first for the class) has an aggro
+    /// type other than 0. Aggressive leve targets stand farther apart (#840).
+    pub async fn monster_class_aggressive(&self, actor_class_id: u32) -> Result<bool> {
+        self.conn
+            .call_db(move |c| {
+                c.query_row(
+                    "SELECT aggroType FROM server_battlenpc_pools WHERE actorClassId = ?1 LIMIT 1",
+                    [actor_class_id],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()
+            })
+            .await
+            .map(|a| a.is_some_and(|a| a != 0))
+            .context("leve data query")
+    }
+
+    /// Spawn points of the zone's aggressive open-world monsters: an
+    /// aggro type other than 0, not allied, not a GM or leve spawn, and not
+    /// in a private area. Battle leves keep their spots out of these
+    /// monsters' detection range (#840).
+    pub async fn battlenpc_hostile_points(&self, zone_id: u32) -> Result<Vec<(f32, f32, f32)>> {
+        self.conn
+            .call_db(move |c| {
+                let mut stmt = c.prepare(
+                    r"SELECT s.positionX, s.positionY, s.positionZ
+                      FROM server_battlenpc_spawn_locations s
+                      JOIN server_battlenpc_groups g ON g.groupId = s.groupId
+                      JOIN server_battlenpc_pools p ON p.poolId = g.poolId
+                      WHERE g.zoneId = ?1 AND p.aggroType <> 0 AND g.allegiance <> 1
+                        AND g.scriptName <> 'gm_spawn' AND g.privateAreaName = ''",
+                )?;
+                let rows = stmt
+                    .query_map([zone_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<common::sql::Result<_>>()?;
+                Ok(rows)
+            })
+            .await
+            .context("leve data query")
+    }
+
     pub async fn battlenpc_spawn_points(&self, zone_id: u32) -> Result<Vec<(f32, f32, f32)>> {
         self.conn
             .call_db(move |c| {
