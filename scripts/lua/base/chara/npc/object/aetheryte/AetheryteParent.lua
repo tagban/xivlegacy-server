@@ -95,7 +95,8 @@ end
 function doGuildleveMenu(player, aetheryte)
 
 	local glId, difficulty = player:GetGuildleve();
-	local choice = callClientFunction(player, "eventGLPlay", glId, true, 1, 500, 400, guardian, 8, difficulty, 2);
+	-- no leve link and no guardian aspect: the server runs neither (#853)
+	local choice = callClientFunction(player, "eventGLPlay", glId, false, 0, 0, 0, 0, 0, difficulty, 2);
 
 	--Abandon
 	if (choice == 6) then
@@ -151,10 +152,12 @@ function doNormalMenu(player, aetheryte)
 			callClientFunction(player, "eventAetheryteParentDesion", aetheryteId);
 		--View Faction Standings
 		elseif (choice == -3) then
+			-- the number in parentheses is the player's credit total (#853)
+			local credits = { player:GetFactionCredits() };
 			player:SendGameMessage(player, aetheryte, 124, 0x20);
-			player:SendGameMessage(player, aetheryte, 125, 0x20, 1, 15);
-			player:SendGameMessage(player, aetheryte, 126, 0x20, 2, 10);
-			player:SendGameMessage(player, aetheryte, 127, 0x20, 3, 5);
+			player:SendGameMessage(player, aetheryte, 125, 0x20, 1, credits[1]);
+			player:SendGameMessage(player, aetheryte, 126, 0x20, 2, credits[2]);
+			player:SendGameMessage(player, aetheryte, 127, 0x20, 3, credits[3]);
 		--Teleport to Gate
 		elseif (choice > 0) then
 			destination = aetheryteTeleportPositions[activeChildNodes[choice]];
@@ -196,7 +199,7 @@ function doLevequestInit(player, aetheryte)
 			player:SendGameMessage(worldMaster, 50014, 0x20); --"Please select a difficulty level. This may be lowered later."
 			difficulty = callClientFunction(player, "eventGLDifficulty", glId);			
 			if (difficulty == nil) then goto SELECT_DETAIL; end			
-			confirmResult = callClientFunction(player, "eventGLStart", glId, difficulty, 1, guildleveData.favorCount, 20, 0, 0, 0, 0);
+			confirmResult = callClientFunction(player, "eventGLStart", glId, difficulty, guildleveData.sponsorFaction, AREA_STANDING, guildleveData.sponsorCredits, 0, 0, 0, 0);
 			if (confirmResult == nil) then goto SELECT_DIFFICULTY; else
 				-- the server spawns the leve director, the start texts and
 				-- the targets (map-server/src/leve/battle.rs)

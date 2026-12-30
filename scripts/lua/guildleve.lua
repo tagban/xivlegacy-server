@@ -4,6 +4,12 @@ Guildleve constants and functions
 
 --]]
 
+-- The Commence window's "Area Faction Standing" (eventGLStart's 4th
+-- argument), a rank the client prints as 1st, 2nd, 3rd (0 shows "0st").
+-- The server keeps no standings: one faction sponsors all of a region's
+-- leves (leve/faction.rs), so the faction a leve credits is first there.
+AREA_STANDING = 1;
+
 --Helper functions
 
 function glBorderIconIDToAnimID(iconId)
