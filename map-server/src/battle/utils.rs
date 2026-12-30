@@ -436,22 +436,70 @@ pub fn monster_hit_on_player(
     best
 }
 
+/// Floor of a monster's spell on a player, as a share of the spell before
+/// mitigation (**ours**, the same as [`MONSTER_HIT_FLOOR`]).
+pub const MONSTER_SPELL_FLOOR: f64 = 0.15;
+
+/// A monster's magic damage of `amount` on a player (#865), after
+/// `defense` (Defense + 0.67 x VIT + the element's resistance; armor never
+/// counts: no 1.20 test measured armor against magic, so leaving it out is
+/// **ours**): `max(0.15 x amount, amount - k x defense)`, with `k` the same
+/// level-gap share as a melee hit ([`monster_hit_defense_share`]; using the
+/// 1.20 physical slopes for magic is **ours**). Today's level modifier read
+/// the gap backwards, so a caster a few levels below did nothing.
+///
+/// Never less than the same spell from a lower-level caster: with a big
+/// resistance, a lower caster's shallower slope could otherwise out-hit a
+/// higher one.
+pub fn monster_spell_on_player(
+    caster_level: i16,
+    player_level: i16,
+    amount: f64,
+    defense: f64,
+) -> f64 {
+    if amount <= 0.0 {
+        return 0.0;
+    }
+    let taken = |level: i16, amount: f64| {
+        let k = monster_hit_defense_share(level - player_level);
+        (amount - k * defense).max(MONSTER_SPELL_FLOOR * amount)
+    };
+    // A lower caster's version of the spell, scaled by the slowest-growing
+    // spell curve (`4 x level + 20`, the potency spells'). Every monster
+    // spell grows at least that fast with level (the swing-based moves
+    // faster), so this never shrinks as the caster levels up.
+    let per_base = amount / skill_level_base(caster_level);
+    let mut best = taken(caster_level, amount);
+    for level in 1..caster_level {
+        best = best.max(taken(level, per_base * skill_level_base(level)));
+    }
+    best
+}
+
 pub fn calculate_spell_damage_taken(
     attacker: &CombatView<'_>,
     defender: &CombatView<'_>,
     action: &mut CommandResult,
 ) {
-    let dlvl = defender.level - attacker.level;
     let dmg_down = 1.0 - defender.get_mod(Modifier::DamageTakenDown) / 100.0;
     // An element's resistance is magic defense against that element
     // (Protect II adds 6.67 per point of potency to all six), mitigated
-    // like Defense. Negative resistance adds damage.
+    // like Defense. Negative resistance adds damage. Armor never counts.
     let resistance = elemental_resistance(defender, action.action_property);
-    let mitigation = calculate_dlvl_modifier(dlvl)
-        * (defender.get_mod(Modifier::Defense)
-            + 0.67 * defender.get_mod(Modifier::Vitality)
-            + resistance);
-    let pre = (action.amount as f64 - mitigation).max(0.0);
+    let defense = defender.get_mod(Modifier::Defense)
+        + 0.67 * defender.get_mod(Modifier::Vitality)
+        + resistance;
+    let pre = if defender.is_player && !attacker.is_player {
+        monster_spell_on_player(
+            attacker.level,
+            defender.level,
+            f64::from(action.amount),
+            defense,
+        )
+    } else {
+        let dlvl = defender.level - attacker.level;
+        (action.amount as f64 - calculate_dlvl_modifier(dlvl) * defense).max(0.0)
+    };
     action.amount = clamp_damage(pre);
     action.amount = clamp_damage(action.amount as f64 * dmg_down * damage_dealt_scale(attacker));
 }
@@ -1638,6 +1686,198 @@ mod tests {
                     at(0.0) / today
                 );
             }
+        }
+    }
+
+    // ----- A monster's spell on a player (#865) ----------------------------
+
+    /// A level `pl` player's spell mitigation stats, plus `fire` fire
+    /// resistance and `armor` armor.
+    fn player_spell_mods(pl: i16, fire: f64, armor: f64) -> ModifierMap {
+        let mut m = player_mods(pl, armor);
+        m.set(Modifier::Vitality, f64::from(8 + 2 * pl));
+        m.set(Modifier::FireResistance, fire);
+        m
+    }
+
+    /// A fire spell of `amount` from a level `ml` caster to a level `pl`
+    /// target, through `calculate_spell_damage_taken`.
+    fn spell_taken(
+        ml: i16,
+        atk_player: bool,
+        def: &ModifierMap,
+        pl: i16,
+        def_player: bool,
+        amount: u16,
+    ) -> u16 {
+        let atk_mods = monster_mods(ml);
+        let mut atk = stub_view(ml, 1000, &atk_mods, 0x4000_0001);
+        atk.is_player = atk_player;
+        let mut d = stub_view(pl, 1000, def, 1);
+        d.is_player = def_player;
+        let mut a = CommandResult::for_target(1, 0, 0);
+        a.amount = amount;
+        a.action_property = ActionProperty::Fire;
+        calculate_spell_damage_taken(&atk, &d, &mut a);
+        a.amount
+    }
+
+    /// Today's spell formula, for comparison.
+    fn old_spell(amount: f64, ml: i16, pl: i16, defense: f64) -> f64 {
+        (amount - calculate_dlvl_modifier(pl - ml) * defense).max(0.0)
+    }
+
+    /// The monster magic moves: 1.8x / 2.5x a swing, the 5x / 7.5x / 10x
+    /// Memento Moogle, and the potency breaths (1300, 1350; no stat).
+    fn monster_spell_amounts(ml: i16) -> Vec<(&'static str, f64)> {
+        let swing = monster_melee_power(ml);
+        let mut v: Vec<(&str, f64)> = [
+            ("x1.8", 1.8),
+            ("x2.5", 2.5),
+            ("x5", 5.0),
+            ("x7.5", 7.5),
+            ("x10", 10.0),
+        ]
+        .into_iter()
+        .map(|(n, m)| (n, m * swing))
+        .collect();
+        v.push(("breath 1300", 1.3 * skill_level_base(ml)));
+        v.push(("breath 1350", 1.35 * skill_level_base(ml)));
+        v
+    }
+
+    #[test]
+    fn monster_spells_at_the_same_level_land_where_they_did() {
+        for l in (10i16..=50).step_by(10) {
+            let def = player_spell_mods(l, 0.0, 0.0);
+            let t = player_vit_defense(l) + 0.67 * f64::from(8 + 2 * l);
+            for (name, amount) in monster_spell_amounts(l) {
+                let new = f64::from(spell_taken(l, false, &def, l, true, amount as u16));
+                let old = old_spell(f64::from(amount as u16), l, l, t).floor();
+                assert!(
+                    (new - old).abs() <= (0.02 * old).max(1.0),
+                    "L{l} {name}: {new} vs today {old}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn monster_spells_never_shrink_as_the_caster_levels_up() {
+        for pl in (5i16..=50).step_by(5) {
+            for res in (0..=1000).step_by(25) {
+                let t = player_vit_defense(pl) + 0.67 * f64::from(8 + 2 * pl) + f64::from(res);
+                // 0.0 stands for a potency breath (1350, no stat)
+                for mult in [1.8, 2.5, 5.0, 0.0] {
+                    let mut last = 0.0;
+                    for ml in 1..=(pl + 10).min(60) {
+                        let amount = if mult > 0.0 {
+                            mult * monster_melee_power(ml)
+                        } else {
+                            1.35 * skill_level_base(ml)
+                        };
+                        let v = monster_spell_on_player(ml, pl, amount, t);
+                        assert!(
+                            v >= last - 1e-6,
+                            "P{pl} res {res} x{mult}: L{ml} {v} < {last}"
+                        );
+                        last = v;
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn monster_spells_fall_off_gradually_below_the_player() {
+        for pl in [20i16, 30, 50] {
+            let t = player_vit_defense(pl) + 0.67 * f64::from(8 + 2 * pl);
+            let at = |ml: i16| monster_spell_on_player(ml, pl, 1.8 * monster_melee_power(ml), t);
+            let (same, five, ten) = (at(pl), at(pl - 5), at(pl - 10));
+            assert!(
+                five > 0.6 * same && five < same,
+                "P{pl} -5 {five} vs {same}"
+            );
+            assert!(ten > 0.2 * same && ten < five, "P{pl} -10 {ten}");
+        }
+    }
+
+    #[test]
+    fn resistance_and_protect_still_matter_on_monster_spells() {
+        let l = 30;
+        let amount = (1.8 * monster_melee_power(l)) as u16;
+        let base = spell_taken(l, false, &player_spell_mods(l, 0.0, 0.0), l, true, amount);
+        let resist = spell_taken(l, false, &player_spell_mods(l, 100.0, 0.0), l, true, amount);
+        let weak = spell_taken(
+            l,
+            false,
+            &player_spell_mods(l, -100.0, 0.0),
+            l,
+            true,
+            amount,
+        );
+        let mut protect = player_spell_mods(l, 0.0, 0.0);
+        protect.add(Modifier::Defense, 100.0);
+        let protected = spell_taken(l, false, &protect, l, true, amount);
+        assert!(
+            resist < base && protected < base && weak > base,
+            "{resist} {protected} {base} {weak}"
+        );
+        // a huge resistance stops at the 15% floor, not 0
+        let wall = spell_taken(
+            l,
+            false,
+            &player_spell_mods(l, 5000.0, 0.0),
+            l,
+            true,
+            amount,
+        );
+        assert_eq!(wall, (MONSTER_SPELL_FLOOR * f64::from(amount)) as u16);
+    }
+
+    #[test]
+    fn only_monster_spells_on_players_change_and_armor_never_counts() {
+        let def = player_spell_mods(30, 20.0, 0.0);
+        let armored = player_spell_mods(30, 20.0, 400.0);
+        let t = player_vit_defense(30) + 0.67 * 68.0 + 20.0;
+        for ml in [20i16, 27, 30, 33] {
+            // armor doesn't change a spell, on any pair
+            for (ap, dp) in [(false, true), (true, false), (false, false), (true, true)] {
+                assert_eq!(
+                    spell_taken(ml, ap, &def, 30, dp, 300),
+                    spell_taken(ml, ap, &armored, 30, dp, 300)
+                );
+            }
+            // players' spells, allies and NPCs against each other: today's numbers
+            for (ap, dp) in [(true, false), (false, false), (true, true)] {
+                assert_eq!(
+                    f64::from(spell_taken(ml, ap, &def, 30, dp, 300)),
+                    old_spell(300.0, ml, 30, t).floor()
+                );
+            }
+        }
+    }
+
+    /// The quest bosses' magic moves (Updraft for Brd0j4/0j6's Ixali; the
+    /// Drg0j6 drake's Burning Cyclone, Levinshower and Flames of Defiance,
+    /// all 1.8x; Whm0j6's elementals have only physical moves) at the
+    /// quest's level stay within a tenth of today.
+    #[test]
+    fn quest_boss_magic_moves_stay_near_today() {
+        for (name, l) in [
+            ("brd0j4_ixali_limbcutter", 42i16),
+            ("brd0j6_ixali_cloudwalker", 46),
+            ("drg0j6_drake", 46),
+        ] {
+            let def = player_spell_mods(l, 0.0, ordinary_armor(l));
+            let t = player_vit_defense(l) + 0.67 * f64::from(8 + 2 * l);
+            let amount = (1.8 * monster_melee_power(l)) as u16;
+            let new = f64::from(spell_taken(l, false, &def, l, true, amount));
+            let old = old_spell(f64::from(amount), l, l, t).floor();
+            assert!(
+                (new / old - 1.0).abs() <= 0.1,
+                "{name}: {new} vs today {old}"
+            );
         }
     }
 
