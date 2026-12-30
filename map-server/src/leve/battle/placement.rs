@@ -196,6 +196,37 @@ impl Reach {
     /// Whether a player reaches `p` on foot: a reached cell next to it
     /// whose ground is within [`WALK_RISE`] of `p`'s height. True when the
     /// terrain is unknown.
+    /// Every point the flood reached, with its floor height; nothing when
+    /// the terrain is unknown.
+    pub fn ground(&self) -> impl Iterator<Item = P> + '_ {
+        self.cells.iter().map(|(&c, &y)| {
+            let (x, z) = self.at(c);
+            (x, y, z)
+        })
+    }
+
+    /// How many reached points stand within `r` of `p` (flat), on its
+    /// floor (within [`WALK_RISE`] of its height).
+    pub fn around(&self, p: P, r: f32) -> usize {
+        let (ci, cj) = (
+            ((p.0 - self.origin.0) / WALK_STEP).round() as i32,
+            ((p.2 - self.origin.1) / WALK_STEP).round() as i32,
+        );
+        let n = (r / WALK_STEP).ceil() as i32;
+        let mut count = 0;
+        for i in ci - n..=ci + n {
+            for j in cj - n..=cj + n {
+                if let Some(&y) = self.cells.get(&(i, j)) {
+                    let (x, z) = self.at((i, j));
+                    if (x - p.0).hypot(z - p.2) <= r && (y - p.1).abs() <= WALK_RISE {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        count
+    }
+
     pub fn reaches(&self, p: P) -> bool {
         if !self.known {
             return true;
@@ -290,10 +321,11 @@ pub fn pick_center(
         .copied()
         .filter(|p| flat(*p, camp) >= min_camp)
         .collect();
+    // (the flood's grid is square: it reaches farther on the diagonals)
     let walked: Vec<P> = all_off
         .iter()
         .copied()
-        .filter(|p| from_camp.reaches(*p))
+        .filter(|p| flat(*p, camp) <= CAMP_WALK_RANGE && from_camp.reaches(*p))
         .collect();
     let level: Vec<P> = walked
         .iter()
@@ -315,6 +347,11 @@ pub fn pick_center(
             return (p, CenterFrom::Moved);
         }
     }
+    // no spawn point a player walks to: clear ground they do, about as
+    // far out as a camp's nearest spawn points, on the camp's level (#850)
+    if let Some(p) = open_ground(&from_camp, camp, min_camp, hostile) {
+        return (p, CenterFrom::Moved);
+    }
     let base =
         all_off
             .iter()
@@ -325,6 +362,33 @@ pub fn pick_center(
         Some(p) => (p, CenterFrom::Moved),
         None => (base, CenterFrom::Blocked),
     }
+}
+
+/// A leve center on ground walked to from a camp with no spawn point near:
+/// how far out it goes from the camp (yalms, flat), past `min_camp`.
+pub const OPEN_GROUND_OUT: f32 = 15.0;
+
+/// Ground `from_camp` reaches, clear of `hostile`, about
+/// [`OPEN_GROUND_OUT`] past `min_camp` from the camp: on the camp's level
+/// ([`CAMP_LEVEL`]) if there is any, with the most walked ground around it
+/// (room for the targets), ties to the nearer.
+fn open_ground(from_camp: &Reach, camp: P, min_camp: f32, hostile: &[P]) -> Option<P> {
+    let want = min_camp + OPEN_GROUND_OUT;
+    let near: Vec<P> = from_camp
+        .ground()
+        .filter(|p| (flat(*p, camp) - want).abs() <= OPEN_GROUND_OUT && clear(*p, hostile))
+        .collect();
+    let room = |p: &P| from_camp.around(*p, 15.0);
+    let level: Vec<P> = near
+        .iter()
+        .copied()
+        .filter(|p| (p.1 - camp.1).abs() <= CAMP_LEVEL)
+        .collect();
+    let set = if level.is_empty() { near } else { level };
+    set.into_iter()
+        .map(|p| (room(&p), -(flat(p, camp) - want).abs(), p))
+        .max_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)))
+        .map(|(_, _, p)| p)
 }
 
 /// Where `count` targets stand around `center`, and the spacing they got.
@@ -595,9 +659,11 @@ mod tests {
         let (c, from) = pick_center(&[cave, orobon], CAMP, 30.0, &[orobon], &ramp);
         assert_eq!(from, CenterFrom::Moved, "{c:?}");
         assert!((c.1 - 10.0).abs() <= CAMP_LEVEL, "{c:?}");
-        // nothing else: the cave still serves
-        let (c, _) = pick_center(&[cave], CAMP, 30.0, &[], &floors);
-        assert_eq!(c, cave);
+        // nothing else walked to: ground on the camp's level, not the cave
+        // with no way down (#850)
+        let (c, from) = pick_center(&[cave], CAMP, 30.0, &[], &floors);
+        assert_eq!(from, CenterFrom::Moved);
+        assert_eq!(c.1, 10.0, "{c:?}");
     }
 
     #[test]
@@ -684,6 +750,23 @@ mod tests {
         let (c, from) = pick_center(&points, CAMP, 30.0, &hostile, &flat_ground);
         assert_eq!(from, CenterFrom::SpawnPoint);
         assert_eq!(c, (0.0, 10.0, 80.0));
+    }
+
+    #[test]
+    fn a_camp_without_spawn_points_near_gets_open_ground() {
+        // the only spawn point is 600 yalms off: the center goes on ground
+        // walked to from the camp instead, clear of the aggressive monster
+        let points = vec![(600.0, 10.0, 0.0)];
+        let hostile = vec![(0.0, 10.0, 45.0)];
+        let (c, from) = pick_center(&points, CAMP, 30.0, &hostile, &flat_ground);
+        assert_eq!(from, CenterFrom::Moved);
+        let d = flat(c, CAMP);
+        assert!((30.0..=60.0).contains(&d), "{c:?} {d}");
+        assert!(clear(c, &hostile));
+        assert_eq!(c.1, 10.0);
+        // unknown terrain: the old fallback
+        let (c, _) = pick_center(&points, CAMP, 30.0, &[], &no_terrain);
+        assert_eq!(c, (600.0, 10.0, 0.0));
     }
 
     #[test]
