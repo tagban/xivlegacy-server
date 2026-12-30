@@ -3457,6 +3457,25 @@ pub async fn lower_difficulty(
     true
 }
 
+/// [`lower_difficulty`] built straight on the heap, for the Lua command
+/// dispatchers. A `Box::pin(..)` written in their match arm still builds
+/// the future in the arm's frame first (debug builds), and that frame is
+/// reserved for every poll of the whole match: over a 2 MB stack on Linux
+/// (#856 CI). Not async and never inlined, so the future's size stays here.
+#[inline(never)]
+pub fn lower_difficulty_boxed<'a>(
+    player_id: u32,
+    difficulty: u8,
+    registry: &'a ActorRegistry,
+    world: &'a WorldManager,
+    db: &'a Database,
+    lua: Option<&'a Arc<LuaEngine>>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+    Box::pin(lower_difficulty(
+        player_id, difficulty, registry, world, db, lua,
+    ))
+}
+
 /// Give up the running leve. The one running it ends it for everyone; a
 /// party member on it just leaves it.
 pub async fn abandon(

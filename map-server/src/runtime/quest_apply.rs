@@ -727,10 +727,9 @@ pub async fn apply_runtime_lua_command(
             player_id,
             difficulty,
         } => {
-            // boxed, as in the processor: keeps this match's future small
-            Box::pin(crate::leve::battle::lower_difficulty(
+            crate::leve::battle::lower_difficulty_boxed(
                 player_id, difficulty, registry, world, db, lua,
-            ))
+            )
             .await;
             true
         }

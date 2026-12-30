@@ -2229,16 +2229,14 @@ impl PacketProcessor {
                 player_id,
                 difficulty,
             } => {
-                // boxed: its spawns would grow this match's future past
-                // the test threads' stack
-                Box::pin(crate::leve::battle::lower_difficulty(
+                crate::leve::battle::lower_difficulty_boxed(
                     player_id,
                     difficulty,
                     &self.registry,
                     &self.world,
                     &self.db,
                     self.lua.as_ref(),
-                ))
+                )
                 .await;
             }
             LC::AcceptRegionalLeve {
