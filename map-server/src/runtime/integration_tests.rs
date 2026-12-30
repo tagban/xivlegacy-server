@@ -22051,3 +22051,67 @@ end
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #857: the Lua command dispatchers' futures stay small. Every poll of a
+/// dispatcher reserves room for its whole future (and, unoptimized, for
+/// every arm's), so a command whose future is big makes the whole match
+/// big: put it behind `crate::stack::boxed` instead of raising this.
+#[tokio::test]
+async fn lua_command_dispatcher_futures_stay_small() {
+    use crate::lua::LuaCommandKind as LuaCommand;
+    use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
+
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(crate::runtime::actor_registry::ActorRegistry::new());
+    registry
+        .insert(ActorHandle::new(
+            1,
+            ActorKindTag::Player,
+            0,
+            42,
+            crate::actor::Character::new(1),
+        ))
+        .await;
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: None,
+        cmd: None,
+    };
+    let handle = registry.get(1).await.expect("player handle");
+    let end = || LuaCommand::EndEvent {
+        player_id: 1,
+        event_owner: 0,
+        event_name: String::new(),
+    };
+    let login = std::mem::size_of_val(&processor.apply_login_lua_command(&handle, end()));
+    let runtime = std::mem::size_of_val(&crate::runtime::quest_apply::apply_runtime_lua_command(
+        end(),
+        &registry,
+        &db,
+        &world,
+        None,
+    ));
+    eprintln!("dispatcher futures: login {login} bytes, runtime {runtime} bytes");
+    assert!(
+        login <= LOGIN_BUDGET,
+        "apply_login_lua_command's future is {login} bytes, over its {LOGIN_BUDGET}-byte \
+         budget (#857): box the arm that grew with crate::stack::boxed"
+    );
+    assert!(
+        runtime <= RUNTIME_BUDGET,
+        "apply_runtime_lua_command's future is {runtime} bytes, over its {RUNTIME_BUDGET}-byte \
+         budget (#857): box the arm that grew with crate::stack::boxed"
+    );
+}
+/// Budgets for [`lua_command_dispatcher_futures_stay_small`]: about half
+/// again the sizes after #857 (8,472 and 4,072 bytes in a debug build;
+/// 34,984 and about 21,000 before).
+const LOGIN_BUDGET: usize = 12 * 1024;
+const RUNTIME_BUDGET: usize = 6 * 1024;

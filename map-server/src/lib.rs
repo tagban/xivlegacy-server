@@ -77,6 +77,7 @@ mod runtime;
 mod seasonal;
 mod server;
 mod social;
+mod stack;
 mod status;
 mod terrain;
 mod town_gates;

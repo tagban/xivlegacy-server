@@ -24,7 +24,23 @@
 
 use anyhow::Result;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    map_server::run().await
+/// Stack for the runtime's worker threads and for the thread that runs
+/// the server's own future. Tokio's default is 2 MB and the main thread's
+/// is the platform's (1 MB on Windows); a stack overflow aborts the whole
+/// server, and the Lua command dispatchers are deep (#857).
+const STACK: usize = 8 << 20;
+
+fn main() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(STACK)
+        .build()?;
+    // `run` drives startup, the accept loop and the shutdown save itself,
+    // so it gets a thread of the same size instead of the main thread.
+    std::thread::Builder::new()
+        .name("map-server".into())
+        .stack_size(STACK)
+        .spawn(move || runtime.block_on(map_server::run()))?
+        .join()
+        .map_err(|_| anyhow::anyhow!("the map server's thread panicked"))?
 }
