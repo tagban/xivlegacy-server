@@ -584,7 +584,10 @@ async fn ally_behavior_fights_report() {
                 problems.push(format!("{}: no Protect", fight.name));
             }
             if !r.player_statuses_seen.contains(&PROTECT_STATUS) {
-                problems.push(format!("{}: Protect never landed on the player", fight.name));
+                problems.push(format!(
+                    "{}: Protect never landed on the player",
+                    fight.name
+                ));
             }
         }
     }
