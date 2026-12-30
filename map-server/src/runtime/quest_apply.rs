@@ -723,6 +723,16 @@ pub async fn apply_runtime_lua_command(
             .await;
             true
         }
+        LC::LowerBattleleveDifficulty {
+            player_id,
+            difficulty,
+        } => {
+            crate::leve::battle::lower_difficulty_boxed(
+                player_id, difficulty, registry, world, db, lua,
+            )
+            .await;
+            true
+        }
         LC::AcceptRegionalLeve {
             player_id,
             leve_id,

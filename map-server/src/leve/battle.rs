@@ -1257,7 +1257,7 @@ pub async fn start(
         zone_id,
         director_id,
         // the client's difficulty menu: each star past the first is enemy level +3
-        monster_level: u32::from(gd.level.max(1)) + 3 * u32::from(difficulty - 1),
+        monster_level: monster_level_at(u32::from(gd.level.max(1)), difficulty),
         aim: if let Some(kind) = errand_kind {
             errand::aim(&gd, kind)
         } else if necrologos {
@@ -3257,6 +3257,225 @@ async fn complete(
     );
 }
 
+/// The level of a leve's monsters at `difficulty` stars over its own
+/// level: each star past the first is +3 (the client's difficulty menu).
+fn monster_level_at(level: u32, difficulty: u8) -> u32 {
+    level + 3 * u32::from(difficulty.max(1) - 1)
+}
+
+/// What lowering a leve's difficulty does with one of its actors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Lowered {
+    /// Stays as it is: the person a rescue protects, an errand's crates
+    /// and the beast it follows (the errand knows them by id).
+    Keep,
+    /// Replaced at the new level on a free leve spot.
+    OnSpot,
+    /// Replaced at the new level where it stands: a Survive hold's
+    /// attackers on their ring, a rescue's ambushers around the person.
+    Where((f32, f32, f32)),
+}
+
+/// What a running leve is, as far as lowering it goes.
+struct LowerKind<'a> {
+    rescuee: Option<u32>,
+    crates: &'a [u32],
+    guide: Option<u32>,
+    holding: bool,
+}
+
+/// [`Lowered`] for actor `id` (counting for `objective`, standing at
+/// `at`) of a leve of `kind`. An actor to replace where it stands that
+/// is nowhere (gone already) stays as it is.
+fn lowered(
+    kind: &LowerKind,
+    id: u32,
+    objective: Option<usize>,
+    at: Option<(f32, f32, f32)>,
+) -> Lowered {
+    if kind.rescuee == Some(id) || kind.crates.contains(&id) || kind.guide == Some(id) {
+        return Lowered::Keep;
+    }
+    let in_place = kind.rescuee.is_some() || (kind.holding && objective.is_none());
+    match (in_place, at) {
+        (false, _) => Lowered::OnSpot,
+        (true, Some(p)) => Lowered::Where(p),
+        (true, None) => Lowered::Keep,
+    }
+}
+
+/// `player_id` lowers the difficulty of the leve they run to `difficulty`
+/// (the active-leve menu's "Adjust levequest difficulty"; the client only
+/// offers lower ones, and says so itself at one star). The kills so far
+/// stay; the monsters still up are replaced by ones at the new level
+/// ([`lowered`] says which and where); completion pays the new
+/// difficulty's reward. Only the one who started it may. False when
+/// nothing changed.
+pub async fn lower_difficulty(
+    player_id: u32,
+    difficulty: u8,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    lua: Option<&Arc<LuaEngine>>,
+) -> bool {
+    let found = with_active(|a| {
+        let l = a.iter_mut().find(|l| {
+            l.owner == player_id
+                && matches!(l.phase, Phase::Running { .. })
+                && (1..l.difficulty).contains(&difficulty)
+        })?;
+        let level = l.monster_level - 3 * u32::from(l.difficulty - 1);
+        let from = l.difficulty;
+        l.difficulty = difficulty;
+        l.monster_level = monster_level_at(level, difficulty);
+        l.reward_gil = reward_gil(level as u16, difficulty);
+        Some((l.clone(), from))
+    });
+    let Some((mut leve, from)) = found else {
+        return false;
+    };
+    let crates = leve
+        .errand
+        .as_ref()
+        .map(|e| e.crates.clone())
+        .unwrap_or_default();
+    let kind = LowerKind {
+        rescuee: leve.rescuee,
+        crates: &crates,
+        guide: leve.errand.as_ref().and_then(|e| e.guide),
+        holding: leve.holding,
+    };
+    let mut up: Vec<(u32, Option<usize>)> = leve.spawned.iter().map(|(&id, &o)| (id, o)).collect();
+    up.sort_unstable();
+    let mut replaced = 0;
+    for (id, objective) in up {
+        let plan = lowered(&kind, id, objective, position(registry, id).await);
+        let at = match plan {
+            Lowered::Keep => continue,
+            Lowered::OnSpot => None,
+            Lowered::Where(p) => Some(p),
+        };
+        let class_id = match registry.get(id).await {
+            Some(h) => h.character.read().await.chara.actor_class_id,
+            None => objective.map_or(0, |i| leve.classes[i]),
+        };
+        let hides = leve.disguises.get(&id).copied();
+        leve.spot_of.remove(&id);
+        // gone already: killed (and counted) since the list was made, or
+        // the leve has ended (which empties `spawned`); nothing to replace
+        let taken = with_active(|a| {
+            a.iter_mut()
+                .find(|l| l.director_id == leve.director_id)
+                .is_some_and(|l| {
+                    l.disguises.remove(&id);
+                    l.spot_of.remove(&id);
+                    l.spawned.remove(&id).is_some()
+                })
+        });
+        if !taken {
+            continue;
+        }
+        crate::runtime::quest_apply::apply_despawn_actor(leve.zone_id, id, registry, world).await;
+        if class_id == 0 {
+            continue;
+        }
+        if let Some(new_id) =
+            spawn_one(&mut leve, class_id, at, None, registry, world, db, lua).await
+        {
+            replaced += 1;
+            tracing::info!(
+                gl_id = leve.guildleve_id,
+                old = format!("0x{id:08X}"),
+                actor = format!("0x{new_id:08X}"),
+                in_place = at.is_some(),
+                "battle leve target replaced at the lower difficulty"
+            );
+            let kept = with_active(|a| {
+                let Some(l) = a.iter_mut().find(|l| {
+                    l.director_id == leve.director_id && matches!(l.phase, Phase::Running { .. })
+                }) else {
+                    return false;
+                };
+                l.spawned.insert(new_id, objective);
+                if let Some(i) = hides {
+                    l.disguises.insert(new_id, i);
+                }
+                l.next_spot = leve.next_spot;
+                if let Some(&j) = leve.spot_of.get(&new_id) {
+                    l.spot_of.insert(new_id, j);
+                }
+                true
+            });
+            if !kept {
+                // the leve ended while it came up: nobody owns it
+                crate::runtime::quest_apply::apply_despawn_actor(
+                    leve.zone_id,
+                    new_id,
+                    registry,
+                    world,
+                )
+                .await;
+                break;
+            }
+        }
+    }
+    if let Some(person) = leve.rescuee {
+        // the new ambushers go for the person, as the first ones did
+        let now = with_active(|a| {
+            a.iter()
+                .find(|l| l.director_id == leve.director_id)
+                .cloned()
+        });
+        if let Some(now) = now {
+            set_on(&now, person, registry).await;
+        }
+    }
+    for p in present(&leve, registry, world).await {
+        message(
+            registry,
+            world,
+            p,
+            TEXT_BEGIN,
+            &[
+                LuaParam::Int32(leve.guildleve_id as i32),
+                LuaParam::Int32(i32::from(difficulty)),
+            ],
+        )
+        .await;
+    }
+    tracing::info!(
+        player = player_id,
+        gl_id = leve.guildleve_id,
+        from,
+        to = difficulty,
+        replaced,
+        reward_gil = leve.reward_gil,
+        monster_level = leve.monster_level,
+        "battle leve difficulty lowered"
+    );
+    true
+}
+
+/// [`lower_difficulty`] built straight on the heap, for the Lua command
+/// dispatchers. A `Box::pin(..)` written in their match arm still builds
+/// the future in the arm's frame first (debug builds), and that frame is
+/// reserved for every poll of the whole match: over a 2 MB stack on Linux
+/// (#856 CI). Not async and never inlined, so the future's size stays here.
+#[inline(never)]
+pub fn lower_difficulty_boxed<'a>(
+    player_id: u32,
+    difficulty: u8,
+    registry: &'a ActorRegistry,
+    world: &'a WorldManager,
+    db: &'a Database,
+    lua: Option<&'a Arc<LuaEngine>>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+    Box::pin(lower_difficulty(
+        player_id, difficulty, registry, world, db, lua,
+    ))
+}
+
 /// Give up the running leve. The one running it ends it for everyone; a
 /// party member on it just leaves it.
 pub async fn abandon(
@@ -4556,6 +4775,98 @@ mod tests {
         assert_eq!(spot_spread(3, 3), 3.0);
         assert_eq!(spot_spread(6, 3), 6.0);
         assert_eq!(spot_spread(5, 24), 0.0);
+    }
+
+    fn ordinary() -> LowerKind<'static> {
+        LowerKind {
+            rescuee: None,
+            crates: &[],
+            guide: None,
+            holding: false,
+        }
+    }
+
+    const HERE: (f32, f32, f32) = (10.0, 2.0, -5.0);
+
+    #[test]
+    fn lowering_an_ordinary_leve_moves_its_targets_to_free_spots() {
+        assert_eq!(
+            lowered(&ordinary(), 7, Some(0), Some(HERE)),
+            Lowered::OnSpot
+        );
+        // a decoy too
+        assert_eq!(lowered(&ordinary(), 8, None, Some(HERE)), Lowered::OnSpot);
+    }
+
+    #[test]
+    fn lowering_keeps_a_disguised_beast_a_target_on_a_spot() {
+        // the disguise is carried over by the caller; the beast is an
+        // ordinary target as far as where it goes
+        assert_eq!(
+            lowered(&ordinary(), 9, Some(1), Some(HERE)),
+            Lowered::OnSpot
+        );
+    }
+
+    #[test]
+    fn lowering_an_errand_leaves_its_crates_standing() {
+        let crates = [20, 21, 22];
+        let kind = LowerKind {
+            crates: &crates,
+            ..ordinary()
+        };
+        for id in crates {
+            assert_eq!(lowered(&kind, id, None, Some(HERE)), Lowered::Keep);
+        }
+    }
+
+    #[test]
+    fn lowering_an_errand_leaves_its_guide_walking() {
+        let kind = LowerKind {
+            guide: Some(30),
+            ..ordinary()
+        };
+        assert_eq!(lowered(&kind, 30, None, Some(HERE)), Lowered::Keep);
+    }
+
+    #[test]
+    fn lowering_a_hold_replaces_its_attackers_where_they_stand() {
+        let kind = LowerKind {
+            holding: true,
+            ..ordinary()
+        };
+        assert_eq!(lowered(&kind, 40, None, Some(HERE)), Lowered::Where(HERE));
+        // one already gone stays counted as it was
+        assert_eq!(lowered(&kind, 41, None, None), Lowered::Keep);
+        // after the hold its targets are ordinary
+        assert_eq!(
+            lowered(&ordinary(), 42, Some(0), Some(HERE)),
+            Lowered::OnSpot
+        );
+    }
+
+    #[test]
+    fn lowering_a_rescue_keeps_the_person_and_the_ambush_around_them() {
+        let kind = LowerKind {
+            rescuee: Some(50),
+            ..ordinary()
+        };
+        assert_eq!(lowered(&kind, 50, None, Some(HERE)), Lowered::Keep);
+        assert_eq!(
+            lowered(&kind, 51, Some(0), Some(HERE)),
+            Lowered::Where(HERE)
+        );
+    }
+
+    #[test]
+    fn each_star_past_the_first_is_three_levels() {
+        assert_eq!(monster_level_at(40, 1), 40);
+        assert_eq!(monster_level_at(40, 2), 43);
+        assert_eq!(monster_level_at(40, 5), 52);
+        // lowering 2 -> 1 undoes it, as lower_difficulty works it back
+        let (at2, from) = (monster_level_at(40, 2), 2u32);
+        assert_eq!(monster_level_at(at2 - 3 * (from - 1), 1), 40);
+        assert!(reward_gil(40, 1) < reward_gil(40, 2));
     }
 
     #[test]

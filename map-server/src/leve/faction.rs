@@ -80,6 +80,28 @@ pub fn completion_credits(gd: &GuildleveGamedata) -> Option<(u8, i32)> {
     sponsor_of(gd).map(|f| (f, CREDITS_PER_LEVE))
 }
 
+/// The faction sponsoring the leves started at aetheryte `aetheryte`
+/// (its region's, [`SPONSOR_BY_CITY`]), or `None` when none of them has one.
+pub fn area_sponsor(catalog: &HashMap<u32, GuildleveGamedata>, aetheryte: u32) -> Option<u8> {
+    let mut leves: Vec<&GuildleveGamedata> = catalog
+        .values()
+        .filter(|g| g.aetheryte == aetheryte)
+        .collect();
+    leves.sort_by_key(|g| g.id);
+    leves.into_iter().find_map(sponsor_of)
+}
+
+/// The three factions as a gate's "View faction standings" lists them,
+/// 1st to 3rd: the area's sponsor first (the Commence window's "1st"),
+/// then the others in their usual order.
+pub fn standings_order(sponsor: Option<u8>) -> [u8; 3] {
+    let mut order = [1, 2, 3];
+    if let Some(f) = sponsor.filter(|f| (1..=3).contains(f)) {
+        order.sort_by_key(|&k| (k != f, k));
+    }
+    order
+}
+
 /// Cards in one faction menu page.
 const CARDS: usize = 8;
 
@@ -248,6 +270,24 @@ mod tests {
         let mut gd = leve(1_001, 40019, 20);
         gd.location = 1;
         assert_eq!(completion_credits(&gd), None);
+    }
+
+    #[test]
+    fn a_gates_standings_put_its_sponsor_first() {
+        assert_eq!(standings_order(Some(2)), [2, 1, 3]);
+        assert_eq!(standings_order(Some(3)), [3, 1, 2]);
+        assert_eq!(standings_order(Some(1)), [1, 2, 3]);
+        assert_eq!(standings_order(None), [1, 2, 3]);
+        // the Halatali gate's leves are Thanalan's: Azeyma's Shields
+        let mut catalog = HashMap::new();
+        for id in [11_701, 11_704] {
+            let mut gd = leve(id, 40003, 40);
+            gd.location = 3;
+            gd.aetheryte = 1_280_039;
+            catalog.insert(id, gd);
+        }
+        assert_eq!(area_sponsor(&catalog, 1_280_039), Some(2));
+        assert_eq!(area_sponsor(&catalog, 1_280_040), None);
     }
 
     #[test]
