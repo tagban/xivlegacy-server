@@ -3362,13 +3362,20 @@ pub async fn lower_difficulty(
         };
         let hides = leve.disguises.get(&id).copied();
         leve.spot_of.remove(&id);
-        with_active(|a| {
-            if let Some(l) = a.iter_mut().find(|l| l.director_id == leve.director_id) {
-                l.spawned.remove(&id);
-                l.disguises.remove(&id);
-                l.spot_of.remove(&id);
-            }
+        // gone already: killed (and counted) since the list was made, or
+        // the leve has ended (which empties `spawned`); nothing to replace
+        let taken = with_active(|a| {
+            a.iter_mut()
+                .find(|l| l.director_id == leve.director_id)
+                .is_some_and(|l| {
+                    l.disguises.remove(&id);
+                    l.spot_of.remove(&id);
+                    l.spawned.remove(&id).is_some()
+                })
         });
+        if !taken {
+            continue;
+        }
         crate::runtime::quest_apply::apply_despawn_actor(leve.zone_id, id, registry, world).await;
         if class_id == 0 {
             continue;
@@ -3384,18 +3391,33 @@ pub async fn lower_difficulty(
                 in_place = at.is_some(),
                 "battle leve target replaced at the lower difficulty"
             );
-            with_active(|a| {
-                if let Some(l) = a.iter_mut().find(|l| l.director_id == leve.director_id) {
-                    l.spawned.insert(new_id, objective);
-                    if let Some(i) = hides {
-                        l.disguises.insert(new_id, i);
-                    }
-                    l.next_spot = leve.next_spot;
-                    if let Some(&j) = leve.spot_of.get(&new_id) {
-                        l.spot_of.insert(new_id, j);
-                    }
+            let kept = with_active(|a| {
+                let Some(l) = a.iter_mut().find(|l| {
+                    l.director_id == leve.director_id && matches!(l.phase, Phase::Running { .. })
+                }) else {
+                    return false;
+                };
+                l.spawned.insert(new_id, objective);
+                if let Some(i) = hides {
+                    l.disguises.insert(new_id, i);
                 }
+                l.next_spot = leve.next_spot;
+                if let Some(&j) = leve.spot_of.get(&new_id) {
+                    l.spot_of.insert(new_id, j);
+                }
+                true
             });
+            if !kept {
+                // the leve ended while it came up: nobody owns it
+                crate::runtime::quest_apply::apply_despawn_actor(
+                    leve.zone_id,
+                    new_id,
+                    registry,
+                    world,
+                )
+                .await;
+                break;
+            }
         }
     }
     if let Some(person) = leve.rescuee {
