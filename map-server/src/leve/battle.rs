@@ -2522,16 +2522,22 @@ pub async fn on_death(
         if let Some(i) = leve.disguises.remove(&victim_id) {
             // a disguise put down before it was found: another beast
             // hides the target
-            return Some((leve.clone(), i, false, false, true));
+            return Some((leve.clone(), i, None, false, true));
         }
         let i = objective?;
         if leve.now[i] >= leve.aim[i] {
             return None;
         }
         leve.now[i] += 1;
-        let up = (leve.spawned.values().filter(|o| **o == Some(i)).count()
-            + leve.disguises.values().filter(|o| **o == i).count()) as i8;
-        let respawn = leve.now[i] + up < leve.aim[i];
+        let up: [i8; 4] = std::array::from_fn(|k| {
+            (leve.spawned.values().filter(|o| **o == Some(k)).count()
+                + leve.disguises.values().filter(|o| **o == k).count()) as i8
+        });
+        let respawn = if leve.staged || !leve.disguise_classes.is_empty() {
+            (leve.now[i] + up[i] < leve.aim[i]).then_some(i)
+        } else {
+            bring_in(i, &leve.aim, &leve.now, &up, &leve.classes)
+        };
         if leve.necrologos && (0..3).all(|k| leve.now[k] >= leve.aim[k]) {
             // every page is in: the tome is destroyed
             leve.now[3] = leve.aim[3];
@@ -2592,7 +2598,9 @@ pub async fn on_death(
         }
         return;
     }
-    if respawn && let Some(db) = db {
+    if let Some(i) = respawn
+        && let Some(db) = db
+    {
         let mut leve = leve;
         if !leve.disguise_classes.is_empty() {
             // a target found and lost: it hides again
@@ -2620,6 +2628,29 @@ pub async fn on_death(
             });
         }
     }
+}
+
+/// After a kill for objective `i`, which objective a new target comes in
+/// for: `i` while it needs more than are up (`now + up < aim`); once it
+/// doesn't, another that does, the one needing most (lowest index on ties),
+/// with fewer than [`MAX_UP`] of it up. A soloist with fewer up than
+/// objectives (#849) otherwise never sees the ones left out of the first
+/// wave. One comes in for each one down, so no more are ever up than at
+/// the start. `up`: how many of each are up now, the victim not counted.
+fn bring_in(
+    i: usize,
+    aim: &[i8; 4],
+    now: &[i8; 4],
+    up: &[i8; 4],
+    classes: &[u32; 4],
+) -> Option<usize> {
+    let need = |k: usize| aim[k] - now[k] - up[k];
+    if need(i) > 0 {
+        return Some(i);
+    }
+    (0..4)
+        .filter(|&k| classes[k] != 0 && need(k) > 0 && (up[k] as usize) < MAX_UP)
+        .max_by_key(|&k| (need(k), std::cmp::Reverse(k)))
 }
 
 /// A disguised target for objective `i` hides in a new local beast.
@@ -3995,6 +4026,59 @@ mod tests {
             1
         );
         assert_eq!(solo_wave(wave.clone(), 9), wave);
+    }
+
+    /// A soloist's leve from the first wave to done, `cap` up at a time,
+    /// the oldest up killed first. The most ever up, or `None` if it gets
+    /// stuck with objectives short and nothing up.
+    fn play_solo(aim: [i8; 4], classes: [u32; 4], cap: usize, pages: bool) -> Option<usize> {
+        let mut wave = Vec::new();
+        for i in (0..4).filter(|&i| classes[i] != 0) {
+            for _ in 0..(aim[i] as usize).min(MAX_UP) {
+                wave.push((classes[i], Some(i), ()));
+            }
+        }
+        let mut live: std::collections::VecDeque<usize> =
+            solo_wave(wave, cap).iter().filter_map(|w| w.1).collect();
+        let (mut now, mut most) = ([0i8; 4], live.len());
+        let done = |now: &[i8; 4]| (0..4).all(|k| now[k] >= aim[k] || (pages && k == 3));
+        while !done(&now) {
+            let i = live.pop_front()?;
+            now[i] += 1;
+            let mut up = [0i8; 4];
+            for &k in &live {
+                up[k] += 1;
+            }
+            if let Some(k) = bring_in(i, &aim, &now, &up, &classes) {
+                live.push_back(k);
+            }
+            most = most.max(live.len());
+        }
+        Some(most)
+    }
+
+    #[test]
+    fn a_soloist_with_fewer_up_than_objectives_sees_every_objective() {
+        // aims 3/2, one up at a time: objective 1 comes in once 0 is done
+        assert_eq!(play_solo([3, 2, 0, 0], [1, 2, 0, 0], 1, false), Some(1));
+        // three objectives, one up
+        assert_eq!(play_solo([2, 3, 1, 0], [1, 2, 3, 0], 1, false), Some(1));
+        // two up over three objectives, never more than two
+        assert_eq!(play_solo([2, 3, 1, 0], [1, 2, 3, 0], 2, false), Some(2));
+        // a Necrologos: pages 0-2 (the tome, 3, is no monster), one up
+        assert_eq!(play_solo([2, 1, 3, 1], [1, 2, 3, 0], 1, true), Some(1));
+        // the objective still short keeps coming before any other
+        let (aim, classes) = ([3, 2, 0, 0], [1, 2, 0, 0]);
+        assert_eq!(bring_in(0, &aim, &[1, 0, 0, 0], &[0; 4], &classes), Some(0));
+        assert_eq!(bring_in(0, &aim, &[3, 0, 0, 0], &[0; 4], &classes), Some(1));
+        // the most needed of the others, and none past MAX_UP of one
+        let (aim, classes) = ([1, 2, 9, 0], [1, 2, 3, 0]);
+        assert_eq!(bring_in(0, &aim, &[1, 0, 0, 0], &[0; 4], &classes), Some(2));
+        assert_eq!(
+            bring_in(0, &aim, &[1, 0, 0, 0], &[0, 0, MAX_UP as i8, 0], &classes),
+            Some(1)
+        );
+        assert_eq!(bring_in(0, &aim, &[1, 2, 9, 0], &[0; 4], &classes), None);
     }
 
     #[test]

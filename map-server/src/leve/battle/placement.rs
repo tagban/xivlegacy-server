@@ -470,8 +470,9 @@ fn widest_fit(pool: &[P], count: usize, widest: f32) -> Spots {
 }
 
 /// As many spots of `pool` as stand `spacing` apart, in the pool's order
-/// (nearest the center first): the larger of two picks, nearest the center first (compact) and
-/// fewest crowded neighbors first (fits more where spots are tight).
+/// (nearest the center first): the larger of two picks, nearest the
+/// center first (compact) and fewest crowded neighbors first (fits more
+/// where spots are tight).
 fn spaced(pool: &[P], d: &[Vec<f32>], spacing: f32) -> Vec<P> {
     let n = pool.len();
     let near = |i: usize, j: usize| i != j && d[i][j] < spacing;
