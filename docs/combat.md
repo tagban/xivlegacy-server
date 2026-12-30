@@ -78,6 +78,7 @@ for later.
 | Physical damage taken | `(amount − levelMod × Defense) × (1 − DamageTakenDown / 100)` | pmeteor | `calculate_physical_damage_taken` |
 | A monster's physical hit on a player | `max(0.15 × (hit + A), hit + A − k × (Defense + armor))`, then DamageTakenDown. See [Armor](#armor-863) | retail 1.20 tests for `k` at or below the player; the rest ours | `monster_hit_on_player` |
 | Spell damage taken | `(amount − levelMod × (Defense + 0.67 × VIT + element resistance)) × (1 − DamageTakenDown / 100)` | pmeteor; elemental resistance term ours (#128). After patch 1.19, elements reduce damage taken. Negative resistance adds damage. Monster values: [Monster elements](#monster-elements-333) | `calculate_spell_damage_taken`, `elemental_resistance` |
+| A monster's spell on a player | `max(0.15 × amount, amount − k × (Defense + 0.67 × VIT + element resistance))`, then DamageTakenDown. `k` as in [Armor](#armor-863); never less than the same spell from a lower-level caster. See [Monster spells](#monster-spells-on-players-865) | `k` from the retail 1.20 physical tests, used for magic: ours. Floor: ours. VIT and resistance terms: pmeteor | `monster_spell_on_player` |
 | Crit | `amount × clamp(0.04 × dlvl² − 2 × dlvl + 1.20, 1.15, 1.75)` | pmeteor | `calculate_crit_damage` |
 | Block | blocks `0.2% × Block + 0.1% × VIT` of the damage (all of it under Aegis Boon) | pmeteor | `calculate_block_damage` |
 | Parry | deals 75% | pmeteor | `calculate_parry_damage` |
@@ -86,8 +87,8 @@ for later.
 Every amount is clamped to 0–9999.
 
 Only the second row counts armor. Players' hits on monsters, allies' and
-other NPCs' hits, players' hits on each other, and every spell use the
-first and third rows with `Defense` alone, as before #863.
+other NPCs' hits, and players' hits on each other use the first row with
+`Defense` alone, as before #863. Spells never count armor.
 
 ### Armor (#863)
 
@@ -134,7 +135,8 @@ seven classes' starter kits come to 21–28, and the race undergarments add
 pmeteor's level modifier reads `dlvl` as defender − attacker, so on a
 monster's hit a stronger monster made the player's Defense count more. The
 1.20 slopes match pmeteor's numbers with `dlvl` = attacker − defender. The
-new path uses the 1.20 slopes. Spells still use the old reading (#865).
+new path uses the 1.20 slopes, and so do monster spells on players
+([Monster spells](#monster-spells-on-players-865)).
 
 Same-level swing, as a share of max HP (`battle_balance_auto_attacks`, all
 seven classes):
@@ -161,6 +163,43 @@ Before #863, armor didn't count and every player took about 7%. Monster TP
 moves land within about 15% of their old size in ordinary armor (up to 20%
 smaller at levels 10–20, where the dropped VIT allowance is large next to
 HP), and `MONSTER_SKILL_MULTIPLIER` stays 1.8.
+
+### Monster spells on players (#865)
+
+Monsters cast no player spells (`server_battlenpc_spell_list` is empty).
+Their spells are the magic-type moves in the skill lists: 1.8× or 2.5× a
+swing, Memento Moogle at 5×, 7.5× and 10×, and three breaths with their own
+potency (1300–1350 × (4 × level + 20)). On a player they now use
+`monster_spell_on_player`:
+
+```
+k     = monster_hit_defense_share(caster level − player level)   (as for armor)
+taken = max(0.15 × amount, amount − k × (Defense + 0.67 × VIT + element resistance))
+```
+
+The result is never less than the same spell from a lower-level caster,
+scaled by `4 × level + 20`. That's the slowest-growing spell curve, so it
+holds for every move. `Defense` here is `Modifier::Defense` (VIT-derived,
+plus Protect): armor never counts on a spell. Players' spells on monsters,
+allies' and NPCs' spells, and healing keep the formula above.
+
+| Number | Source |
+|---|---|
+| Spells and elemental TP moves are cut by resist tiers (−25/−50/−75%) and by elemental resistance | **retail patch 1.20 community tests** (kanican "stat testing 2", bluegartr post 215) |
+| No armor on spells | **ours**: no 1.20 test measured Defense or armor against magic |
+| `k` by level gap | the 1.20 physical slopes (see [Armor](#armor-863)), used for magic: **ours** |
+| Floor 15% | **ours**, the same as the melee floor |
+
+Before #865, the reversed level modifier sent a lower caster's spell to 0
+within 1–3 levels. Now a 1.8× move on a level 30 player, no buffs:
+
+| Caster | 20 | 25 | 27 | 29 | 30 | 31 | 33 | 35 |
+|---|---|---|---|---|---|---|---|---|
+| Before | 0 | 15 | 27 | 80 | 119 | 124 | 141 | 159 |
+| After | 64 | 88 | 99 | 111 | 118 | 124 | 137 | 152 |
+
+At the same level every move stays within 2% of before. Protect II at
+potency 25 still takes a level 30 move from 118 to 78.
 
 ### Auto-attack
 
