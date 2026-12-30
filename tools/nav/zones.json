@@ -510,5 +510,10 @@
       "note": "walks through the gate cut this corner and caught on it (#520); the way through the gate north of it is about 8 yalms wide"
     }
   ],
-  "zone_lines": []
+  "zone_lines": [
+    {"kind": "zone line", "name": "Central/Western Thanalan low road", "zones": [170, 172], "x": -640.0, "z": -458.0, "r": 8.0, "note": "the seam at z -415 is a ledge (walks stop at (-621,-408)); walked (-612,-430) -> (-620,-448) -> (-632,-450) -> (-648,-450) into 172 and back the same road (2026-12-30)"},
+    {"kind": "zone line", "name": "Central/North Shroud road", "zones": [150, 152], "x": -900.0, "z": -1443.0, "r": 15.0, "note": "server seam row 27 (#570): plan 150 to (-900,-1428), walk on to (-900,-1453) (the server logs from=150 to=152), then on by hand to (-900,-1480): nav sees 152 from z -1453 to -1465 cut off, and plans from (-900,-1480) on. Back: walk (-900,-1480) -> (-898,-1458) -> (-900,-1425) (2026-12-18, 2026-12-30)"},
+    {"kind": "zone line", "name": "North Shroud/Coerthas border (152 side)", "zones": [152], "x": -1650.0, "z": -1788.0, "r": 8.0, "note": "zone line #567, not a seam: 145 has its own coordinates. Walking west from (-1640,-1788) lands at about (1856,1793) in 145 (2026-12-18, 2026-12-30)"},
+    {"kind": "zone line", "name": "North Shroud/Coerthas border (145 side)", "zones": [145], "x": 1852.0, "z": 1792.0, "r": 8.0, "note": "where 152's west zone line lands"}
+  ]
 }

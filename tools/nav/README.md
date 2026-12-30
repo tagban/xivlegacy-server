@@ -25,6 +25,20 @@ walks through a spot first (no longer needed for long routes: the planner finds 
 (20-30 s), and the first long route there its tile pieces too (minutes for a whole field, once);
 later plans take a few seconds.
 
+A field's map holds only its own layout, so a plan never crosses from one field into the next (Central
+into Western Thanalan, say). Walk to the crossing, step over it, then plan on the far side's zone.
+`zones.json` `zone_lines` lists the crossings we have walked, each a circle (`x`, `z`, `r`) in the
+zones it is listed for, with the way over in its `note`; `nav.py plan` prints `# passes zone line ...`
+when a route ends there. Most borders between fields are seams (the same coordinates on both sides:
+the server switches zones in a strip); a few are zone lines into a map with its own coordinates
+(North Shroud into Coerthas), listed once per side.
+
+```bash
+python3 tools/nav/go.py 170 -637 -462 --near 2      # Central Thanalan, onto the low road at the border
+# walk west by hand (the test client's walkto) to (-654,-450): the server logs from=170 to=172
+python3 tools/nav/go.py 172 -820 -40 --near 3       # on in Western Thanalan
+```
+
 `nav.py plan ZONE SX SY SZ TX TZ` prints waypoints without walking; `nav.py floor ZONE X Z` lists the
 walkable heights at a spot.
 
