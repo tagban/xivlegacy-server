@@ -62,6 +62,13 @@ const DRAWN_SLOTS: [u16; 16] = [
     SLOT_UNDERSHIRT,
 ];
 
+/// Whether a main hand of `new_class` changes the class of a player whose
+/// gear is worn as `current` (the class, or the job while one is on). A
+/// weapon of the job's own class is a weapon swap and keeps the job (#866).
+pub(crate) fn is_class_change(current: u8, new_class: u8) -> bool {
+    new_class != current && crate::runtime::class_level::class_of_job(current) != Some(new_class)
+}
+
 /// The class a main hand makes you (Meteor `ItemData.Is*Weapon`).
 pub(crate) fn weapon_class(catalog_id: u32) -> Option<u8> {
     Some(match catalog_id / 10_000 {
@@ -230,10 +237,12 @@ impl PacketProcessor {
         let mut redraw: Vec<u16> = vec![equip_slot];
         let mut switched = false;
         // A main hand of another class switches to that class; a class with
-        // no outfit of its own yet keeps the one being worn.
+        // no outfit of its own yet keeps the one being worn. With a job on,
+        // `class_id` is the job: a weapon of the job's own class is a swap,
+        // not a class change, which would take the job away (#866).
         if equip_slot == SLOT_MAINHAND
             && let Some(new_class) = weapon_class(catalog_id)
-            && new_class != class_id
+            && is_class_change(class_id, new_class)
         {
             if let Err(e) = self
                 .db
@@ -574,6 +583,15 @@ impl PacketProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_weapon_of_the_jobs_class_keeps_the_job() {
+        assert!(!is_class_change(17, 4)); // Warrior, an axe: a swap (#866)
+        assert!(!is_class_change(4, 4)); // Marauder, an axe
+        assert!(is_class_change(17, 3)); // Warrior, a sword: Gladiator
+        assert!(is_class_change(4, 23)); // Marauder, a cane: Conjurer
+        assert!(!is_class_change(27, 23)); // White Mage, a cane
+    }
 
     #[test]
     fn weapons_pick_their_class() {
