@@ -73,6 +73,13 @@ pub fn sponsor_of(gd: &GuildleveGamedata) -> Option<u8> {
         .map(|&(_, faction, _)| faction)
 }
 
+/// What a completed leve `gd` gives: (faction, credits) for its sponsor,
+/// `None` when no faction sponsors it. What the leve windows show
+/// (`GetGuildleveGamedata`) and what completion pays.
+pub fn completion_credits(gd: &GuildleveGamedata) -> Option<(u8, i32)> {
+    sponsor_of(gd).map(|f| (f, CREDITS_PER_LEVE))
+}
+
 /// Cards in one faction menu page.
 const CARDS: usize = 8;
 
@@ -229,6 +236,18 @@ mod tests {
             gd.location = 1;
             assert_eq!(sponsor_of(&gd), None);
         }
+    }
+
+    #[test]
+    fn a_leve_window_shows_what_completion_pays() {
+        // Desert Defilement (Thanalan): Azeyma's Shields, not faction 1
+        let mut gd = leve(11_701, 40003, 40);
+        gd.location = 3;
+        assert_eq!(completion_credits(&gd), Some((2, CREDITS_PER_LEVE)));
+        // no sponsor: the Commence window hides its faction block
+        let mut gd = leve(1_001, 40019, 20);
+        gd.location = 1;
+        assert_eq!(completion_credits(&gd), None);
     }
 
     #[test]

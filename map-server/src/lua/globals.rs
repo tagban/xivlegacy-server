@@ -206,6 +206,10 @@ pub fn install_globals(
             else {
                 return Ok(Value::Nil);
             };
+            // the faction a completed leve gives credits to, and how many
+            // (0, 0: none); the Commence window shows them (#853)
+            let (faction, credits) =
+                crate::leve::faction::completion_credits(&gd).unwrap_or((0, 0));
             let t = lua.create_table()?;
             t.set("id", gd.id)?;
             t.set("zoneId", gd.zone_id)?;
@@ -234,6 +238,8 @@ pub fn install_globals(
             t.set("timeLimit", gd.time_limit)?;
             t.set("favorCount", gd.favor_count)?;
             t.set("factionCreditRequired", gd.faction_credit_required)?;
+            t.set("sponsorFaction", faction)?;
+            t.set("sponsorCredits", credits)?;
             t.set("aimNum", gd.aim_num.to_vec())?;
             t.set("mob", gd.mobs.to_vec())?;
             Ok(Value::Table(t))

@@ -522,9 +522,9 @@ struct Leve {
     holding: bool,
     hold_end_ms: u64,
     hold_offset: u16,
-    /// The faction sponsoring this regional leve, credited on completion
-    /// ([`crate::leve::faction::sponsor_of`]).
-    sponsor: Option<u8>,
+    /// The faction sponsoring this regional leve and the credits it gives
+    /// on completion ([`crate::leve::faction::completion_credits`]).
+    sponsor: Option<(u8, i32)>,
     /// A fieldcraft leve's gathering points.
     field: Option<FieldRun>,
     /// A Horn and Hand errand ([`errand`]).
@@ -1305,7 +1305,7 @@ pub async fn start(
         holding: false,
         hold_end_ms: 0,
         hold_offset: 0,
-        sponsor: crate::leve::faction::sponsor_of(&gd),
+        sponsor: crate::leve::faction::completion_credits(&gd),
         field,
         errand: None,
     };
@@ -3243,16 +3243,9 @@ async fn complete(
     for &p in &paid {
         crate::runtime::quest_apply::apply_add_gil(p, gil, registry, Some(world), db).await;
     }
-    if let Some(faction) = leve.sponsor {
+    if let Some((faction, credits)) = leve.sponsor {
         for &p in &paid {
-            crate::leve::faction::add_credits(
-                p,
-                faction,
-                crate::leve::faction::CREDITS_PER_LEVE,
-                registry,
-                db,
-            )
-            .await;
+            crate::leve::faction::add_credits(p, faction, credits, registry, db).await;
         }
     }
     tracing::info!(
