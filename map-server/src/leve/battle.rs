@@ -137,6 +137,20 @@ const HOLD_RING: f32 = 8.0;
 /// say only that the groups "appear several times"; these gaps are ours.
 const HOLD_WAVE_GAP_MS: u64 = 20_000;
 const HOLD_JOIN_MS: u64 = 4_000;
+/// The pause between waves for one person on the leve (#821): a soloist
+/// gets HP back only from the out-of-combat regen in this gap (about 20%
+/// of max HP in 60 s). 20 s and 45 s lost too often in play tests of 10906
+/// and 10908 at level 40; 60 s won. Our choice, not retail's.
+const SOLO_HOLD_WAVE_GAP_MS: u64 = 60_000;
+
+/// The pause before the next hold wave for `people` on the leve.
+fn hold_wave_gap_ms(people: usize) -> u64 {
+    if people <= 1 {
+        SOLO_HOLD_WAVE_GAP_MS
+    } else {
+        HOLD_WAVE_GAP_MS
+    }
+}
 /// Grand Company "Epic" leves (PrivateGLBattleSweepEpic): the targets hide
 /// among the local wildlife, and the tracker says "Use the /poke emote to
 /// find enemies carrying luminous crystals". Each target starts as a
@@ -1802,16 +1816,15 @@ struct HoldWaves {
     due_ms: Option<u64>,
 }
 
-/// How many of a wave come for `people` on the leve: the group's smallest
-/// size for one, the middle for two, the largest for three or more. One
-/// person faces at most 2 at once and two at most 3, so a fixed group of 4
-/// rams comes as 2 for a soloist (#821; the scaling is ours, the 1.0
+/// How many of a wave come for `people` on the leve: one at a time for
+/// one person, the group's middle size for two, the largest for three or
+/// more. Two face at most 3 at once (#821; the scaling is ours, the 1.0
 /// guides give the party-sized groups).
 fn wave_size(wave: crate::gamedata::SurviveWave, people: usize) -> u8 {
     let lo = wave.min.max(1);
     let hi = wave.max.max(lo);
     match people {
-        0 | 1 => lo.min(2),
+        0 | 1 => 1,
         2 => (lo + hi).div_ceil(2).min(3),
         _ => hi,
     }
@@ -1820,7 +1833,7 @@ fn wave_size(wave: crate::gamedata::SurviveWave, people: usize) -> u8 {
 /// A Survive hold's next second: whether a monster joins (the index of
 /// its wave) and where the waves stand after. A wave's members join
 /// [`HOLD_JOIN_MS`] apart; the next wave, the waves in turn, comes
-/// [`HOLD_WAVE_GAP_MS`] after the last of the one before is down.
+/// [`hold_wave_gap_ms`] after the last of the one before is down.
 fn hold_step(
     mut w: HoldWaves,
     alive: usize,
@@ -1845,7 +1858,7 @@ fn hold_step(
     }
     match w.due_ms {
         None => {
-            w.due_ms = Some(now_ms + HOLD_WAVE_GAP_MS);
+            w.due_ms = Some(now_ms + hold_wave_gap_ms(people));
             (w, None)
         }
         Some(due) if now_ms >= due => {
@@ -3422,7 +3435,7 @@ mod tests {
         assert_eq!(wave_size(jackals, 2), 2);
         assert_eq!(wave_size(jackals, 4), 2);
         // a soloist never faces more than 2 at once, a pair 3
-        assert_eq!(wave_size(rams, 1), 2);
+        assert_eq!(wave_size(rams, 1), 1);
         assert_eq!(wave_size(rams, 2), 3);
         assert_eq!(wave_size(rams, 3), 4);
         assert_eq!(wave_size(wave(1, 1, 3), 2), 2);
@@ -3459,11 +3472,16 @@ mod tests {
     #[test]
     fn hold_waves_come_in_turn_with_a_pause_between() {
         let waves = [wave(3101405, 1, 2), wave(3206010, 4, 4)];
-        // solo, each monster down 10 s after it joins
-        let joined = run_hold(&waves, 1, 10, 80);
-        // a jackal at once; a ram pair 20 s after it falls, 4 s apart;
-        // the next jackal 20 s after the second ram falls
-        assert_eq!(joined, vec![(0, 0), (30, 1), (34, 1), (64, 0)]);
+        // solo, each monster down 10 s after it joins: one at a time, a
+        // jackal at once, one ram the solo pause after it falls, the next
+        // jackal the solo pause after the ram falls
+        let gap = SOLO_HOLD_WAVE_GAP_MS / 1000;
+        let joined = run_hold(&waves, 1, 10, 2 * gap + 30);
+        assert_eq!(joined, vec![(0, 0), (10 + gap, 1), (20 + 2 * gap, 0)]);
+        // two people: the jackal pair 4 s apart, then three rams 20 s
+        // after the second jackal falls
+        let joined = run_hold(&waves, 2, 10, 45);
+        assert_eq!(joined, vec![(0, 0), (4, 0), (34, 1), (38, 1), (42, 1)]);
     }
 
     #[test]
