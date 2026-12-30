@@ -193,9 +193,6 @@ impl Reach {
         )
     }
 
-    /// Whether a player reaches `p` on foot: a reached cell next to it
-    /// whose ground is within [`WALK_RISE`] of `p`'s height. True when the
-    /// terrain is unknown.
     /// Every point the flood reached, with its floor height; nothing when
     /// the terrain is unknown.
     pub fn ground(&self) -> impl Iterator<Item = P> + '_ {
@@ -227,6 +224,9 @@ impl Reach {
         count
     }
 
+    /// Whether a player reaches `p` on foot: a reached cell next to it
+    /// whose ground is within [`WALK_RISE`] of `p`'s height. True when the
+    /// terrain is unknown.
     pub fn reaches(&self, p: P) -> bool {
         if !self.known {
             return true;
