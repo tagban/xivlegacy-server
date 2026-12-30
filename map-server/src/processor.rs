@@ -2225,6 +2225,20 @@ impl PacketProcessor {
                 )
                 .await;
             }
+            LC::LowerBattleleveDifficulty {
+                player_id,
+                difficulty,
+            } => {
+                crate::leve::battle::lower_difficulty(
+                    player_id,
+                    difficulty,
+                    &self.registry,
+                    &self.world,
+                    &self.db,
+                    self.lua.as_ref(),
+                )
+                .await;
+            }
             LC::AcceptRegionalLeve {
                 player_id,
                 leve_id,

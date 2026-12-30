@@ -1257,7 +1257,7 @@ pub async fn start(
         zone_id,
         director_id,
         // the client's difficulty menu: each star past the first is enemy level +3
-        monster_level: u32::from(gd.level.max(1)) + 3 * u32::from(difficulty - 1),
+        monster_level: monster_level_at(u32::from(gd.level.max(1)), difficulty),
         aim: if let Some(kind) = errand_kind {
             errand::aim(&gd, kind)
         } else if necrologos {
@@ -3259,6 +3259,112 @@ async fn complete(
 
 /// Give up the running leve. The one running it ends it for everyone; a
 /// party member on it just leaves it.
+/// The level of a leve's monsters at `difficulty` stars over its own
+/// level: each star past the first is +3 (the client's difficulty menu).
+fn monster_level_at(level: u32, difficulty: u8) -> u32 {
+    level + 3 * u32::from(difficulty.max(1) - 1)
+}
+
+/// `player_id` lowers the difficulty of the leve they run to `difficulty`
+/// (the active-leve menu's "Adjust levequest difficulty"; the client only
+/// offers lower ones, and says so itself at one star). The kills so far
+/// stay; the targets still up are replaced by ones at the new level, on
+/// free spots; completion pays the new difficulty's reward. Only the one
+/// who started it may. False when nothing changed.
+pub async fn lower_difficulty(
+    player_id: u32,
+    difficulty: u8,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    lua: Option<&Arc<LuaEngine>>,
+) -> bool {
+    // (the leve, the targets up: actor, objective, objective it hides)
+    let found = with_active(|a| {
+        let l = a.iter_mut().find(|l| {
+            l.owner == player_id
+                && matches!(l.phase, Phase::Running { .. })
+                && (1..l.difficulty).contains(&difficulty)
+        })?;
+        let level = l.monster_level - 3 * u32::from(l.difficulty - 1);
+        let from = l.difficulty;
+        l.difficulty = difficulty;
+        l.monster_level = monster_level_at(level, difficulty);
+        l.reward_gil = reward_gil(level as u16, difficulty);
+        let up: Vec<(u32, Option<usize>, Option<usize>)> = l
+            .spawned
+            .iter()
+            .filter(|(id, _)| Some(**id) != l.rescuee)
+            .map(|(&id, &o)| (id, o, l.disguises.get(&id).copied()))
+            .collect();
+        for (id, _, _) in &up {
+            l.spawned.remove(id);
+            l.disguises.remove(id);
+            l.spot_of.remove(id);
+        }
+        Some((l.clone(), from, up))
+    });
+    let Some((mut leve, from, up)) = found else {
+        return false;
+    };
+    for &(id, objective, hides) in &up {
+        let class_id = match registry.get(id).await {
+            Some(h) => h.character.read().await.chara.actor_class_id,
+            None => objective.map_or(0, |i| leve.classes[i]),
+        };
+        crate::runtime::quest_apply::apply_despawn_actor(leve.zone_id, id, registry, world).await;
+        if class_id == 0 {
+            continue;
+        }
+        if let Some(new_id) =
+            spawn_one(&mut leve, class_id, None, None, registry, world, db, lua).await
+        {
+            tracing::info!(
+                gl_id = leve.guildleve_id,
+                old = format!("0x{id:08X}"),
+                actor = format!("0x{new_id:08X}"),
+                "battle leve target replaced at the lower difficulty"
+            );
+            with_active(|a| {
+                if let Some(l) = a.iter_mut().find(|l| l.director_id == leve.director_id) {
+                    l.spawned.insert(new_id, objective);
+                    if let Some(i) = hides {
+                        l.disguises.insert(new_id, i);
+                    }
+                    l.next_spot = leve.next_spot;
+                    if let Some(&j) = leve.spot_of.get(&new_id) {
+                        l.spot_of.insert(new_id, j);
+                    }
+                }
+            });
+        }
+    }
+    for p in present(&leve, registry, world).await {
+        message(
+            registry,
+            world,
+            p,
+            TEXT_BEGIN,
+            &[
+                LuaParam::Int32(leve.guildleve_id as i32),
+                LuaParam::Int32(i32::from(difficulty)),
+            ],
+        )
+        .await;
+    }
+    tracing::info!(
+        player = player_id,
+        gl_id = leve.guildleve_id,
+        from,
+        to = difficulty,
+        replaced = up.len(),
+        reward_gil = leve.reward_gil,
+        monster_level = leve.monster_level,
+        "battle leve difficulty lowered"
+    );
+    true
+}
+
 pub async fn abandon(
     player_id: u32,
     registry: &ActorRegistry,
@@ -4556,6 +4662,17 @@ mod tests {
         assert_eq!(spot_spread(3, 3), 3.0);
         assert_eq!(spot_spread(6, 3), 6.0);
         assert_eq!(spot_spread(5, 24), 0.0);
+    }
+
+    #[test]
+    fn each_star_past_the_first_is_three_levels() {
+        assert_eq!(monster_level_at(40, 1), 40);
+        assert_eq!(monster_level_at(40, 2), 43);
+        assert_eq!(monster_level_at(40, 5), 52);
+        // lowering 2 -> 1 undoes it, as lower_difficulty works it back
+        let at2 = monster_level_at(40, 2);
+        assert_eq!(monster_level_at(at2 - 3 * (2 - 1), 1), 40);
+        assert!(reward_gil(40, 1) < reward_gil(40, 2));
     }
 
     #[test]

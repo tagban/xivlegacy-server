@@ -54,10 +54,13 @@ function doGuildleveMenu(player, aetheryte)
 
 	local glId, difficulty = player:GetGuildleve();
 	-- no leve link and no guardian aspect: the server runs neither (#853)
-	local choice = callClientFunction(player, "eventGLPlay", glId, false, 0, 0, 0, 0, 0, difficulty, 2);
+	local choice, lowered = callClientFunction(player, "eventGLPlay", glId, false, 0, 0, 0, 0, 0, difficulty, 2);
 
+	--Adjust difficulty: the client offers only lower ones (#855)
+	if (choice == 4 and lowered ~= nil) then
+		player:LowerGuildleveDifficulty(lowered);
 	--Abandon
-	if (choice == 6) then
+	elseif (choice == 6) then
 		player:AbandonGuildleve();
 	end
 
@@ -97,9 +100,15 @@ function doNormalMenu(player, aetheryte)
 		-- the number in parentheses is the player's credit total (#853)
 		local credits = { player:GetFactionCredits() };
 		player:SendGameMessage(player, aetheryte, 27, 0x20);
-		player:SendGameMessage(player, aetheryte, 28, 0x20, 1, credits[1]);
-		player:SendGameMessage(player, aetheryte, 29, 0x20, 2, credits[2]);
-		player:SendGameMessage(player, aetheryte, 30, 0x20, 3, credits[3]);
+		-- one line per faction, its text naming it (28 Broken Blade,
+		-- 29 Azeyma's Shields, 30 Horn and Hand) with (rank, credits):
+		-- 1st to 3rd, the sponsor of this gate's leves first, as the
+		-- Commence window ranks it (#855)
+		local order = GetFactionStandingsOrder(aetheryte:GetActorClassId());
+		for rank = 1, 3 do
+			local faction = order[rank];
+			player:SendGameMessage(player, aetheryte, 27 + faction, 0x20, rank, credits[faction]);
+		end
 	end
 end
 

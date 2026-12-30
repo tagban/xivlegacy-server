@@ -556,6 +556,12 @@ pub enum LuaCommand {
     AbandonBattleleve {
         player_id: u32,
     },
+    /// `player:LowerGuildleveDifficulty(d)` — the active-leve menu's
+    /// "Adjust levequest difficulty" (crate::leve::battle::lower_difficulty).
+    LowerBattleleveDifficulty {
+        player_id: u32,
+        difficulty: u8,
+    },
     /// `player:OpenLeveCrate(npc)` — GuildleveBonusTreasureBox.lua: a crate
     /// of the player's errand leve opened (crate::leve::battle::on_crate).
     OpenLeveCrate {

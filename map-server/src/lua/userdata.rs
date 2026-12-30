@@ -1846,6 +1846,16 @@ impl UserData for LuaPlayer {
             );
             Ok(())
         });
+        methods.add_method("LowerGuildleveDifficulty", |_, this, difficulty: u8| {
+            push(
+                &this.queue,
+                LuaCommand::LowerBattleleveDifficulty {
+                    player_id: this.snapshot.actor_id,
+                    difficulty,
+                },
+            );
+            Ok(())
+        });
         methods.add_method("RemoveGuildleve", |_, this, gl_id: u32| {
             tracing::debug!(
                 player = this.snapshot.actor_id,

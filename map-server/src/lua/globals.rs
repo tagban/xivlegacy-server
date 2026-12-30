@@ -267,6 +267,22 @@ pub fn install_globals(
         globals.set("GetGuildleveOffers", f)?;
     }
 
+    // GetFactionStandingsOrder(aetheryteClassId) — the three factions, 1st
+    // to 3rd, as that gate's "View faction standings" lists them: the
+    // sponsor of its leves first (crate::leve::faction::standings_order).
+    {
+        let cats = catalogs.clone();
+        let f = lua.create_function(move |_, aetheryte: u32| -> mlua::Result<Vec<u8>> {
+            let sponsor = cats
+                .guildleves
+                .read()
+                .ok()
+                .and_then(|m| crate::leve::faction::area_sponsor(&m, aetheryte));
+            Ok(crate::leve::faction::standings_order(sponsor).to_vec())
+        })?;
+        globals.set("GetFactionStandingsOrder", f)?;
+    }
+
     // GetFieldLeveOffers(location, skill) — the fieldcraft leves a city's
     // levemete lists for a gathering class (location 1 Limsa Lominsa,
     // 2 Gridania, 3 Ul'dah; skill 39 Miner, 40 Botanist, 41 Fisher): up to
