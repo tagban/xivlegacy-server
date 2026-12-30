@@ -69,6 +69,25 @@ pub(crate) fn is_class_change(current: u8, new_class: u8) -> bool {
     new_class != current && crate::runtime::class_level::class_of_job(current) != Some(new_class)
 }
 
+/// Whether a class at `level` may put on gear locked behind `required`
+/// (`None`: no required level, only an optimal one) (#875).
+pub(crate) fn meets_required_level(required: Option<i16>, level: i16) -> bool {
+    required.is_none_or(|r| level >= r)
+}
+
+/// The class whose level counts for gear put on in `equip_slot` while worn
+/// as `current` (the class, or the job while one is on): the new class when
+/// a main hand switches class, else the class itself (a job's level is its
+/// class's).
+pub(crate) fn gear_level_class(current: u8, equip_slot: u16, catalog_id: u32) -> u8 {
+    match weapon_class(catalog_id) {
+        Some(new_class) if equip_slot == SLOT_MAINHAND && is_class_change(current, new_class) => {
+            new_class
+        }
+        _ => crate::runtime::class_level::class_of_job(current).unwrap_or(current),
+    }
+}
+
 /// The class a main hand makes you (Meteor `ItemData.Is*Weapon`).
 pub(crate) fn weapon_class(catalog_id: u32) -> Option<u8> {
     Some(match catalog_id / 10_000 {
@@ -198,6 +217,19 @@ impl PacketProcessor {
         }
     }
 
+    /// `class_id`'s level for a player in the world (0 if not found).
+    async fn player_class_level(&self, player_id: u32, class_id: u8) -> i16 {
+        let Some(handle) = self.registry.get(player_id).await else {
+            return 0;
+        };
+        let c = handle.character.read().await;
+        c.battle_save
+            .skill_level
+            .get(class_id as usize)
+            .copied()
+            .unwrap_or(0)
+    }
+
     pub(super) async fn equip_gear(
         &self,
         player_id: u32,
@@ -234,6 +266,22 @@ impl PacketProcessor {
             return;
         }
         let mut class_id = self.current_class(player_id).await;
+        // Gear with a required level stays in the bag below that level, like
+        // gear dropped on the wrong slot (#875).
+        let required = self.db.item_required_level(catalog_id).await.ok().flatten();
+        let level_class = gear_level_class(class_id, equip_slot, catalog_id);
+        let level = self.player_class_level(player_id, level_class).await;
+        if !meets_required_level(required, level) {
+            tracing::warn!(
+                player = player_id,
+                item = catalog_id,
+                required,
+                level_class,
+                level,
+                "EquipCommand: below the item's required level"
+            );
+            return;
+        }
         let mut redraw: Vec<u16> = vec![equip_slot];
         let mut switched = false;
         // A main hand of another class switches to that class; a class with
@@ -591,6 +639,23 @@ mod tests {
         assert!(is_class_change(17, 3)); // Warrior, a sword: Gladiator
         assert!(is_class_change(4, 23)); // Marauder, a cane: Conjurer
         assert!(!is_class_change(27, 23)); // White Mage, a cane
+    }
+
+    #[test]
+    fn required_levels_lock_gear_below_them() {
+        assert!(!meets_required_level(Some(49), 45)); // Fighter's Burgeonet at 45
+        assert!(meets_required_level(Some(49), 49));
+        assert!(meets_required_level(Some(45), 50));
+        assert!(meets_required_level(None, 1)); // optimal level only
+    }
+
+    #[test]
+    fn a_jobs_gear_counts_its_class_level() {
+        assert_eq!(gear_level_class(17, SLOT_HEAD, 8013503), 4); // Warrior: Marauder
+        assert_eq!(gear_level_class(4, SLOT_HEAD, 8013503), 4);
+        assert_eq!(gear_level_class(17, SLOT_MAINHAND, 4040305), 4); // an axe: a swap
+        assert_eq!(gear_level_class(17, SLOT_MAINHAND, 4030010), 3); // a sword: Gladiator
+        assert_eq!(gear_level_class(27, SLOT_MAINHAND, 5030101), 23); // White Mage, a cane
     }
 
     #[test]

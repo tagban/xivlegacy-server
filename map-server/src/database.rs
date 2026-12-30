@@ -4285,6 +4285,24 @@ impl Database {
             .await
     }
 
+    /// The level an item is locked behind: `level` when `levelType` is 1
+    /// (the client's "Required Level"), `None` for gear any level can wear
+    /// (`levelType` 0, "Optimal Level").
+    pub async fn item_required_level(&self, catalog_id: u32) -> Result<Option<i16>> {
+        self.conn
+            .call_db(move |c| {
+                let row = c
+                    .query_row(
+                        "SELECT level FROM gamedata_items WHERE catalogID = :id AND levelType = 1",
+                        named_params! { ":id": catalog_id },
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()?;
+                Ok(row.map(|l| l as i16))
+            })
+            .await
+    }
+
     /// The item in gear slot `equip_slot` for `class_id` (undergarments are
     /// stored under class 0): `(serverItemId, catalogId, quality)`.
     pub async fn equipped_item(
