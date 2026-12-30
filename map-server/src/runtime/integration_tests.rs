@@ -4322,6 +4322,7 @@ async fn equipped_mainhand_weapon_populates_modifiers_and_damage() {
         has_protect: false,
         has_shell: false,
         has_stoneskin: false,
+        is_player: false,
     };
     // rng=0.0 → minimum deviation (0.96). base = (20 + 0.85*30 + 23)
     // × 0.4 = 27.4; × 0.96 = 26.3 → rounds to 26.

@@ -206,6 +206,12 @@ pub enum Modifier {
     /// actor lands, after the defender's mitigation: a battle NPC pool's
     /// `combatDmgMult` 0.25 is -75, 1.5 is +50 (#538). Server-only.
     DamageDealtPercent = 208,
+    /// The Defense of the armor a player wears (`gamedata_items_armor.defense`
+    /// summed over every equipped piece, shields included), kept apart from
+    /// `Defense` so it only counts where a monster hits a player (#863):
+    /// players' hits on monsters, allies and other players keep using
+    /// `Defense` alone. Server-only.
+    ArmorDefense = 209,
 }
 
 impl Modifier {
@@ -333,6 +339,7 @@ impl Modifier {
             206 => Self::LightningWard,
             207 => Self::WaterWard,
             208 => Self::DamageDealtPercent,
+            209 => Self::ArmorDefense,
             _ => return None,
         })
     }

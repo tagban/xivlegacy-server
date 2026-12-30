@@ -176,6 +176,7 @@ mod integration_tests {
                 has_protect: false,
                 has_shell: false,
                 has_stoneskin: false,
+                is_player: false,
             };
             let def = utils::CombatView {
                 actor_id: 2,
@@ -187,6 +188,7 @@ mod integration_tests {
                 has_protect: false,
                 has_shell: false,
                 has_stoneskin: false,
+                is_player: false,
             };
             utils::finish_action_spell(
                 &atk,

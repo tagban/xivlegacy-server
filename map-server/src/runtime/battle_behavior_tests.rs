@@ -342,6 +342,42 @@ async fn real_scene_at(
     sc
 }
 
+/// Cloth and heavy armor Defense for a level: the 10th and 90th
+/// percentile of `gamedata_items_armor` summed over the six armor slots by
+/// item level (#863). Level 1 is the starter kits plus undergarments
+/// (25-32).
+fn armor_range(level: i16) -> (f64, f64) {
+    const PTS: [(f64, f64, f64); 7] = [
+        (1.0, 25.0, 32.0),
+        (5.0, 34.0, 44.0),
+        (10.0, 43.0, 60.0),
+        (20.0, 71.0, 111.0),
+        (30.0, 119.0, 173.0),
+        (40.0, 201.0, 291.0),
+        (50.0, 342.0, 522.0),
+    ];
+    let l = f64::from(level.clamp(1, 50));
+    let w = PTS.windows(2).find(|w| l <= w[1].0).unwrap();
+    let t = (l - w[0].0) / (w[1].0 - w[0].0);
+    (
+        w[0].1 + t * (w[1].1 - w[0].1),
+        w[0].2 + t * (w[1].2 - w[0].2),
+    )
+}
+
+/// Dress the player in `armor` Defense of armor (what the stat rebuild
+/// sums from the pieces worn; the pieces themselves are tested in
+/// `gear_stats_tests`).
+async fn set_armor(sc: &Scene, armor: f64) {
+    let h = sc.registry.get(PLAYER).await.unwrap();
+    h.character
+        .write()
+        .await
+        .chara
+        .mods
+        .set(Modifier::ArmorDefense, armor);
+}
+
 async fn set_hp(sc: &Scene, id: u32, v: i32) {
     let h = sc.registry.get(id).await.unwrap();
     let mut c = h.character.write().await;
@@ -2145,6 +2181,7 @@ async fn battle_balance_auto_attacks() {
         let cmd = cmds.iter().find(|c| c.job == class).unwrap().clone();
         for (lvl, mlvl) in [
             (1i16, 1i16),
+            (3, 3),
             (5, 5),
             (10, 10),
             (15, 15),
@@ -2163,16 +2200,31 @@ async fn battle_balance_auto_attacks() {
                 i32::from(h.character.read().await.chara.max_hp)
             };
             let pm = autos(&sc, &env, PLAYER, ENEMY, 9).await;
-            let mp = autos(&sc, &env, ENEMY, PLAYER, 9).await;
+            // The monster's swing in no armor, cloth, ordinary and heavy
+            // armor for the level (#863).
+            let (cloth, heavy) = armor_range(lvl);
+            let ordinary = crate::battle::utils::ordinary_armor(lvl);
+            let mut by_armor = [0i32; 4];
+            for (i, armor) in [0.0, cloth, ordinary, heavy].into_iter().enumerate() {
+                set_armor(&sc, armor).await;
+                by_armor[i] = autos(&sc, &env, ENEMY, PLAYER, 25).await;
+            }
+            let mp = by_armor[2];
             let mobhp = mob_hp(mlvl);
             let (p_share, m_share) = (
                 f64::from(pm) / f64::from(mobhp),
                 f64::from(mp) / f64::from(php),
             );
             println!(
-                "{class:>3} {lvl:>3} {mlvl:>3} {php:>4} {mobhp:>5} {pm:>4} {mp:>4} {:>5.1}% {:>5.1}%",
+                "{class:>3} {lvl:>3} {mlvl:>3} {php:>4} {mobhp:>5} {pm:>4} {mp:>4} {:>5.1}% {:>5.1}%   none/cloth/ord/heavy {:?} = {}",
                 100.0 * p_share,
-                100.0 * m_share
+                100.0 * m_share,
+                by_armor,
+                by_armor
+                    .iter()
+                    .map(|v| format!("{:.1}%", 100.0 * f64::from(*v) / f64::from(php)))
+                    .collect::<Vec<_>>()
+                    .join("/")
             );
             // Retail monster HP climbs fast from 40 and these players wear
             // no armor: 3% is the floor there.
@@ -2184,10 +2236,33 @@ async fn battle_balance_auto_attacks() {
                         100.0 * p_share
                     ));
                 }
-                if !(0.04..=0.10).contains(&m_share) {
+                // Ordinary armor for the level: about 7% a swing (retail
+                // 56-63 on a 750 HP gladiator). No armor takes more,
+                // heavy less, and nothing falls to 0.
+                let share = |v: i32| f64::from(v) / f64::from(php);
+                for (i, (name, lo, hi)) in [
+                    ("no armor", 0.085, 0.14),
+                    ("cloth", 0.055, 0.10),
+                    ("ordinary", 0.055, 0.09),
+                    ("heavy", 0.035, 0.085),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if !(lo..=hi).contains(&share(by_armor[i])) {
+                        problems.push(format!(
+                            "class {class} L{lvl}: monster swing in {name} {} = {:.1}% of {php} HP",
+                            by_armor[i],
+                            100.0 * share(by_armor[i])
+                        ));
+                    }
+                }
+                // (one HP of room between ordinary and heavy: at level 30 they are
+                // 3-4 apart, about the swing's random spread)
+                if !(by_armor[0] > by_armor[2] && by_armor[2] + 1 >= by_armor[3] && by_armor[3] > 0)
+                {
                     problems.push(format!(
-                        "class {class} L{lvl}: monster swing {mp} = {:.0}% of {php} HP",
-                        100.0 * m_share
+                        "class {class} L{lvl}: armor doesn't order the monster's swing: {by_armor:?}"
                     ));
                 }
             } else if class == 3 {
@@ -2489,6 +2564,7 @@ async fn player_hit_rate(sc: &Scene) -> f64 {
         has_protect: false,
         has_shell: false,
         has_stoneskin: false,
+        is_player: false,
     };
     crate::battle::utils::get_hit_rate(
         &view(PLAYER, &p, &pm, &ps),
