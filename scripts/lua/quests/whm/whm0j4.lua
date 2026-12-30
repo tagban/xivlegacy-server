@@ -17,8 +17,8 @@ same end is coming. A bandit and his men prey on travelers at the land
 bridge south of Camp Bearded Rock, likely under the elementals' sway; free
 them (processEventStart). Walking onto the bridge starts the fight
 (SimpleContentWhm0j401). With the bandits freed, Oha-Sok leaves you a
-warning (processEventNQ cutscene, processEventLS); back at the cave Raya-O
-hears it all (processEventClear).
+warning (processEventNQ cutscene) and Raya-O calls by linkpearl; back at
+the cave Raya-O hears it all (processEventClear).
 
 The bandits' own battle class isn't known; bandit spearmen stand in.
 
@@ -29,6 +29,8 @@ local SEQ_010	= 10;	-- Return to Raya-O-Senna.
 
 local ENPC_RAYA_O_SENNA	= 1001570;
 local BRIDGE_TRIGGER	= 1090923;
+-- Speaker the client's processEventLS names (shown as Raya-O-Senna).
+local WHM0J4_LS_SPEAKER	= 2700007;
 
 local FIGHT = { 128, 45.0, 46.0, 155.0, 0.0 };
 
@@ -80,7 +82,11 @@ end
 -- The bandits are freed; Oha-Sok's warning.
 jobQuest.registerFight(111244, SEQ_000, function(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEventNQ");
-	callClientFunction(player, "delegateEvent", player, quest, "processEventLS");
+	-- Raya-O's linkpearl call. The client's processEventLS shows line 38
+	-- of the global NPC linkpearl sheet (Tataru's MSQ invitation), but the
+	-- message it means is line 38 of whm0j4's own text, so send that one
+	-- from the same speaker (#860).
+	player:SendGameMessageLocalizedDisplayName(quest, 38, MESSAGE_TYPE_NPC_LINKSHELL, WHM0J4_LS_SPEAKER);
 	quest:StartSequence(SEQ_010);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
