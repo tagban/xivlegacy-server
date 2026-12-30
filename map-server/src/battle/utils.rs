@@ -1646,14 +1646,14 @@ mod tests {
         const BOSSES: [(&str, i16, f64); 10] = [
             ("war0j6_curious_gorge", 50, 0.25),
             ("mnk0j6_widargelt", 50, 0.25),
-            ("whm0j4_bandit", 36, 1.0),
-            ("whm0j6_wind_elemental", 45, 0.4),
-            ("whm0j6_earth_elemental", 45, 0.4),
+            ("whm0j4_bandit", 36, 0.35),
+            ("whm0j6_wind_elemental", 45, 0.35),
+            ("whm0j6_earth_elemental", 45, 0.35),
             ("pld0j5_jenlyns", 45, 0.25),
             ("pld0j5_sultansworn_elite", 41, 0.25),
-            ("brd0j4_ixali_limbcutter", 42, 1.0),
-            ("brd0j6_ixali_cloudwalker", 46, 1.0),
-            ("drg0j6_drake", 46, 1.0),
+            ("brd0j4_ixali_limbcutter", 42, 0.4),
+            ("brd0j6_ixali_cloudwalker", 46, 0.45),
+            ("drg0j6_drake", 46, 0.45),
         ];
         let floor = crate::gameplay::QUEST_DAMAGE_FLOOR_DEFAULT as f64 / 100.0;
         for (name, l, mult) in BOSSES {
@@ -1856,6 +1856,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Every hostile quest group two or more levels below its quest
+    /// (`gamedata_quests.minLevel`): one swing on a player at the quest's
+    /// level, in ordinary armor, takes at most 4.5% of max HP. These groups
+    /// come in threes to sixes and were tuned while the reversed level gap
+    /// made them nearly harmless; at `combatDmgMult` 1.0 they take about 6%
+    /// and War0j1 can't be won solo (#878).
+    #[tokio::test]
+    async fn quest_groups_below_their_quest_stay_winnable() {
+        use common::db::ConnCallExt;
+        let conn = common::sql::Connection::open(&common::test_db::fresh_blocking())
+            .await
+            .expect("open db");
+        let groups: Vec<(String, i64, i64, f64)> = conn
+            .call_db(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT g.scriptName, g.minLevel, q.minLevel, p.combatDmgMult
+                       FROM server_battlenpc_groups g
+                       JOIN server_battlenpc_pools p ON p.poolId = g.poolId
+                       JOIN gamedata_quests q
+                         ON SUBSTRING_INDEX(LOWER(g.scriptName), '_', 1) = LOWER(q.className)
+                      WHERE g.allegiance = 0 AND g.minLevel <= q.minLevel - 2",
+                )?;
+                let rows = stmt.query_map((), |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, f64>(3)?))
+                })?;
+                rows.collect::<Result<Vec<_>, _>>()
+            })
+            .await
+            .expect("query");
+        assert!(groups.len() >= 40, "only {} groups found", groups.len());
+        let play = crate::gameplay::Gameplay::DEFAULT;
+        let mut too_hard = Vec::new();
+        for (name, foe, quest, mult) in groups {
+            let (foe, quest) = (foe as i16, quest as i16);
+            let hit = monster_hits(foe, quest, &player_mods(quest, ordinary_armor(quest)), 1.0);
+            let share = play.monster_damage_mult(Some(mult)) * hit / player_base_hp(quest);
+            if share > 0.045 {
+                too_hard.push(format!("{name} L{foe} at L{quest}: {:.1}%", share * 100.0));
+            }
+        }
+        assert!(too_hard.is_empty(), "{too_hard:#?}");
     }
 
     /// The quest bosses' magic moves (Updraft for Brd0j4/0j6's Ixali; the
