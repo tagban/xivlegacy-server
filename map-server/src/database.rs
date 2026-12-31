@@ -4486,8 +4486,16 @@ impl Database {
 
     /// Give class `to` the gear class `from` is wearing (all but the
     /// weapons), when `to` has none of its own yet. A first switch to a
-    /// class then keeps the outfit instead of stripping it.
-    pub async fn copy_class_equipment(&self, chara_id: u32, from: u8, to: u8) -> Result<usize> {
+    /// class then keeps the outfit instead of stripping it. Pieces with a
+    /// required level above `to_level` (the new class's level) stay behind,
+    /// as `equip_gear` would refuse them for that class (#875).
+    pub async fn copy_class_equipment(
+        &self,
+        chara_id: u32,
+        from: u8,
+        to: u8,
+        to_level: i16,
+    ) -> Result<usize> {
         self.conn
             .call_db(move |c| {
                 let has: i64 = c.query_row(
@@ -4500,9 +4508,13 @@ impl Database {
                 }
                 let n = c.execute(
                     r"INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId)
-                      SELECT characterId, :to, equipSlot, itemId FROM characters_inventory_equipment
-                      WHERE characterId = :cid AND classId = :from AND equipSlot > 1",
-                    named_params! { ":cid": chara_id, ":from": from, ":to": to },
+                      SELECT cie.characterId, :to, cie.equipSlot, cie.itemId
+                      FROM characters_inventory_equipment cie
+                      JOIN server_items si ON si.id = cie.itemId
+                      LEFT JOIN gamedata_items gi ON gi.catalogID = si.itemId AND gi.levelType = 1
+                      WHERE cie.characterId = :cid AND cie.classId = :from AND cie.equipSlot > 1
+                        AND (gi.catalogID IS NULL OR gi.level <= :lvl)",
+                    named_params! { ":cid": chara_id, ":from": from, ":to": to, ":lvl": to_level },
                 )?;
                 Ok(n)
             })
@@ -7306,6 +7318,54 @@ mod battle_npc_spawn_tests {
             (223129, 1_000, 600, 10, 2)
         );
         assert!(r.saved_at > 1_000, "saved_at is stamped by the save");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A first switch to a class copies the outfit, but not a piece whose
+    /// required level the new class hasn't reached: a level 50 Warrior in
+    /// the Fighter's Cuirass (requires 50) who picks up a level 15
+    /// Gladiator's sword keeps the Steel Sallet (optimal level only) and
+    /// leaves the cuirass on the Marauder.
+    #[tokio::test]
+    async fn class_copy_skips_gear_above_the_new_class_level() {
+        let path = tempdb("class_copy_level");
+        let db = Database::open(&path).await.expect("open db");
+        let n = db
+            .conn
+            .call_db(|c| {
+                c.execute(
+                    "INSERT INTO server_items (id, itemId, quantity, quality) VALUES (9001, 8032703, 1, 1), (9002, 8011607, 1, 1)",
+                    [],
+                )?;
+                c.execute(
+                    "INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId) VALUES (77, 4, 10, 9001), (77, 4, 8, 9002)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await;
+        n.expect("seed");
+        assert_eq!(
+            db.copy_class_equipment(77, 4, 3, 15).await.expect("copy"),
+            1
+        );
+        let copied: Vec<i64> = db
+            .conn
+            .call_db(|c| {
+                let mut st = c.prepare(
+                    "SELECT itemId FROM characters_inventory_equipment WHERE characterId = 77 AND classId = 3 ORDER BY itemId",
+                )?;
+                let rows = st.query_map([], |r| r.get(0))?.collect::<std::result::Result<Vec<i64>, _>>()?;
+                Ok(rows)
+            })
+            .await
+            .expect("read");
+        assert_eq!(copied, vec![9002]);
+        // At 50 the cuirass comes along.
+        assert_eq!(
+            db.copy_class_equipment(77, 4, 2, 50).await.expect("copy"),
+            2
+        );
         let _ = std::fs::remove_file(&path);
     }
 
