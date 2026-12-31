@@ -8317,6 +8317,10 @@ mod remove_items_tests {
 
     const A: u32 = 946_001;
     const B: u32 = 946_002;
+    /// Owner for the rollback test only: its failure hook is process-wide
+    /// and keyed by owner, and the tests run in parallel, so no other test
+    /// may remove from this owner's bag while the hook is on.
+    const C: u32 = 946_003;
     const X: u32 = 90_946_001;
     const Y: u32 = 90_946_002;
 
@@ -8513,13 +8517,13 @@ mod remove_items_tests {
     #[tokio::test]
     async fn a_failure_before_commit_changes_nothing() {
         let db = open().await;
-        db.add_harvest_item(A, X, 10, 1).await.unwrap();
-        db.add_harvest_item(A, Y, 1, 1).await.unwrap();
-        let before = bag(&db, A).await;
-        REMOVE_FAIL_BEFORE_COMMIT.store(A, std::sync::atomic::Ordering::SeqCst);
+        db.add_harvest_item(C, X, 10, 1).await.unwrap();
+        db.add_harvest_item(C, Y, 1, 1).await.unwrap();
+        let before = bag(&db, C).await;
+        REMOVE_FAIL_BEFORE_COMMIT.store(C, std::sync::atomic::Ordering::SeqCst);
         let r = db
             .remove_items(
-                A,
+                C,
                 0,
                 RemoveTarget::Catalog {
                     catalog_id: X,
@@ -8529,7 +8533,7 @@ mod remove_items_tests {
             .await;
         REMOVE_FAIL_BEFORE_COMMIT.store(0, std::sync::atomic::Ordering::SeqCst);
         assert!(r.is_err(), "{r:?}");
-        assert_eq!(bag(&db, A).await, before);
+        assert_eq!(bag(&db, C).await, before);
     }
 
     #[tokio::test]
