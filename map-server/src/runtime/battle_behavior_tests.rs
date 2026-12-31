@@ -725,7 +725,22 @@ async fn end_combo(sc: &Scene) {
 }
 
 /// Median damage of `cmd` over `n` landed presses; `before` runs first
-/// each time (a combo opener) when given.
+/// each time (a combo opener) when given. Partially resisted spells are
+/// left out on both sides (#936): about one cast in seven is, and when
+/// eight of 15 combo finishers were, the median read Thunder → Thundara
+/// as 1.17x though every unresisted finisher had its 1.5x.
+/// Does the row read as a partially resisted spell?
+fn partially_resisted(text: u16) -> bool {
+    use crate::battle::effects::HitType;
+    [
+        HitType::SingleResist,
+        HitType::DoubleResist,
+        HitType::TripleResist,
+    ]
+    .into_iter()
+    .any(|t| crate::battle::utils::magical_hit_text_id(t) == text)
+}
+
 async fn median_damage(
     sc: &mut Scene,
     cmd: &BattleCommand,
@@ -757,7 +772,11 @@ async fn median_damage(
             }
         }
         let o = press(sc, cmd).await;
-        if o.damage_main > 0 {
+        let resisted = o
+            .rows
+            .iter()
+            .any(|r| r.1 == ENEMY && partially_resisted(r.3));
+        if o.damage_main > 0 && !resisted {
             v.push(o.damage_main);
         }
     }
