@@ -16,7 +16,7 @@ function onEventStarted(player, actor, triggerName, name, arg2, arg3, arg4, acto
 			player:PartyPromote(name);
 		end
 	else
-		player:SendGameMessage(player, worldMaster, 30540, 0x20);
+		player:SendGameMessage(worldMaster, 30540, 0x20);
 	end
 	
 	player:EndEvent();

@@ -41,7 +41,7 @@ function purchaseItem(player, location, itemId, quantity, quality, price, curren
             player:SendGameMessage(worldMaster, 60022, MESSAGE_TYPE_SYSTEM);
         elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
             -- You cannot have more than one <itemId> <quality> in your possession at any given time.
-            player:SendGameMessage(player, worldMaster, 40279, MESSAGE_TYPE_SYSTEM, itemId, quality);
+            player:SendGameMessage(worldMaster, 40279, MESSAGE_TYPE_SYSTEM, itemId, quality);
         elseif (invCheck == INV_ERROR_SYSTEM_ERROR) then
             player:SendMessage(0x20, "", "[DEBUG] Server Error on adding item.");
         elseif (invCheck == INV_ERROR_SUCCESS) then
@@ -50,20 +50,20 @@ function purchaseItem(player, location, itemId, quantity, quality, price, curren
             
             if (currency == 1000001) then  -- If Gil
                 -- You purchase <quantity> <itemId> <quality> for <price> gil.
-                player:SendGameMessage(player, worldMaster, 25061, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, price); 
+                player:SendGameMessage(worldMaster, 25061, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, price); 
             
             elseif (currency == 1000201 or currency == 1000202 or currency == 1000203) then  -- If Grand Company seal
                 -- You exchange <quantity> <GC seals> for <quantity> <itemId> <quality>.
-                player:SendGameMessage(player, worldMaster, 25275, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, price, player.gcCurrent);
+                player:SendGameMessage(worldMaster, 25275, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, price, player.gcCurrent);
                 
             elseif (currency >= 1000101 and currency <= 1000123) then -- If Guild mark
                 -- You trade <quantity> <itemId> <quality> for <quantity> <itemId> <quality>.
-                player:SendGameMessage(player, GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, currency, 1, itemId, 1, price, quantity);
+                player:SendGameMessage(GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, currency, 1, itemId, 1, price, quantity);
             end 
         end
     else
         -- You do not have enough gil.  (Should never see this)
-        player:SendGameMessage(player, worldMaster, 25065, MESSAGE_TYPE_SYSTEM);
+        player:SendGameMessage(worldMaster, 25065, MESSAGE_TYPE_SYSTEM);
     end
     return
 end

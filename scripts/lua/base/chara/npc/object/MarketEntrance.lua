@@ -131,7 +131,7 @@ function onEventStarted(player, npc, triggerName)
                 player:SendMessage(0x20, "", "The Mercantile Wards are not open on this server yet.");
         elseif (choice == 1512 or choice == 2526 or choice == 3514) then -- GC Office
                 warp = GC_ENTRANCE[choice];
-                player:SendGameMessage(player, worldMaster, 60004, 0x20, choice);
+                player:SendGameMessage(worldMaster, 60004, 0x20, choice);
                 wait(1);
                 GetWorldManager():DoZoneChange(player, warp[1], nil, 0, 0x02, warp[2], warp[3], warp[4], math.pi);
                 break;

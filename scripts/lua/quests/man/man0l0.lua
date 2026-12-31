@@ -145,7 +145,7 @@ function onPush(player, quest, npc)
 		if (classId == PRIVAREA_PAST_EXIT) then
 			if (eventName == "caution") then
 				worldMaster = GetWorldMaster();
-				player:SendGameMessage(player, worldMaster, 34109, 0x20);
+				player:SendGameMessage(worldMaster, 34109, 0x20);
 			elseif (eventName == "exit") then		
 			end
 		end
