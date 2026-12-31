@@ -576,12 +576,14 @@ pub async fn apply_runtime_lua_command(
             item_package,
             slot,
             quantity,
+            expected_unique_id,
         } => {
             apply_remove_item_at_slot(
                 actor_id,
                 item_package,
                 slot,
                 quantity,
+                expected_unique_id,
                 registry,
                 Some(world),
                 db,
@@ -7039,6 +7041,23 @@ pub async fn apply_sell_item_at_slot(
     if quantity > row.quantity {
         return refuse("slot doesn't hold that many");
     }
+    // Gear any class has equipped (a gear set the client doesn't show from
+    // another class too) stays: say why, since the window offered it.
+    if !matches!(
+        db.is_item_equipped(actor_id, row.unique_id).await,
+        Ok(false)
+    ) {
+        apply_send_message(
+            actor_id,
+            0x20,
+            "",
+            "That item is equipped by one of your classes and can't be sold.",
+            registry,
+            world,
+        )
+        .await;
+        return refuse("item is equipped");
+    }
     let cost = i64::from(quantity) * i64::from(unit_price);
     let held: i64 = match db
         .get_item_package(actor_id, crate::inventory::PKG_CURRENCY_CRYSTALS as u32)
@@ -7059,6 +7078,7 @@ pub async fn apply_sell_item_at_slot(
         crate::inventory::PKG_NORMAL,
         slot,
         Some(quantity),
+        Some(row.unique_id),
         registry,
         Some(world),
         db,
@@ -7098,11 +7118,13 @@ pub async fn apply_sell_item_at_slot(
     paid
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn apply_remove_item_at_slot(
     actor_id: u32,
     item_package: u16,
     slot: u16,
     quantity: Option<i32>,
+    expected_unique_id: Option<u64>,
     registry: &ActorRegistry,
     world: Option<&WorldManager>,
     db: &Database,
@@ -7129,6 +7151,27 @@ pub async fn apply_remove_item_at_slot(
         );
         return 0;
     };
+    let tell = |text: &'static str| async move {
+        if let Some(w) = world {
+            apply_send_message(actor_id, 0x20, "", text, registry, w).await;
+        }
+    };
+    // The item the caller saw there has moved (the bag closed a gap since
+    // its window drew): leave whatever is there now.
+    if let Some(expected) = expected_unique_id
+        && expected != row.unique_id
+    {
+        tracing::warn!(
+            actor = actor_id,
+            package = item_package,
+            slot,
+            expected,
+            found = row.unique_id,
+            "RemoveItemAtSlot: the slot holds another item now, nothing removed",
+        );
+        tell("That item has moved in your bag. Reopen the window and try again.").await;
+        return 0;
+    }
     // Gear a class has equipped stays put: discarding or selling it would
     // leave that class's gear slot pointing at nothing.
     match db.is_item_equipped(actor_id, row.unique_id).await {
@@ -7141,6 +7184,7 @@ pub async fn apply_remove_item_at_slot(
                 item = row.item_id,
                 "RemoveItemAtSlot: the item is equipped, nothing removed",
             );
+            tell("That item is equipped by one of your classes.").await;
             return 0;
         }
         Err(e) => {

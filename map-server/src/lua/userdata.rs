@@ -5926,7 +5926,7 @@ impl UserData for LuaItemPackage {
         // checks again against the database.
         methods.add_method(
             "RemoveItemAtSlot",
-            |_, this, (slot, quantity): (u16, Option<i32>)| {
+            |_, this, (slot, quantity, expected): (u16, Option<i32>, Option<u64>)| {
                 // A retainer's bag isn't kept by slot on the server yet: a
                 // remove by slot would read the player tables with the
                 // retainer's id. Refuse rather than move the wrong item.
@@ -5942,6 +5942,8 @@ impl UserData for LuaItemPackage {
                         item_package: this.package_code,
                         slot,
                         quantity,
+                        // 0 = no id given
+                        expected_unique_id: expected.filter(|&id| id != 0),
                     },
                 );
                 Ok(())

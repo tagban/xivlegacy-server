@@ -2111,12 +2111,14 @@ impl PacketProcessor {
                 item_package,
                 slot,
                 quantity,
+                expected_unique_id,
             } => {
                 crate::runtime::quest_apply::apply_remove_item_at_slot(
                     actor_id,
                     item_package,
                     slot,
                     quantity,
+                    expected_unique_id,
                     &self.registry,
                     Some(&self.world),
                     &self.db,

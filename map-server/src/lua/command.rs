@@ -626,6 +626,10 @@ pub enum LuaCommand {
         item_package: u16,
         slot: u16,
         quantity: Option<i32>,
+        /// The server item id the caller expects at the slot (the client's
+        /// discard sends it): anything else there is left alone, so a
+        /// window that hasn't redrawn can't discard the wrong item.
+        expected_unique_id: Option<u64>,
     },
     /// `package:SellItemAtSlot(slot, quantity, itemId, quality, unitPrice,
     /// currency)`: an NPC sale as one step. The server checks the slot

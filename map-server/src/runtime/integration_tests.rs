@@ -1519,6 +1519,7 @@ async fn remove_item_at_slot_takes_only_what_the_slot_holds() {
             crate::inventory::PKG_NORMAL,
             slot,
             qty,
+            None,
             &registry,
             None,
             &db,
@@ -1533,9 +1534,35 @@ async fn remove_item_at_slot_takes_only_what_the_slot_holds() {
     assert_eq!(remove(0, Some(2)).await, 2);
     assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 3)]);
 
+    // A discard names the item it saw: the mint's id at the sinew's slot
+    // (a window that hasn't redrawn) removes nothing; the right id does.
+    let ids = db
+        .get_item_package(42, crate::inventory::PKG_NORMAL as u32)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.unique_id)
+        .collect::<Vec<_>>();
+    let remove_seen = |slot: u16, id: u64| {
+        crate::runtime::quest_apply::apply_remove_item_at_slot(
+            42,
+            crate::inventory::PKG_NORMAL,
+            slot,
+            Some(1),
+            Some(id),
+            &registry,
+            None,
+            &db,
+        )
+    };
+    assert_eq!(remove_seen(0, ids[1]).await, 0, "another item's id");
+    assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 3)]);
+    assert_eq!(remove_seen(1, ids[1]).await, 1);
+    assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 2)]);
+
     // the whole stack: the mint closes the hole at slot 0
     assert_eq!(remove(0, None).await, 3);
-    assert_eq!(bag().await, vec![(0, MINT, 3)]);
+    assert_eq!(bag().await, vec![(0, MINT, 2)]);
 }
 
 /// An NPC sale pays for exactly what it removed, and refuses (with nothing
@@ -1643,6 +1670,7 @@ async fn sell_item_at_slot_pays_only_for_what_it_removes() {
             42,
             crate::inventory::PKG_NORMAL,
             2,
+            None,
             None,
             &registry,
             None,
