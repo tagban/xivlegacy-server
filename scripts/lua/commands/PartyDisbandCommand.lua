@@ -21,7 +21,7 @@ function onEventStarted(player, actor, name)
 	if (player:IsPartyLeader()) then
 		player:PartyKickPlayer(name);
 	else
-		player:SendGameMessage(player, worldMaster, 30540, 0x20);
+		player:SendGameMessage(worldMaster, 30540, 0x20);
 	end
 	
 	player:EndEvent();

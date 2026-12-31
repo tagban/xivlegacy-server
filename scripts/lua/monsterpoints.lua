@@ -148,7 +148,7 @@ function MonsterPointsBuy(player, index)
     player:GetItemPackage(INVENTORY_NORMAL):AddItem(g[1], 1, 1);
     player:GetItemPackage(INVENTORY_CURRENCY):RemoveItem(MP_ITEM, g[2]);
     -- You trade <price> <Monster Points> for <1> <item>.
-    player:SendGameMessage(player, GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, MP_ITEM, 1, g[1], 1, g[2], 1);
+    player:SendGameMessage(GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, MP_ITEM, 1, g[1], 1, g[2], 1);
     info(player, string.format("%s is yours. %d Monster Points left.",
         MP_GOOD_NAMES[index], MonsterPointsBalance(player) - g[2]));
     return true;

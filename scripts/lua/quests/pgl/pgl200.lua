@@ -393,7 +393,7 @@ function onPush(player, quest, npc, eventName)
 		-- warns, "exit" at 60 leaves the shop.
 		player:EndEvent();
 		if (eventName == "caution") then
-			player:SendGameMessage(player, GetWorldMaster(), TEXT_LEAVING_AREA, 0x20);
+			player:SendGameMessage(GetWorldMaster(), TEXT_LEAVING_AREA, 0x20);
 		elseif (eventName == "exit") then
 			GetWorldManager():WarpToPublicArea(player);
 		end

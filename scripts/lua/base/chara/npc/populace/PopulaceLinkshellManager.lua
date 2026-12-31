@@ -50,10 +50,10 @@ function onEventStarted(player, npc, triggerName)
 		if (result == 0) then
 			callClientFunction(player, "eventTalkStepMakeupDone");
 		elseif (result == 1) then
-			player:SendGameMessage(player, GetWorldMaster(), 25121, 0x20); --LS already exists
+			player:SendGameMessage(GetWorldMaster(), 25121, 0x20); --LS already exists
 			callClientFunction(player, "eventTalkStepBreakDone");
 		elseif (result == 2) then
-			player:SendGameMessage(player, GetWorldMaster(), 25122, 0x20); --Cannot use this name (reserved/banned)
+			player:SendGameMessage(GetWorldMaster(), 25122, 0x20); --Cannot use this name (reserved/banned)
 			callClientFunction(player, "eventTalkStepBreakDone");
 		elseif (result == 3) then
 		end

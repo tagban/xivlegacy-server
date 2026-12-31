@@ -14,11 +14,11 @@ function onEventStarted(player, actor, triggerName, isGoobbue)
 		
 		if (isGoobbue ~= true) then
 			player:ChangeMusic(83);
-			player:SendGameMessage(player, worldMaster, 26001, 0x20);
+			player:SendGameMessage(worldMaster, 26001, 0x20);
 			player:SetMountState(1);
 		else
 			player:ChangeMusic(98);
-			player:SendGameMessage(player, worldMaster, 26019, 0x20);
+			player:SendGameMessage(worldMaster, 26019, 0x20);
 			player:SetMountState(2);
 		end
 		
@@ -30,12 +30,12 @@ function onEventStarted(player, actor, triggerName, isGoobbue)
 		worldMaster = GetWorldMaster();
 		
 		if (player.rentalExpireTime ~= 0) then
-			player:SendGameMessage(player, worldMaster, 26004, 0x20); --You dismount.
+			player:SendGameMessage(worldMaster, 26004, 0x20); --You dismount.
 		else
 			if (player:GetMountState() == 1) then
-				player:SendGameMessage(player, worldMaster, 26003, 0x20); --You dismount X.
+				player:SendGameMessage(worldMaster, 26003, 0x20); --You dismount X.
 			else
-				player:SendGameMessage(player, worldMaster, 26021, 0x20); --You dismount your Gobbue.
+				player:SendGameMessage(worldMaster, 26021, 0x20); --You dismount your Gobbue.
 			end
 		end
 		

@@ -28,7 +28,7 @@ function onEventStarted(player, npc)
 		if (ownedQuest:GetPhase() == 0) then				
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");		
 			worldMaster = GetWorldMaster();
-			player:SendGameMessage(player, worldMaster, 25225, ownedQuest:GetQuestId());	
+			player:SendGameMessage(worldMaster, 25225, ownedQuest:GetQuestId());	
 			player:SendDataPacket("attention", worldMaster, "", 25225, ownedQuest:GetQuestId());	
 			ownedQuest:NextPhase(1);
 			npc:SetQuestGraphic(player, 0x0);

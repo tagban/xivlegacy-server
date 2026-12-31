@@ -113,7 +113,7 @@ function onEventStarted(player, npc, triggerName)
             wardSelect = callClientFunction(player, "eventPushStepPrvMarket", wardListStart, wardListCount, 0);
             
             if wardSelect and (wardSelect >= wardListStart and wardSelect <= (wardListStart+wardListCount)) then
-                player:SendGameMessage(player, worldMaster, 60004, 0x20, wardSelect);
+                player:SendGameMessage(worldMaster, 60004, 0x20, wardSelect);
                 warp = MARKETWARD_ENTRANCE[npcCity];
                 -- A random facing in [-pi, pi). math.random takes whole
                 -- numbers only, so (-3.14, 3.14) errored and left the player
@@ -131,12 +131,12 @@ function onEventStarted(player, npc, triggerName)
                 player:SendMessage(0x20, "", "The Mercantile Wards are not open on this server yet.");
         elseif (choice == 1512 or choice == 2526 or choice == 3514) then -- GC Office
                 warp = GC_ENTRANCE[choice];
-                player:SendGameMessage(player, worldMaster, 60004, 0x20, choice);
+                player:SendGameMessage(worldMaster, 60004, 0x20, choice);
                 wait(1);
                 GetWorldManager():DoZoneChange(player, warp[1], nil, 0, 0x02, warp[2], warp[3], warp[4], math.pi);
                 break;
         elseif (choice == 1087 or choice == 2091 or choice == 3091) then -- Exiting to City
-                player:SendGameMessage(player, worldMaster, 60004, 0x20, choice);
+                player:SendGameMessage(worldMaster, 60004, 0x20, choice);
                 warp = MARKETWARD_EXIT[npcCity];
                 wait(1);
                 GetWorldManager():DoZoneChange(player, warp[1], nil, 0, 0x02, warp[2], warp[3], warp[4], warp[5]);          

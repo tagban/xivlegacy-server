@@ -13,7 +13,7 @@ function onEventStarted(player, actor, triggerName, maxNumber)
 	result = math.random(0, maxNumber);
 	
 	worldMaster = GetWorldMaster();
-	player:SendGameMessage(player, worldMaster, 25342, 0x20, result, maxNumber);
+	player:SendGameMessage(worldMaster, 25342, 0x20, result, maxNumber);
 				
 	player:EndEvent();
 	

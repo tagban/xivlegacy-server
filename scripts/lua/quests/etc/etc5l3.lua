@@ -119,7 +119,7 @@ function onTalk(player, quest, npc)
             callClientFunction(player, "delegateEvent", player, quest, "processEventMYTESYNStart");
         end
         giveDossierItem(player);
-        player:SendGameMessage(player, GetWorldMaster(), 51149, MESSAGE_TYPE_SYSTEM, ITEM_HIDLIBRAND_DOSSIER);
+        player:SendGameMessage(GetWorldMaster(), 51149, MESSAGE_TYPE_SYSTEM, ITEM_HIDLIBRAND_DOSSIER);
         -- All three are innkeepers: the room this quest starts in is reached through them.
         innDeskTalk(player, classId);
         
@@ -254,7 +254,7 @@ function giveDossierItem(player)
     local invCheck = player:getItemPackage(INVENTORY_NORMAL):addItem(ITEM_HIDLIBRAND_DOSSIER, 1, 1);
             
     if (invCheck == INV_ERROR_SUCCESS) then
-        player:SendGameMessage(player, GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_HIDLIBRAND_DOSSIER, 1);
+        player:SendGameMessage(GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_HIDLIBRAND_DOSSIER, 1);
         return true;
     end
 end

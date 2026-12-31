@@ -8,7 +8,7 @@ function onEventStarted(player, npc)
         callClientFunction(player, "delegateEvent", player, Spl, "processEventELNAURE", 2);
         local invCheck = player:GetItemPackage(INVENTORY_NORMAL):AddItem(magickedPrism, 10, 1);
         if invCheck == INV_ERROR_SUCCESS then
-            player:SendGameMessage(player, GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM, magickedPrism, 10);
+            player:SendGameMessage(GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM, magickedPrism, 10);
         end
     else
         callClientFunction(player, "delegateEvent", player, Spl, "processEventELNAURE", 1);

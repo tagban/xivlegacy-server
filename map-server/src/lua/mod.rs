@@ -6639,4 +6639,43 @@ end
             bad.join("\n")
         );
     }
+
+    /// `GetWorldMaster()` is nil, so `SendGameMessage(player, GetWorldMaster(),
+    /// id, …)` makes the player the text owner, and the client shows nothing
+    /// for a World Master text (#920, checked in the client for 25xxx, 26xxx,
+    /// 30xxx, 34xxx, 40xxx, 50xxx, 51xxx and 60xxx ids). The World Master
+    /// form is `player:SendGameMessage(GetWorldMaster(), id, log, …)`.
+    #[test]
+    fn no_script_makes_the_player_own_a_world_master_text() {
+        fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, bad);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("lua") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // Calls can span lines, so look at the text with the
+                // whitespace taken out.
+                let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                for wm in ["worldMaster", "GetWorldMaster()", "wm"] {
+                    let needle = format!("SendGameMessage(player,{wm},");
+                    if flat.contains(&needle) {
+                        bad.push(format!("{}: {needle}", path.display()));
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts"));
+        let mut bad = Vec::new();
+        walk(root, &mut bad);
+        assert!(
+            bad.is_empty(),
+            "player-owned World Master text:\n{}",
+            bad.join("\n")
+        );
+    }
 }

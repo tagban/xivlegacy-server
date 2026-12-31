@@ -12,7 +12,7 @@ function onEventStarted(player, actor, triggerName)
 	if (player:IsPartyLeader()) then
 		player:PartyDisband(name)
 	else
-		player:SendGameMessage(player, worldMaster, 30540, 0x20);
+		player:SendGameMessage(worldMaster, 30540, 0x20);
 	end
 	
 	player:EndEvent();

@@ -91,9 +91,9 @@ function onTalk(player, quest, npc)
             else
                 callClientFunction(player, "delegateEvent", player, quest, "processEventOTOPAPOTTOPAStart_2");
             end 
-            player:SendGameMessage(player, GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070);  -- Log out in Mizzenmast Inn w/ item.
+            player:SendGameMessage(GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070);  -- Log out in Mizzenmast Inn w/ item.
         elseif (classId == MYTESYN) then
-            player:SendGameMessage(player, GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070); 
+            player:SendGameMessage(GetWorldMaster(), 51148, MESSAGE_TYPE_SYSTEM, 10011243, 1070); 
             -- He is still the Mizzenmast's innkeeper: the room this quest starts in is reached through him.
             innDeskTalk(player, classId);
         end
@@ -160,13 +160,13 @@ function giveWantedItem(player)
             
     if (invCheck == INV_ERROR_FULL) then
         -- Your inventory is full.
-        player:SendGameMessage(player, GetWorldMaster(), 60022, MESSAGE_TYPE_SYSTEM_ERROR);
+        player:SendGameMessage(GetWorldMaster(), 60022, MESSAGE_TYPE_SYSTEM_ERROR);
     elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
         -- You cannot have more than one <itemId> <quality> in your possession at any given time.
-        player:SendGameMessage(player, GetWorldMaster(), 40279, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_WANTED_GAUWYN, 1);
+        player:SendGameMessage(GetWorldMaster(), 40279, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_WANTED_GAUWYN, 1);
     elseif (invCheck == INV_ERROR_SYSTEM_ERROR) then
         player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "[DEBUG] Server Error on adding item.");
     elseif (invCheck == INV_ERROR_SUCCESS) then
-        player:SendGameMessage(player, GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_WANTED_GAUWYN, 1);
+        player:SendGameMessage(GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_WANTED_GAUWYN, 1);
     end
 end

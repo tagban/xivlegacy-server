@@ -109,7 +109,7 @@ function onPush(player, quest, npc)
         callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 1000, 1, 1, 9);
         player:AddExp(1000, player.charaWork.parameterSave.state_mainSkill[0], 0);
         
-        player:SendGameMessage(player, GetWorldMaster(), 51149, MESSAGE_TYPE_SYSTEM, ITEM_HIDLIBRAND_DOSSIER);
+        player:SendGameMessage(GetWorldMaster(), 51149, MESSAGE_TYPE_SYSTEM, ITEM_HIDLIBRAND_DOSSIER);
         local itemCheck = giveWantedItem(player);
         if (itemCheck == true) then
             player:CompleteQuest(quest);
@@ -139,7 +139,7 @@ function giveWantedItem(player)
     -- returned an INV_ERROR code), so nil counts as success here, or the
     -- quest never completed after handing over the dossier.
     if (invCheck == nil or invCheck == INV_ERROR_SUCCESS) then
-        player:SendGameMessage(player, GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_HIDLIBRAND_DOSSIER, 1);
+        player:SendGameMessage(GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_HIDLIBRAND_DOSSIER, 1);
         return true;
     end
 end

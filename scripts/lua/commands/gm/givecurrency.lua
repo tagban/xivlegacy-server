@@ -123,16 +123,16 @@ function onTrigger(player, argc, item, qty, name, lastName)
         
         if (invCheck == INV_ERROR_FULL) then
             -- Your inventory is full.
-            player:SendGameMessage(player, worldMaster, 60022, messageID);
+            player:SendGameMessage(worldMaster, 60022, messageID);
         elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
             -- You cannot have more than one <itemId> <quality> in your possession at any given time.
-            player:SendGameMessage(player, worldMaster, 40279, messageID, item, 1);
+            player:SendGameMessage(worldMaster, 40279, messageID, item, 1);
         elseif (invCheck == INV_ERROR_SYSTEM_ERROR) then
             player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "[DEBUG] Server Error on adding item.");
         elseif (invCheck == INV_ERROR_SUCCESS) then
             message = string.format("Added item %s to location %s to %s", item, location, player:GetName());
             player:SendMessage(MESSAGE_TYPE_SYSTEM, "", message);
-            player:SendGameMessage(player, worldMaster, 25246, messageID, item, qty);
+            player:SendGameMessage(worldMaster, 25246, messageID, item, qty);
         end
     end
 end;

@@ -45,12 +45,12 @@ function onEventStarted(player, actor, triggerName, commandValue, category, unk1
     
     if iconIndex ~= 0 then
         if categoryKind == 1 then
-            player:SendGameMessage(player, worldMaster, 30422, 0x20, player, iconIndex);
+            player:SendGameMessage(worldMaster, 30422, 0x20, player, iconIndex);
         elseif categoryKind == 2 then
-            player:SendGameMessage(player, worldMaster, 30412, 0x20, player, iconIndex);
+            player:SendGameMessage(worldMaster, 30412, 0x20, player, iconIndex);
         end
     elseif iconIndex == 0 then
-        player:SendGameMessage(player, worldMaster, 30413, 0x20, player, 0);
+        player:SendGameMessage(worldMaster, 30413, 0x20, player, 0);
     end
 
 	player:EndEvent();
