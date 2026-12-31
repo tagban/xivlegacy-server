@@ -1027,7 +1027,8 @@ impl UserData for Walkthrough {
         methods.add_function(
             "fillBag",
             |_, (this, free): (AnyUserData, Option<usize>)| {
-                this.borrow_mut::<Walkthrough>()?.fill_bag(free.unwrap_or(0));
+                this.borrow_mut::<Walkthrough>()?
+                    .fill_bag(free.unwrap_or(0));
                 Ok(this)
             },
         );
@@ -1041,7 +1042,10 @@ impl UserData for Walkthrough {
         methods.add_function("expectNoAddItem", |_, this: AnyUserData| {
             {
                 let w = this.borrow::<Walkthrough>()?;
-                if w.step.iter().any(|c| matches!(c, LuaCommand::AddItem { .. })) {
+                if w.step
+                    .iter()
+                    .any(|c| matches!(c, LuaCommand::AddItem { .. }))
+                {
                     return Err(lua_err(format!(
                         "expected no AddItem, got [{}]",
                         summarize(&w.step)
