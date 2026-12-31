@@ -1855,16 +1855,13 @@ mod tests {
             run("PartyTargetCommand", vec![int(100), int(1)]),
             vec![(WM, 30422, vec![me, 296])]
         );
-        // 30412 and 30413 stay silent (player-owned) until their params
-        // are right: "You is marked with", and icon 0 is a broken icon.
+        // 30412 stays silent (player-owned) until its actor param is right
+        // ("You is marked with"); clearing a mark sends nothing.
         assert_eq!(
             run("PartyTargetCommand", vec![int(100), int(2)]),
             vec![(ME, 30412, vec![me, 296])]
         );
-        assert_eq!(
-            run("PartyTargetCommand", vec![int(0), int(1)]),
-            vec![(ME, 30413, vec![me, 0])]
-        );
+        assert_eq!(run("PartyTargetCommand", vec![int(0), int(1)]), vec![]);
         // Not the party's leader: "That command can only be executed by
         // the party leader."
         for name in [
@@ -6775,11 +6772,6 @@ end
                 "commands/PartyTargetCommand.lua",
                 "30412",
                 "\"You is marked with\": wrong actor param",
-            ),
-            (
-                "commands/PartyTargetCommand.lua",
-                "30413",
-                "icon 0 shows as a broken icon",
             ),
             (
                 "base/chara/npc/object/MarketEntrance.lua",
