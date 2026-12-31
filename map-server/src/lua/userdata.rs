@@ -5773,7 +5773,56 @@ pub struct LuaItemPackage {
 
 /// `global.lua`'s `INV_ERROR_*` codes that `ItemPackage.AddItem` answers with.
 const INV_ERROR_SUCCESS: i64 = 0;
+const INV_ERROR_FULL: i64 = 1;
 const INV_ERROR_SYSTEM_ERROR: i64 = 3;
+
+/// Most of `catalog_id` one slot holds, from the item catalog the
+/// `GetItemGamedata` global reads; 99 when it isn't known.
+fn item_max_stack(lua: &mlua::Lua, catalog_id: u32) -> i32 {
+    lua.globals()
+        .get::<mlua::Function>("GetItemGamedata")
+        .ok()
+        .and_then(|f| {
+            f.call::<Option<mlua::AnyUserData>>(catalog_id)
+                .ok()
+                .flatten()
+        })
+        .and_then(|ud| ud.borrow::<LuaItemData>().ok().map(|d| d.stack_size as i32))
+        .filter(|&n| n > 0)
+        .unwrap_or(99)
+}
+
+/// Whether `qty` of an item fits in the bag as `slots` shows it (`(slot,
+/// item, quantity, quality)` per occupied slot): room left in stacks of the
+/// same item and quality, then new stacks in free slots, the same order the
+/// database adds in (#909). An empty `slots` means the bag wasn't read for
+/// this script: that answers yes, as before.
+pub(crate) fn bag_has_room(
+    slots: &[(u16, u32, i32, u8)],
+    catalog_id: u32,
+    quality: u8,
+    qty: i32,
+    max_stack: i32,
+) -> bool {
+    if slots.is_empty() {
+        return true;
+    }
+    let max_stack = max_stack.max(1);
+    let in_stacks: i32 = slots
+        .iter()
+        .filter(|(_, id, _, q)| *id == catalog_id && *q == quality)
+        .map(|(_, _, have, _)| (max_stack - have).max(0))
+        .sum();
+    let left = qty - in_stacks;
+    if left <= 0 {
+        return true;
+    }
+    let free = i32::from(crate::inventory::default_capacity(
+        crate::inventory::PKG_NORMAL,
+    )) - slots.len() as i32;
+    let needed = (left + max_stack - 1) / max_stack;
+    free >= needed
+}
 
 impl UserData for LuaItemPackage {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
@@ -5789,7 +5838,7 @@ impl UserData for LuaItemPackage {
         // every shop item away for free. A bad catalog id returns
         // `INV_ERROR_SYSTEM_ERROR` (3).
         let add_item_handler =
-            |_: &mlua::Lua, this: &LuaItemPackage, args: mlua::MultiValue| -> mlua::Result<i64> {
+            |lua: &mlua::Lua, this: &LuaItemPackage, args: mlua::MultiValue| -> mlua::Result<i64> {
                 // `AddItem(catalogId)` or `AddItem(catalogId, qty)`.
                 let mut iter = args.into_iter();
                 let Some(Value::Integer(catalog)) = iter.next() else {
@@ -5803,6 +5852,16 @@ impl UserData for LuaItemPackage {
                     Some(Value::Integer(q)) if (1..=4).contains(&q) => q as u8,
                     _ => 1,
                 };
+                // A full bag answers FULL before anything is queued, so a
+                // shop doesn't take the price for an item the database
+                // would then drop (#909).
+                if !this.is_retainer && this.package_code == crate::inventory::PKG_NORMAL && qty > 0
+                {
+                    let max_stack = item_max_stack(lua, catalog as u32);
+                    if !bag_has_room(&this.slot_snapshot, catalog as u32, quality, qty, max_stack) {
+                        return Ok(INV_ERROR_FULL);
+                    }
+                }
                 // Retainer-owned packages emit the dedicated retainer
                 // variant so the DB write lands in
                 // `characters_retainer_inventory` keyed by
@@ -7174,6 +7233,76 @@ mod shop_purchase_tests {
                 }
             )),
             "no materia in the normal bag: {cmds:?}"
+        );
+    }
+
+    /// Room is the space left in stacks of the same item and quality, then
+    /// whole free slots (#909).
+    #[test]
+    fn bag_room_counts_stacks_then_free_slots() {
+        let full: Vec<(u16, u32, i32, u8)> = (0..200).map(|s| (s, 9_040_001, 1, 1)).collect();
+        assert!(!bag_has_room(&full, 10_007_507, 1, 1, 99), "full bag");
+        // one slot is a part stack of the item: 94 more fit there, 95 don't
+        let mut part = full.clone();
+        part[199] = (199, 10_007_507, 5, 1);
+        assert!(bag_has_room(&part, 10_007_507, 1, 94, 99));
+        assert!(!bag_has_room(&part, 10_007_507, 1, 95, 99));
+        // the same item at another quality is a different stack
+        assert!(!bag_has_room(&part, 10_007_507, 2, 1, 99));
+        // one free slot takes one stack of 99, not 100
+        let one_free: Vec<_> = full[..199].to_vec();
+        assert!(bag_has_room(&one_free, 10_007_507, 1, 99, 99));
+        assert!(!bag_has_room(&one_free, 10_007_507, 1, 100, 99));
+        // non-stackables need a slot each
+        assert!(!bag_has_room(&one_free, 9_040_001, 1, 2, 1));
+        // no bag read for this script: as before, yes
+        assert!(bag_has_room(&[], 10_007_507, 1, 1, 99));
+    }
+
+    /// With a full bag the shop says so and takes nothing (#909).
+    #[test]
+    fn full_bag_buy_takes_no_gil() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        let mut slots: Vec<SlotItem> = (0..200).map(|s| (0, s, 9_040_001, 1, 1)).collect();
+        slots.push((99, 0, 1_000_001, 5000, 1));
+        let player = LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 9,
+                inventory: vec![(1_000_001, 5000), (9_040_001, 200)],
+                inventory_slots: slots,
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        };
+        lua.globals().set("player", player).unwrap();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua");
+        lua.load(
+            "INVENTORY_NORMAL = 0; INVENTORY_CURRENCY = 99; MESSAGE_TYPE_SYSTEM = 0x20;\n\
+             INV_ERROR_SUCCESS = 0; INV_ERROR_FULL = 1;\n\
+             INV_ERROR_ALREADY_HAS_UNIQUE = 2; INV_ERROR_SYSTEM_ERROR = 3;\n\
+             function GetWorldMaster() return nil end",
+        )
+        .exec()
+        .unwrap();
+        lua.load(std::fs::read_to_string(format!("{root}/shop.lua")).unwrap())
+            .exec()
+            .unwrap();
+        lua.load("purchaseItem(player, INVENTORY_NORMAL, 10007507, 1, 1, 240, 1000001)")
+            .exec()
+            .unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            !cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem { .. } | LuaCommand::RemoveItem { .. }
+            )),
+            "full bag still traded: {cmds:?}"
+        );
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, LuaCommand::SendGameMessage { text_id: 60022, .. })),
+            "no full-bag message: {cmds:?}"
         );
     }
 

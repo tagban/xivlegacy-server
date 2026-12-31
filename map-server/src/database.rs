@@ -1230,7 +1230,9 @@ impl Database {
             .call_db(|c| {
                 let mut stmt = c.prepare(
                     r"SELECT i.catalogID, i.name, i.singular, i.plural, i.icon, i.rarity,
-                             i.itemUICategory, i.stackSize, i.itemLevel, i.equipLevel,
+                             i.itemUICategory,
+                             COALESCE(NULLIF(i.maxStack, 0), NULLIF(i.stackSize, 0), 99),
+                             i.itemLevel, i.equipLevel,
                              i.price, i.buyPrice, i.sellPrice,
                              e.paramBonusType1,  e.paramBonusValue1,
                              e.paramBonusType2,  e.paramBonusValue2,
