@@ -1239,6 +1239,24 @@ impl Database {
             .await
     }
 
+    /// Full condition per catalog id: `gamedata_items.durability`, for the
+    /// items that have one (gear; 0 for materials, money and key items).
+    pub async fn get_full_durability(&self) -> Result<HashMap<u32, u32>> {
+        self.conn
+            .call_db(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT catalogID, durability FROM gamedata_items WHERE durability > 0",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u32))
+                    })?
+                    .collect::<common::sql::Result<_>>()?;
+                Ok(rows)
+            })
+            .await
+    }
+
     pub async fn get_item_gamedata(&self) -> Result<HashMap<u32, ItemData>> {
         let rows = self
             .conn
@@ -4741,6 +4759,7 @@ impl Database {
                         named_params! { ":id": unique_id as i64, ":d": m.durability },
                     )?;
                     item.tag = ItemTag {
+                        stored: true,
                         durability: m.durability,
                         main_quality: m.main_quality,
                         param1: m.param[0],
@@ -8321,6 +8340,8 @@ mod remove_items_tests {
     /// and keyed by owner, and the tests run in parallel, so no other test
     /// may remove from this owner's bag while the hook is on.
     const C: u32 = 946_003;
+    /// Owner for the stored-condition test (#913).
+    const D: u32 = 946_004;
     const X: u32 = 90_946_001;
     const Y: u32 = 90_946_002;
 
@@ -8358,6 +8379,50 @@ mod remove_items_tests {
             .find(|r| r.slot == slot)
             .expect("row at slot")
             .unique_id
+    }
+
+    /// A stack with its own server_items_modifiers row keeps `stored` and
+    /// its durability when a removal moves it up (#913): the packed list
+    /// goes to the client as it is, and without `stored` the stack would
+    /// read as a fresh piece.
+    #[tokio::test]
+    async fn a_stored_condition_survives_the_packed_list() {
+        let db = open().await;
+        db.add_harvest_item(D, X, 1, 1).await.unwrap();
+        db.add_harvest_item(D, Y, 1, 1).await.unwrap();
+        let worn = id_at(&db, D, 1).await;
+        sql(
+            &db,
+            "INSERT INTO server_items_modifiers (id, durability) VALUES (:a, :b)",
+            worn as i64,
+            1234,
+        )
+        .await;
+        let before = db.get_item_package(D, 0).await.unwrap();
+        assert!(!before[0].tag.stored, "no modifiers row: not stored");
+        assert!(before[1].tag.stored && before[1].tag.durability == 1234);
+        let done = db
+            .remove_items(
+                D,
+                0,
+                RemoveTarget::Slot {
+                    slot: 0,
+                    quantity: None,
+                    expected: None,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let moved = done
+            .packed
+            .changed
+            .iter()
+            .find(|r| r.unique_id == worn)
+            .expect("the worn stack is sent again");
+        assert_eq!(moved.slot, 0);
+        assert!(moved.tag.stored, "still stored after the move");
+        assert_eq!(moved.tag.durability, 1234);
     }
 
     #[tokio::test]
@@ -9310,6 +9375,9 @@ fn read_package_rows(
                     link_slot: 0xFFFF,
                     item_package: item_package as u16,
                     tag: ItemTag {
+                        // a server_items_modifiers row exists: its values
+                        // go out as stored (#913)
+                        stored: r.get::<_, Option<i64>>(2).ok().flatten().is_some(),
                         durability: r.get::<_, u32>(12).unwrap_or_default(),
                         main_quality: r.get::<_, u8>(13).unwrap_or_default(),
                         param1: r.get::<_, u32>(17).unwrap_or_default(),

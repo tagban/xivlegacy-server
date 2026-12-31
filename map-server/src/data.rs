@@ -464,6 +464,9 @@ pub struct InventoryItem {
 /// is the wiki collapsing the `materiaType[5]` + `materiaGrade[5]` arrays.
 #[derive(Debug, Clone, Default)]
 pub struct ItemTag {
+    /// The item has a `server_items_modifiers` row, so these values are
+    /// its own. Without one, gear goes out at full condition (#913).
+    pub stored: bool,
     pub durability: u32,
     pub use_count: u16,
     pub materia_id: u32,

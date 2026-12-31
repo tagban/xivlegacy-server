@@ -522,7 +522,7 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
         let mut heals = Vec::new();
         let mut mp_spent = None;
         let mut tp_spent = None;
-        let mut recast = None;
+        let mut recast: Option<(i32, i32)> = None;
         let mut duration = None;
         for _ in 0..10 {
             // The friend and caster start at half HP for heals.
@@ -542,6 +542,9 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
                 let rid = super::battle_audit_tests::recipient_id(rcpt);
                 give_status(&env, &sc, rid, crate::status::ids::STATUS_POISON, 30, 1.0).await;
             }
+            // The clock before and after the press: the recast started in
+            // between, so a slow run can't push it out of the window.
+            let pressed_at = common::utils::unix_timestamp() as u32;
             let o = Box::pin(press_once(&mut sc, cmd, rcpt)).await;
             if !o.errors.is_empty() {
                 // Proc commands are refused without their proc: covered
@@ -559,12 +562,13 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
             if recast.is_none() {
                 let h = sc.registry.get(PLAYER).await.unwrap();
                 let c = h.character.read().await;
-                let now = common::utils::unix_timestamp() as u32;
-                recast = c
-                    .chara
-                    .hotbar
-                    .first()
-                    .map(|e| e.recast_time.saturating_sub(now) as i32);
+                let done_at = common::utils::unix_timestamp() as u32;
+                recast = c.chara.hotbar.first().map(|e| {
+                    (
+                        e.recast_time.saturating_sub(done_at) as i32,
+                        e.recast_time.saturating_sub(pressed_at) as i32,
+                    )
+                });
             }
             if duration.is_none() && o.status_on.is_some() {
                 let rid = super::battle_audit_tests::status_recipient_id(cmd, rcpt);
@@ -592,7 +596,7 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
             share * 100.0,
             mp_spent.unwrap_or(-1),
             tp_spent.unwrap_or(-1),
-            recast.unwrap_or(-1),
+            recast.map_or(-1, |(_, hi)| hi),
             duration.map_or(-1, |d| d as i64),
             mob_hp(level),
         );
@@ -660,7 +664,7 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
         if cmd.max_recast_time_seconds > 0 {
             let want = cmd.max_recast_time_seconds as i32;
             match recast {
-                Some(r) if (r - want).abs() <= 1 => {}
+                Some((lo, hi)) if lo - 1 <= want && want <= hi + 1 => {}
                 other => problems.push(format!("{} recast {other:?} s, row {want} s", cmd.name)),
             }
         }
@@ -3464,6 +3468,192 @@ async fn brd_battle_voice_songs_and_rain_of_death() {
     }
     assert_eq!(alone, 0, "rain of death stunned without the combo");
     assert!(combo > 0, "rain of death never stunned after quick nock");
+}
+
+/// Black Mage spells against the client's texts: Freeze "Reduces enmity",
+/// Flare's "Damage dealt increases with proximity" and its damage over
+/// time, and Burst's combo bonus "Increased damage with lesser current HP".
+#[tokio::test]
+async fn blm_freeze_flare_burst() {
+    use super::battle_audit_tests::ENEMY2;
+    const FLARE_DOT: u32 = 223262;
+    let env = env().await;
+    let median = |mut v: Vec<i32>| {
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    async fn set_pos(sc: &Scene, id: u32, x: f32, z: f32) {
+        let h = sc.registry.get(id).await.unwrap();
+        let mut c = h.character.write().await;
+        c.base.position_x = x;
+        c.base.position_z = z;
+    }
+    async fn pos(sc: &Scene, id: u32) -> (f32, f32) {
+        let h = sc.registry.get(id).await.unwrap();
+        let c = h.character.read().await;
+        (c.base.position_x, c.base.position_z)
+    }
+    async fn heal_all(sc: &Scene) {
+        for id in [ENEMY, ENEMY2] {
+            let h = sc.registry.get(id).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.max_hp = 30000;
+            c.chara.hp = 30000;
+        }
+    }
+    let blm = |sc: &Scene| {
+        let reg = sc.registry.clone();
+        async move {
+            let h = reg.get(PLAYER).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.class = 22;
+            c.chara.current_job = 26;
+            c.chara.mods.set(Modifier::RawHitRate, 100.0);
+        }
+    };
+
+    // Freeze: 720 enmity off, none added for its damage.
+    let freeze = env.catalog.get(&27319).expect("freeze").clone();
+    let mut sc = real_scene(&env, &freeze, recipient(&freeze)).await;
+    blm(&sc).await;
+    let mut checked = 0;
+    for _ in 0..6 {
+        heal_all(&sc).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            let mut c = h.character.write().await;
+            c.hate.clear_hate(None);
+            c.hate.update_hate(PLAYER, 1000);
+        }
+        let o = press(&mut sc, &freeze).await;
+        if o.damage_main > 0 {
+            checked += 1;
+            let left = enemy_hate(&sc).await;
+            assert!((280..=281).contains(&left), "enmity after freeze: {left}");
+        }
+    }
+    assert!(checked > 0, "freeze never landed");
+    // Monster move 23513 is also named "freeze": it adds enmity as any
+    // hit does.
+    let monster_freeze = env.catalog.get(&23513).expect("monster freeze").clone();
+    assert_eq!(monster_freeze.name, "freeze");
+    let mut gained = 0;
+    for _ in 0..6 {
+        heal_all(&sc).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            let mut c = h.character.write().await;
+            c.hate.clear_hate(None);
+            c.hate.update_hate(PLAYER, 1000);
+        }
+        let before = hp(&sc.registry, ENEMY).await;
+        crate::runtime::dispatcher::test_resolve(
+            &sc.registry,
+            &sc.processor.world,
+            Some(&env.lua),
+            Some(&env.db),
+            super::battle_audit_tests::ZONE,
+            PLAYER,
+            ENEMY,
+            &monster_freeze.to_battle_command(),
+        )
+        .await;
+        if hp(&sc.registry, ENEMY).await < before {
+            gained += 1;
+            let now = enemy_hate(&sc).await;
+            assert!(now > 1000, "monster freeze took enmity off: {now}");
+        }
+    }
+    assert!(gained > 0, "monster freeze never landed");
+
+    // Flare (an area around the caster): a foe 7 yalms from the black mage
+    // takes less than the main target at 3; the DoT lands at pmeteor's 20
+    // a tick.
+    let flare = env.catalog.get(&27318).expect("flare").clone();
+    let mut sc = real_scene(&env, &flare, recipient(&flare)).await;
+    blm(&sc).await;
+    let (px, pz) = pos(&sc, PLAYER).await;
+    set_pos(&sc, ENEMY, px + 3.0, pz).await;
+    let mut ratios = Vec::new();
+    let mut dot = None;
+    for d in [3.0f32, 7.0] {
+        set_pos(&sc, ENEMY2, px + d, pz + 0.5).await;
+        let mut r = Vec::new();
+        for _ in 0..21 {
+            heal_all(&sc).await;
+            clear_status(&sc, ENEMY, FLARE_DOT).await;
+            let o = press(&mut sc, &flare).await;
+            if o.damage_main > 0 && o.damage_splash > 0 {
+                r.push(o.damage_splash * 1000 / o.damage_main);
+            }
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            if let Some(e) = h.character.read().await.status_effects.get(FLARE_DOT) {
+                dot = Some(e.magnitude);
+            }
+        }
+        assert!(!r.is_empty(), "flare never hit both foes at {d} yalms");
+        ratios.push(median(r));
+    }
+    println!(
+        "flare splash/main per mille: at 3 yalms {}, at 7 {}",
+        ratios[0], ratios[1]
+    );
+    // x0.81 at 3 of 8 yalms, x0.56 at 7: 7 against 3 is about x0.69.
+    assert!(
+        ratios[0] > 850,
+        "flare, both foes at 3 yalms: {}",
+        ratios[0]
+    );
+    assert!(
+        (580..=800).contains(&ratios[1]),
+        "flare, 7 against 3 yalms: {}",
+        ratios[1]
+    );
+    assert_eq!(dot, Some(20.0), "flare dot magnitude");
+
+    // Burst after Thunder -> Thundara: more damage at a quarter HP than
+    // at full.
+    let thunder = env.catalog.get(&27313).expect("thunder").clone();
+    let thundara = env.catalog.get(&27314).expect("thundara").clone();
+    let burst = env.catalog.get(&27316).expect("burst").clone();
+    let mut sc = real_scene(&env, &burst, recipient(&burst)).await;
+    blm(&sc).await;
+    let mut at = Vec::new();
+    for share in [1.0f64, 0.25] {
+        let mut v = Vec::new();
+        for _ in 0..15 {
+            heal_all(&sc).await;
+            end_combo(&sc).await;
+            press(&mut sc, &thunder).await;
+            press(&mut sc, &thundara).await;
+            // A resisted link ends the chain: count only rounds that reach
+            // Burst in combo.
+            let linked = {
+                let h = sc.registry.get(PLAYER).await.unwrap();
+                let mut c = h.character.write().await;
+                c.chara.hp = ((f64::from(c.chara.max_hp) * share) as i16).max(1);
+                c.combo_next.contains(&27316)
+            };
+            if !linked {
+                continue;
+            }
+            let o = press(&mut sc, &burst).await;
+            if o.damage_main > 0 {
+                v.push(o.damage_main);
+            }
+        }
+        assert!(!v.is_empty(), "burst never landed at {share} HP");
+        at.push(median(v));
+    }
+    println!(
+        "burst after thundara: full HP {}, quarter HP {}",
+        at[0], at[1]
+    );
+    let r = f64::from(at[1]) / f64::from(at[0]);
+    assert!(
+        (1.2..=1.6).contains(&r),
+        "burst low-HP ratio x{r:.2}, want about x1.375"
+    );
 }
 
 /// Dragoon Jump and Elusive Jump: "Evades physical attacks" (client text)
