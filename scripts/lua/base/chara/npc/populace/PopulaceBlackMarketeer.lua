@@ -74,10 +74,15 @@ function onEventStarted(player, npc, triggerName)
         if coinChoice == 1 then
             currencyType = callClientFunction(player, "eventAskMainMenu", player);
         elseif coinChoice == 2 then
-            -- You trade <itemQuantity1> <itemName1> <itemQuality1> for <itemQuantity2> <itemName2> <itemQuality2>.
-            player:SendGameMessage(GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, commemorativeCoin, 1, playerGCSeal, 1, 1, commemorativeCoinValue);
-            player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(commemorativeCoin, 1);
-            player:GetItemPackage(INVENTORY_CURRENCY):addItem(playerGCSeal, 25000, 1)
+            -- The seals first: the coin goes only once they were taken (#932).
+            local result = player:GetItemPackage(INVENTORY_CURRENCY):addItem(playerGCSeal, 25000, 1);
+            if (result == INV_ERROR_SUCCESS) then
+                player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(commemorativeCoin, 1);
+                -- You trade <itemQuantity1> <itemName1> <itemQuality1> for <itemQuantity2> <itemName2> <itemQuality2>.
+                player:SendGameMessage(GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, commemorativeCoin, 1, playerGCSeal, 1, 1, commemorativeCoinValue);
+            else
+                player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "The trade didn't go through. Your coin is still yours.");
+            end
             -- TODO: Add handling for checking GC seals limit and not going over it
         end
     else

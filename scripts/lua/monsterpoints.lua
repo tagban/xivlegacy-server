@@ -142,13 +142,24 @@ function MonsterPointsBuy(player, index)
             MP_GOOD_NAMES[index], g[2], MonsterPointsBalance(player)));
         return false;
     end
-    -- Not shop.lua's purchaseItem: it waits for AddItem's result code,
-    -- which this server's binding doesn't return, so it never took the
-    -- price.
-    player:GetItemPackage(INVENTORY_NORMAL):AddItem(g[1], 1, 1);
+    -- The item first: the points go only once AddItem took it (#932).
+    -- A full bag answers FULL before anything is queued.
+    local result = player:GetItemPackage(INVENTORY_NORMAL):AddItem(g[1], 1, 1);
+    if (result == INV_ERROR_FULL) then
+        -- Your inventory is full.
+        player:SendGameMessage(GetWorldMaster(), QUEST_BAG_FULL_ITEM, MESSAGE_TYPE_SYSTEM_ERROR);
+        return false;
+    elseif (result == INV_ERROR_ALREADY_HAS_UNIQUE) then
+        -- You cannot have more than one <item> in your possession at any given time.
+        player:SendGameMessage(GetWorldMaster(), 40279, MESSAGE_TYPE_SYSTEM_ERROR, g[1], 1);
+        return false;
+    elseif (result ~= INV_ERROR_SUCCESS) then
+        info(player, "The trade didn't go through. Nothing was taken.");
+        return false;
+    end
     player:GetItemPackage(INVENTORY_CURRENCY):RemoveItem(MP_ITEM, g[2]);
     -- You trade <price> <Monster Points> for <1> <item>.
-    player:SendGameMessage(player, GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, MP_ITEM, 1, g[1], 1, g[2], 1);
+    player:SendGameMessage(GetWorldMaster(), 25071, MESSAGE_TYPE_SYSTEM, MP_ITEM, 1, g[1], 1, g[2], 1);
     info(player, string.format("%s is yours. %d Monster Points left.",
         MP_GOOD_NAMES[index], MonsterPointsBalance(player) - g[2]));
     return true;
