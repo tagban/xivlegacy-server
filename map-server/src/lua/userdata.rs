@@ -6034,6 +6034,14 @@ impl UserData for LuaItemPackage {
                         qty,
                         max_stack,
                     ) {
+                        // Scripts often ignore the answer, so say it here.
+                        tracing::info!(
+                            player = this.owner_actor_id,
+                            item = catalog,
+                            quantity = qty,
+                            quality,
+                            "AddItem: normal bag full, item refused",
+                        );
                         return Ok(INV_ERROR_FULL);
                     }
                 }
