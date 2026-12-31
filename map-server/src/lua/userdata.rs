@@ -5979,7 +5979,7 @@ fn current_slots(lua: &mlua::Lua, pkg: &LuaItemPackage) -> Vec<(u16, u32, i32, u
 
 /// The bag's size: the `storage.bag_slots` setting, clamped to the
 /// client's 200 the same way the database clamps it.
-fn bag_capacity() -> u16 {
+pub fn bag_capacity() -> u16 {
     crate::gameplay::current()
         .bag_slots
         .min(crate::inventory::CAP_NORMAL)
@@ -6061,6 +6061,49 @@ impl UserData for LuaItemPackage {
                 push(&this.queue, cmd);
                 Ok(INV_ERROR_SUCCESS)
             };
+        // `pkg:HasRoomFor(gives[, takes])` (#918): whether every item in
+        // `gives` ({ {itemId, qty[, quality]}, ... }) fits in the bag after
+        // this turn's queued changes and the removals in `takes`
+        // ({ {itemId, qty}, ... }), counted the way `AddItem` counts them.
+        // Quest scripts ask before a scene, a step or a removal, so a full
+        // bag changes nothing. Only the normal bag is checked; crystals, other
+        // packages and a bag that wasn't read answer true.
+        methods.add_method(
+            "HasRoomFor",
+            |lua, this, (gives, takes): (mlua::Table, Option<mlua::Table>)| {
+                if this.is_retainer || this.package_code != crate::inventory::PKG_NORMAL {
+                    return Ok(true);
+                }
+                let slots = current_slots(lua, this);
+                let mut queued = queued_bag_changes(lua, &this.queue, this.owner_actor_id);
+                if let Some(takes) = takes {
+                    for entry in takes.sequence_values::<mlua::Table>() {
+                        let entry = entry?;
+                        let id: u32 = entry.get(1)?;
+                        let n: Option<i32> = entry.get(2)?;
+                        queued.push(QueuedBagChange::Remove(id, n.unwrap_or(1).max(0)));
+                    }
+                }
+                for entry in gives.sequence_values::<mlua::Table>() {
+                    let entry = entry?;
+                    let id: u32 = entry.get(1)?;
+                    let n = entry.get::<Option<i32>>(2)?.unwrap_or(1);
+                    let q = match entry.get::<Option<i64>>(3)? {
+                        Some(q) if (1..=4).contains(&q) => q as u8,
+                        _ => 1,
+                    };
+                    if n <= 0 || crate::inventory::is_crystal(id) {
+                        continue;
+                    }
+                    let most = item_max_stack(lua, id);
+                    if !bag_has_room(&slots, bag_capacity(), &queued, id, q, n, most) {
+                        return Ok(false);
+                    }
+                    queued.push(QueuedBagChange::Add(id, q, n, most));
+                }
+                Ok(true)
+            },
+        );
         methods.add_method("AddItem", add_item_handler);
         methods.add_method("addItem", add_item_handler);
         methods.add_method("AddItems", |_, this, items: mlua::Table| {

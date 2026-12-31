@@ -253,3 +253,23 @@ function notYetAvailable(player, text)
 	player:SendMessage(MESSAGE_TYPE_SYSTEM, "", text);
 	player:EndEvent();
 end
+
+-- Quest items and a full bag (#918). A quest step that gives a normal-bag
+-- item asks first, before any scene, step, flag, removal or gil: with no
+-- room it says so and changes nothing, so the player makes room and talks
+-- again. gives = { {itemId, qty[, quality]}, ... }; takes = the items the
+-- same step removes ({ {itemId, qty}, ... }), whose emptied slots count.
+-- message: which line the player sees (both are World Master texts):
+--   QUEST_BAG_FULL_ITEM   an item handed over mid-quest, not yet a reward
+--   QUEST_BAG_FULL_REWARD a reward at the end of a quest; most likely the
+--                         crafting leve reward line in 1.0
+QUEST_BAG_FULL_ITEM = 60022;   -- "Your inventory is full."
+QUEST_BAG_FULL_REWARD = 40228; -- "Unable to receive reward. Make room in your inventory and try again."
+
+function questBagHasRoom(player, gives, takes, message)
+	if (player:GetItemPackage(INVENTORY_NORMAL):HasRoomFor(gives, takes)) then
+		return true;
+	end
+	player:SendGameMessage(GetWorldMaster(), message or QUEST_BAG_FULL_ITEM, MESSAGE_TYPE_SYSTEM);
+	return false;
+end

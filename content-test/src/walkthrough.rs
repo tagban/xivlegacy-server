@@ -94,7 +94,14 @@ pub struct Walkthrough {
     /// with the quest's own `AddItem`/`RemoveItem` calls. `HasItem` and
     /// `GetItemQuantity` read it through the snapshot.
     inventory: Vec<(u32, i32)>,
+
+    /// Bag slots taken by other items (`fillBag`), on top of one slot per
+    /// tracked item, so a spec can run a step with a full bag (#918).
+    filler_slots: usize,
 }
+
+/// The catalog id `fillBag` fills the bag with: no quest gives it.
+const FILLER_ITEM: u32 = 10_009_999;
 
 impl Walkthrough {
     /// Build a walkthrough for a quest by its class code (e.g. `"Man0l0"`).
@@ -133,6 +140,7 @@ impl Walkthrough {
             added: Vec::new(),
             completed: Vec::new(),
             inventory: Vec::new(),
+            filler_slots: 0,
         })
     }
 
@@ -143,6 +151,7 @@ impl Walkthrough {
             active_quests: vec![self.quest_id],
             active_quest_states: vec![self.quest_state()],
             inventory: self.inventory.clone(),
+            inventory_slots: self.bag_slots(),
             ..Default::default()
         }
     }
@@ -241,7 +250,12 @@ impl Walkthrough {
     /// Resume a parked coroutine with a simulated client `EventUpdate`,
     /// extending the current step's command buffer.
     fn resume(&mut self, params: &[LuaParam]) -> Result<(), String> {
-        match self.engine.fire_player_event_and_drain(PLAYER_ID, params) {
+        // The bag as it is now, as the server reads it on every resume.
+        let bag = (self.inventory.clone(), self.bag_slots());
+        match self
+            .engine
+            .fire_player_event_and_drain_with_bag(PLAYER_ID, params, Some(bag))
+        {
             Some(commands) => {
                 self.apply(&commands);
                 self.step.extend(commands);
@@ -581,6 +595,22 @@ impl Walkthrough {
         }
     }
 
+    /// The normal bag as slots: filler first, then one stack per tracked item.
+    fn bag_slots(&self) -> Vec<map_server::lua::userdata::SlotItem> {
+        let filler = (0..self.filler_slots).map(|_| (FILLER_ITEM, 1));
+        filler
+            .chain(self.inventory.iter().copied())
+            .enumerate()
+            .map(|(slot, (id, qty))| (0, slot as u16, id, qty, 1))
+            .collect()
+    }
+
+    /// Fill the bag with other items, leaving `free` slots empty.
+    fn fill_bag(&mut self, free: usize) {
+        let capacity = map_server::lua::userdata::bag_capacity() as usize;
+        self.filler_slots = capacity.saturating_sub(free + self.inventory.len());
+    }
+
     /// Add (or, negative, take) `quantity` of an item in the tracked bag.
     fn change_item(&mut self, item_id: u32, quantity: i32) {
         match self.inventory.iter_mut().find(|(id, _)| *id == item_id) {
@@ -707,6 +737,9 @@ impl Walkthrough {
 fn resolve_quest(code: &str) -> Option<(u32, u32)> {
     Some(match code {
         "Man0l0" => (110_001, 193),
+        "Whm0j5" => (111_245, 0),
+        "Whm0j6" => (111_246, 0),
+        "Gcl702" => (111_434, 0),
         "Man0l1" => (110_002, 193),
         "Man1l0" => (110_003, 230),
         "Man0g0" => (110_005, 0),
@@ -989,6 +1022,38 @@ impl UserData for Walkthrough {
                 Ok(this)
             },
         );
+        // A full bag (#918): `fillBag(free)` fills it with other items,
+        // leaving `free` slots (default 0); `freeSlot()` drops one of them.
+        methods.add_function(
+            "fillBag",
+            |_, (this, free): (AnyUserData, Option<usize>)| {
+                this.borrow_mut::<Walkthrough>()?
+                    .fill_bag(free.unwrap_or(0));
+                Ok(this)
+            },
+        );
+        methods.add_function("freeSlot", |_, this: AnyUserData| {
+            {
+                let mut w = this.borrow_mut::<Walkthrough>()?;
+                w.filler_slots = w.filler_slots.saturating_sub(1);
+            }
+            Ok(this)
+        });
+        methods.add_function("expectNoAddItem", |_, this: AnyUserData| {
+            {
+                let w = this.borrow::<Walkthrough>()?;
+                if w.step
+                    .iter()
+                    .any(|c| matches!(c, LuaCommand::AddItem { .. }))
+                {
+                    return Err(lua_err(format!(
+                        "expected no AddItem, got [{}]",
+                        summarize(&w.step)
+                    )));
+                }
+            }
+            Ok(this)
+        });
         methods.add_function(
             "expectAddItem",
             |_, (this, item, qty): (AnyUserData, u32, Option<i32>)| {
@@ -1023,6 +1088,14 @@ impl UserData for Walkthrough {
             this.borrow::<Walkthrough>()?
                 .expect_npc_ls_alert(from)
                 .map_err(lua_err)?;
+            Ok(this)
+        });
+        // A character saved partway: preset one of the quest's flags.
+        methods.add_function("setFlag", |_, (this, idx): (AnyUserData, u32)| {
+            if idx >= 32 {
+                return Err(lua_err(format!("no flag {idx}")));
+            }
+            this.borrow_mut::<Walkthrough>()?.flags |= 1 << idx;
             Ok(this)
         });
         // A character saved partway: preset one of the quest's counters.

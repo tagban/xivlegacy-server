@@ -209,6 +209,8 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent013");
 		quest:StartSequence(SEQ_010);
 	elseif (seq == SEQ_010 and npcClassId == ENPC_ZSSAPA) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_SILVER_NUGGETS, 1}})) then player:EndEvent(); return; end
 		-- gld20020: Z'ssapa hears Colbernoux's name and hands over the
 		-- nuggets for nothing.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");

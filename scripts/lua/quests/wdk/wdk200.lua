@@ -198,9 +198,19 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_020 and BRANCHES[npcClassId] ~= nil) then
 		-- Look at the branch, then take it or leave it. Only one at a time.
 		local branch = BRANCHES[npcClassId];
+		local bag = player:GetItemPackage(INVENTORY_NORMAL);
+		-- Room first (#918): the held branch goes as this one comes, so its
+		-- slot counts; a full bag changes nothing.
+		if (not bag:HasItem(branch.item)) then
+			local _, held = heldBranch(player);
+			local takes = (held ~= nil) and {{held.item, 1}} or nil;
+			if (not questBagHasRoom(player, {{branch.item, 1}}, takes)) then
+				player:EndEvent();
+				return;
+			end
+		end
 		callClientFunction(player, "delegateEvent", player, quest, branch.look);
 		local take = callClientFunction(player, "delegateEvent", player, quest, branch.ask);
-		local bag = player:GetItemPackage(INVENTORY_NORMAL);
 		if (take == 1 and not bag:HasItem(branch.item)) then
 			local _, held = heldBranch(player);
 			if (held ~= nil) then

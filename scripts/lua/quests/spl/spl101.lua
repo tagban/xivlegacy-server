@@ -318,6 +318,8 @@ end
 local function helperTalk(player, quest, ev, data)
 	local given = data:GetFlag(FLAG_RING + FLAG_CHOCOBO_RING);
 	if (not given and bag(player):HasItem(ODD_EGG, ODD_EGGS_FOR_RING)) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{CHOCOBO_RING, 1}}, {{ODD_EGG, ODD_EGGS_FOR_RING}})) then return; end
 		for i = 1, ODD_EGGS_FOR_RING do
 			event(player, quest, "processEvent000_6" .. ev.sfx, true);
 		end

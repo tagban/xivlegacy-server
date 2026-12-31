@@ -138,6 +138,8 @@ function onTalk(player, quest, npc, eventName)
 		player:EndEvent();
 		return;
 	elseif (seq == SEQ_000 and npcClassId == ENPC_NOMOMO) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_MOLE, 1}})) then player:EndEvent(); return; end
 		-- Nomomo grumbles and hands over the reagent.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(ITEM_MOLE, 1, 1);

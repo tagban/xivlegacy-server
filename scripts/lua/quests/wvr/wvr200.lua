@@ -130,6 +130,8 @@ function onTalk(player, quest, npc, eventName)
 		player:EndEvent();
 		return;
 	elseif (seq == SEQ_010 and npcClassId == ENPC_DEAUSTIE) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_RIPPED_HOOD, 1}})) then player:EndEvent(); return; end
 		-- Deaustie hears of the hood and hands you the ripped one to mend.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010_2");
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(ITEM_RIPPED_HOOD, 1, 1);
