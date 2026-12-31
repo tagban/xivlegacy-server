@@ -3054,7 +3054,20 @@ impl Database {
                 Ok(rows)
             })
             .await?;
-        Ok(rows)
+        // A row with quest id 0 crashes the client at login (#898), which
+        // locks the character out. Skip it on load and leave the row for
+        // someone to look at.
+        let (bad, good): (Vec<_>, Vec<_>) = rows
+            .into_iter()
+            .partition(|e: &QuestScenarioEntry| e.quest_id == 0);
+        for e in bad {
+            tracing::warn!(
+                chara_id,
+                slot = e.slot,
+                "characters_quest_scenario row with questId 0 skipped (#898)",
+            );
+        }
+        Ok(good)
     }
 
     /// Load a character's 2048-bit completed-quest bitfield. Empty BLOBs
@@ -8686,5 +8699,57 @@ mod monster_element_tests {
         ] {
             assert_eq!(cast(e, &bandit), 300);
         }
+    }
+}
+
+#[cfg(test)]
+mod quest_scenario_load_tests {
+    use super::*;
+    use common::db::ConnCallExt;
+
+    /// #898 — a journal row with quest id 0 is skipped on load (it would
+    /// crash the client at login); the good quest still loads in its own
+    /// slot, and the bad row stays in the table.
+    #[tokio::test]
+    async fn a_quest_id_0_row_is_skipped_and_the_good_quest_keeps_its_slot() {
+        let db = Database::open(&common::test_db::fresh_blocking())
+            .await
+            .expect("open db");
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (43, 0, 0, 0, 'Journal Keeper')",
+                    [],
+                )?;
+                c.execute(
+                    r"INSERT INTO characters_quest_scenario (characterId, slot, questId, sequence)
+                      VALUES (43, 0, 0, 0), (43, 3, 110001, 5)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("seed");
+
+        let loaded = db.load_quest_scenario(43).await.expect("load");
+        assert_eq!(loaded.len(), 1, "only the good quest loads");
+        assert_eq!(
+            (loaded[0].slot, loaded[0].quest_id, loaded[0].sequence),
+            (3, 110001, 5)
+        );
+
+        let kept: i64 = db
+            .conn_for_test()
+            .call_db(|c| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM characters_quest_scenario WHERE characterId = 43",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .await
+            .expect("count");
+        assert_eq!(kept, 2, "the bad row is not deleted");
     }
 }
