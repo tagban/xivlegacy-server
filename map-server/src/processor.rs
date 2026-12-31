@@ -520,6 +520,28 @@ impl PacketProcessor {
         // CharaState so `PlayerSnapshot::hotbar` reads from the live
         // registry-reachable state. EquipAbility/UnequipAbility/
         // SwapAbilities apply paths mutate this vec in-place.
+        // On a job, any learned job action missing from its bar joins it
+        // here, for jobs taken before job actions were placed (#923).
+        let job = loaded.parameter_save.state_current_job;
+        if job != 0 {
+            match self.db.load_completed_quests(actor_id).await {
+                Ok(done) => {
+                    crate::runtime::quest_apply::fill_learned_job_actions(
+                        &self.db,
+                        actor_id,
+                        job,
+                        |q| {
+                            crate::actor::quest::quest_id_to_bit(q).is_some_and(|bit| done.get(bit))
+                        },
+                        &mut loaded.hotbar,
+                    )
+                    .await;
+                }
+                Err(e) => {
+                    tracing::warn!(actor = actor_id, err = %e, "login: reading completed quests for job actions failed");
+                }
+            }
+        }
         character.chara.hotbar = loaded.hotbar.clone();
         // Owned NPC linkshells — hydrated for the zone-in pearl re-emit
         // (Garlemald-Server #46). The PlayerSetNpcLs apply path keeps
@@ -6352,7 +6374,27 @@ impl PacketProcessor {
         // the client take the class for a job and hide the Actions menu's
         // class tabs (#902).
         match self.db.load_hotbar(player_id, to).await {
-            Ok(bar) => {
+            Ok(mut bar) => {
+                // On the job, its learned job actions join the bar (#923);
+                // the full-bar refresh below sends them.
+                if job != 0 {
+                    let done: Vec<u32> = {
+                        let c = handle.character.read().await;
+                        crate::runtime::action_bar::JOB_ACTION_QUESTS
+                            .iter()
+                            .map(|r| r.2)
+                            .filter(|q| c.quest_journal.is_completed(*q))
+                            .collect()
+                    };
+                    crate::runtime::quest_apply::fill_learned_job_actions(
+                        &self.db,
+                        player_id,
+                        job,
+                        |q| done.contains(&q),
+                        &mut bar,
+                    )
+                    .await;
+                }
                 handle.character.write().await.chara.hotbar = bar;
             }
             Err(e) => {
@@ -13189,6 +13231,108 @@ mod change_job_tests {
         }];
         processor.apply_event_script_commands(&handle, back).await;
         assert_eq!(job().await, 0, "back to the class");
+    }
+
+    /// #923: the client can't set a job's own actions, so a job change
+    /// puts the job actions its finished job quests taught on the job's
+    /// bar, once, without a cooldown; the class bar keeps none. A teaching
+    /// quest finished on the job adds its action right away.
+    #[tokio::test]
+    async fn a_job_change_and_a_finished_job_quest_put_job_actions_on_the_job_bar() {
+        const PLAYER: u32 = 9;
+        const PGL: u8 = 2;
+        const MNK: u8 = 15;
+        let db = Arc::new(
+            Database::open(common::test_db::fresh_blocking())
+                .await
+                .expect("db"),
+        );
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (9, 0, 0, 0, 'Monk To Be')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("seed character");
+        db.equip_ability(PLAYER, PGL, 0, 27110, 0)
+            .await
+            .expect("pummel on the pugilist bar");
+        db.add_unique_item(PLAYER, 2_000_202, crate::inventory::PKG_KEYITEMS)
+            .await
+            .expect("soul of the monk");
+        let registry = Arc::new(ActorRegistry::new());
+        let mut player = Character::new(PLAYER);
+        player.chara.class = PGL as i16;
+        player.chara.level = 30;
+        player.chara.hotbar = db.load_hotbar(PLAYER, PGL).await.expect("bar");
+        player.quest_journal.complete(111_221); // Mnk0j1: shoulder tackle
+        registry
+            .insert(ActorHandle::new(PLAYER, ActorKindTag::Player, 0, 0, player))
+            .await;
+        let world = Arc::new(WorldManager::new());
+        let processor = PacketProcessor {
+            db: db.clone(),
+            world: world.clone(),
+            registry: registry.clone(),
+            lua: None,
+            cmd: None,
+        };
+        let handle = registry.get(PLAYER).await.expect("player");
+        let change = |mode| {
+            vec![LuaCommand::ChangeJob {
+                player_id: PLAYER,
+                mode,
+            }]
+        };
+        let commands = |bar: &[crate::gamedata::HotbarEntry]| {
+            let mut v: Vec<(u16, u32, u32)> = bar
+                .iter()
+                .filter(|e| e.command_id & 0xFFFF != 0)
+                .map(|e| (e.hotbar_slot, e.command_id & 0xFFFF, e.recast_time))
+                .collect();
+            v.sort_unstable();
+            v
+        };
+        let live = || async { commands(&handle.character.read().await.chara.hotbar) };
+
+        processor
+            .apply_event_script_commands(&handle, change(1))
+            .await;
+        let want = vec![(0, 27110, 0), (1, 27108, 0)];
+        assert_eq!(
+            commands(&db.load_hotbar(PLAYER, MNK).await.unwrap()),
+            want,
+            "job bar in the DB"
+        );
+        assert_eq!(live().await, want, "live bar");
+
+        processor
+            .apply_event_script_commands(&handle, change(2))
+            .await;
+        assert_eq!(
+            commands(&db.load_hotbar(PLAYER, PGL).await.unwrap()),
+            vec![(0, 27110, 0)],
+            "the class bar gets no job action"
+        );
+        assert_eq!(live().await, vec![(0, 27110, 0)]);
+
+        processor
+            .apply_event_script_commands(&handle, change(1))
+            .await;
+        assert_eq!(live().await, want, "no second copy on the next job change");
+
+        // Mnk0j2 finished on the job: spinning heel joins at once.
+        crate::runtime::quest_apply::finish_complete_quest(
+            &handle, PLAYER, 111_222, &registry, &db, &world,
+        )
+        .await;
+        let want = vec![(0, 27110, 0), (1, 27108, 0), (2, 27107, 0)];
+        assert_eq!(live().await, want, "live bar after Mnk0j2");
+        assert_eq!(commands(&db.load_hotbar(PLAYER, MNK).await.unwrap()), want);
     }
 
     /// Every 0x01A4 SetCurrentJob body the client got, as job ids.
