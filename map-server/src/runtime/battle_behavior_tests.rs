@@ -2764,3 +2764,94 @@ async fn battle_behavior_monster_statuses_every_band() {
         "monster statuses by band:\n{problems:#?}"
     );
 }
+
+/// Warrior job actions against the client's texts: Steel Cyclone's Stun
+/// lands only on a monster attacking you, and an active Rampage is spent
+/// for ×1.5 damage; Collusion reaches 8 yalms.
+#[tokio::test]
+async fn war_steel_cyclone_and_collusion() {
+    use crate::status::ids::STATUS_STUN;
+    const RAMPAGE: u32 = 223208;
+    let env = env().await;
+    assert_eq!(by_name(&env, "collusion").range, 8.0, "collusion: 8 yalms");
+
+    // By id: a monster move shares the name.
+    let cyclone = env.catalog.get(&27192).expect("steel_cyclone").clone();
+    assert_eq!(cyclone.name, "steel_cyclone");
+    let mut sc = real_scene(&env, &cyclone, recipient(&cyclone)).await;
+    sc.press_tp = cyclone.tp_cost as u16;
+
+    // Not attacking the warrior: never stunned.
+    for _ in 0..30 {
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        let o = press(&mut sc, &cyclone).await;
+        assert!(o.errors.is_empty(), "refused: {:?}", o.errors);
+        assert!(
+            !has_status(&sc, ENEMY, STATUS_STUN).await,
+            "stunned a monster that wasn't attacking"
+        );
+    }
+    // Attacking the warrior: stunned some of the time.
+    hostile_enemy(&sc, 2.0).await;
+    let mut stuns = 0;
+    for _ in 0..40 {
+        reset_enemy(&sc).await;
+        set_hp(&sc, PLAYER, 3000).await;
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            let now = crate::runtime::clock::server_now_ms();
+            h.character
+                .write()
+                .await
+                .ai_container
+                .internal_engage(PLAYER, now, 100_000_000);
+        }
+        press(&mut sc, &cyclone).await;
+        if has_status(&sc, ENEMY, STATUS_STUN).await {
+            stuns += 1;
+        }
+    }
+    assert!(stuns > 0, "never stunned a monster attacking the warrior");
+
+    // Rampage: ×1.5 damage, and its stacks and their Parry come off.
+    let mut sc = real_scene(&env, &cyclone, recipient(&cyclone)).await;
+    sc.press_tp = cyclone.tp_cost as u16;
+    let base = median_damage(&mut sc, &cyclone, None, 9).await;
+    let parry_before = mod_of(&sc, PLAYER, Modifier::Parry).await;
+    let mut raged = Vec::new();
+    for i in 0..9 {
+        reset_enemy(&sc).await;
+        give_status(&env, &sc, PLAYER, RAMPAGE, 60, 0.0).await;
+        {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let mut c = h.character.write().await;
+            if let Some(e) = c.status_effects.get_mut(RAMPAGE) {
+                e.extra = 5.0;
+            }
+            c.add_status_mods(RAMPAGE, &[(Modifier::Parry as u32, 100.0)]);
+        }
+        let o = press(&mut sc, &cyclone).await;
+        if o.damage_main > 0 {
+            raged.push(o.damage_main);
+        }
+        if i == 0 {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let c = h.character.read().await;
+            assert_eq!(
+                c.status_effects.get(RAMPAGE).map(|e| e.extra),
+                Some(0.0),
+                "rampage stacks not reset"
+            );
+            drop(c);
+            assert_eq!(mod_of(&sc, PLAYER, Modifier::Parry).await, parry_before);
+        }
+    }
+    let raged = median(&mut raged);
+    let ratio = f64::from(raged) / f64::from(base.max(1));
+    assert!(
+        (1.3..=1.7).contains(&ratio),
+        "rampage median {raged} vs {base}: x{ratio:.2}, want about x1.5"
+    );
+}

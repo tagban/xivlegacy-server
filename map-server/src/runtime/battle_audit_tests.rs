@@ -602,6 +602,16 @@ async fn audit_command(
 ) -> (Verdict, String) {
     let rcpt = recipient(cmd);
     let mut sc = scene(db, lua, cmd, rcpt).await;
+    // Steel Cyclone stuns only a foe attacking the warrior: the dummy
+    // fights back (its swing clock far off, like the player's).
+    if cmd.name == "steel_cyclone" {
+        let h = sc.registry.get(ENEMY).await.unwrap();
+        h.character.write().await.ai_container.internal_engage(
+            PLAYER,
+            crate::runtime::clock::server_now_ms(),
+            100_000_000,
+        );
+    }
     let wants_damage = matches!(cmd.action_type, 1 | 2);
     let wants_heal = cmd.action_type == 3;
     let wants_status = cmd.status_id != 0 && cmd.status_chance > 0.0;

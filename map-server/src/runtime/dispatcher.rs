@@ -1400,6 +1400,8 @@ fn replace_status_from_hook(
 
 const STATUS_BLISSFUL_MIND: u32 = 223228;
 const STATUS_BERSERK2: u32 = 223207;
+/// Rampage (WAR): its stacks of Parry and attack speed live with the effect.
+const STATUS_RAMPAGE2: u32 = 223208;
 /// "You recover [amount] HP." (pmeteor `holy_succor.lua`).
 const HOLY_SUCCOR_RECOVER_TEXT: u16 = 33012;
 /// The Combo status (pmeteor `StatusEffectId.Combo`): up for 13 s while a
@@ -1870,6 +1872,7 @@ pub(crate) fn apply_combo_cast_time(
         max_mp: 0,
         status_ids: caster.status_effects.iter().map(|e| e.id).collect(),
         traits: caster.traits.clone(),
+        equipped: caster.equipped_by_slot.clone(),
     };
     apply_skill_hook(&root, "onCombo", &mut probe, &view);
     c.cast_time_ms = probe.cast_time_ms;
@@ -2439,6 +2442,7 @@ async fn resolve_action(
         atk_pos,
         atk_status_ids,
         atk_traits,
+        atk_equipped,
     ) = {
         let a = attacker_handle.character.read().await;
         if !a.is_alive() {
@@ -2453,6 +2457,7 @@ async fn resolve_action(
             common::Vector3::new(a.base.position_x, a.base.position_y, a.base.position_z),
             a.status_effects.iter().map(|e| e.id).collect::<Vec<u32>>(),
             a.traits.clone(),
+            a.equipped_by_slot.clone(),
         )
     };
 
@@ -2488,6 +2493,17 @@ async fn resolve_action(
             .status_effects
             .get(STATUS_BERSERK2)
             .is_some_and(|e| e.extra > 0.0);
+    // Steel Cyclone resets an active Rampage for ×1.5 damage (pmeteor
+    // `steel_cyclone.lua` onSkillStart; the client text: "Resets Rampage
+    // effect when active to increase damage").
+    let spend_rampage = command.name == "steel_cyclone"
+        && attacker_handle
+            .character
+            .read()
+            .await
+            .status_effects
+            .get(STATUS_RAMPAGE2)
+            .is_some_and(|e| e.extra > 0.0);
     let comboed;
     let command = if combo.is_combo {
         let mut c = command.clone();
@@ -2502,6 +2518,7 @@ async fn resolve_action(
                 max_mp: 0,
                 status_ids: atk_status_ids.clone(),
                 traits: atk_traits.clone(),
+                equipped: atk_equipped.clone(),
             };
             apply_skill_hook(&root, "onCombo", &mut c, &caster);
         }
@@ -2515,6 +2532,20 @@ async fn resolve_action(
         }
         comboed = c;
         &comboed
+    } else {
+        command
+    };
+    let raged;
+    let command = if spend_rampage {
+        let mut c = command.clone();
+        let m = if c.damage_multiplier > 0.0 {
+            f64::from(c.damage_multiplier)
+        } else {
+            battle_utils::DEFAULT_PHYSICAL_SKILL_MULTIPLIER
+        };
+        c.damage_multiplier = (m * 1.5) as f32;
+        raged = c;
+        &raged
     } else {
         command
     };
@@ -2565,6 +2596,7 @@ async fn resolve_action(
             max_mp: 0,
             status_ids: atk_status_ids.clone(),
             traits: atk_traits.clone(),
+            equipped: atk_equipped.clone(),
         };
         apply_skill_hook(&root, "onPositional", &mut c, &caster);
         tracing::debug!(
@@ -2600,6 +2632,7 @@ async fn resolve_action(
                 max_mp: 0,
                 status_ids: atk_status_ids.clone(),
                 traits: atk_traits.clone(),
+                equipped: atk_equipped.clone(),
             };
             let start = crate::status::script::CommandStatus {
                 status_id: command.status_id,
@@ -3110,7 +3143,15 @@ async fn resolve_action(
         if command.action_type == ActionType::Physical && target_id != attacker_actor_id {
             all_procs.extend(procs_for(result.hit_type, attacker_actor_id, target_id));
         }
-        if !is_status_row && command.status_id != 0 {
+        // Steel Cyclone stuns only a target that is attacking you (the
+        // client's text; pmeteor checks `target.target == caster`).
+        let stun_ok = command.name != "steel_cyclone"
+            || d_write
+                .ai_container
+                .current_state()
+                .map(|s| s.target_actor_id)
+                == Some(attacker_actor_id);
+        if !is_status_row && command.status_id != 0 && stun_ok {
             hit.status_roll =
                 battle_utils::try_status(&atk_view, &def_view, &result, &skill, &mut rng);
         }
@@ -3414,6 +3455,13 @@ async fn resolve_action(
                         }
                     }
                 }
+            }
+        }
+        "steel_cyclone" if spend_rampage => {
+            let mut a = attacker_handle.character.write().await;
+            a.remove_status_mods(STATUS_RAMPAGE2);
+            if let Some(e) = a.status_effects.get_mut(STATUS_RAMPAGE2) {
+                e.extra = 0.0;
             }
         }
         "whirlwind" if spend_berserk => {
@@ -4537,6 +4585,7 @@ async fn apply_status_script(
                     max_mp: c.chara.max_mp as i32,
                     status_ids: Vec::new(),
                     traits: c.traits.clone(),
+                    equipped: c.equipped_by_slot.clone(),
                 }
             };
             let outcome = match crate::status::script::run_on_gain(&root, &name, &owner, effect) {

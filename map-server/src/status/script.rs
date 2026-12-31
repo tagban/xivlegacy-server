@@ -47,6 +47,9 @@ pub struct OwnerView {
     pub status_ids: Vec<u32>,
     /// The traits the owner has, by id (`HasTrait`).
     pub traits: Vec<u32>,
+    /// Equip slot → catalog id of the owner's gear
+    /// (`HasItemEquippedInSlot`: Vengeance, Collusion, Cover…).
+    pub equipped: std::collections::HashMap<u16, u32>,
 }
 
 /// The effect's own numbers, as the container holds them.
@@ -78,6 +81,7 @@ struct State {
     hp: i32,
     effect: EffectView,
     traits: Vec<u32>,
+    equipped: std::collections::HashMap<u16, u32>,
 }
 
 /// The arguments of a call made with either `owner.F(a, b)` or
@@ -190,9 +194,10 @@ fn build_owner(lua: &Lua, st: &Arc<Mutex<State>>) -> mlua::Result<Table> {
     })?;
     method(lua, &t, "SetProc", st, |_, _| Value::Nil)?;
     method(lua, &t, "SetCombos", st, |_, _| Value::Nil)?;
-    // Gear isn't visible here.
-    method(lua, &t, "HasItemEquippedInSlot", st, |_, _| {
-        Value::Boolean(false)
+    // `HasItemEquippedInSlot(catalogId, slot)`: the AF gear bonuses.
+    method(lua, &t, "HasItemEquippedInSlot", st, |s, n| {
+        let (item, slot) = (arg(n, 0) as u32, arg(n, 1) as u16);
+        Value::Boolean(s.equipped.get(&slot) == Some(&item))
     })?;
     t.set_metatable(Some(stub_meta(lua)?))?;
     Ok(t)
@@ -381,6 +386,7 @@ pub fn run_on_gain(
         hp: 0,
         effect,
         traits: owner.traits.clone(),
+        equipped: owner.equipped.clone(),
     }));
     let owner_t = build_owner(&lua, &st)?;
     let effect_t = build_effect(&lua, &st)?;
@@ -632,6 +638,7 @@ pub fn run_command_skill_hook(
         hp: 0,
         effect: EffectView::default(),
         traits: caster.traits.clone(),
+        equipped: caster.equipped.clone(),
     }));
     let caster_t = build_owner(&lua, &st)?;
     let setup = Arc::new(Mutex::new(SetupStatus {
@@ -687,6 +694,13 @@ pub fn run_command_skill_hook(
 /// skill. Damage, healing and the status itself are still resolved by the
 /// server. A script that errors part way keeps what it set before the
 /// error. `None` when the command has no script.
+///
+/// Don't make `onSkillFinish` run for real (a working `DoAction`, or its
+/// `action.amount`): most of the 142 scripts repeat the potency and status
+/// the server already applies, so it would land twice, and a few carry
+/// pmeteor leftovers that break balance (`fire.lua` and `doom_spike.lua`
+/// set the amount to 5000, `maim.lua` sets potency 100). Mechanics from a
+/// script go in natively, one by one (Steel Cyclone's Rampage, Holy).
 pub fn run_command_setup(
     script_root: &Path,
     command_name: &str,
@@ -713,6 +727,7 @@ pub fn run_command_setup(
         hp: 0,
         effect: EffectView::default(),
         traits: caster.traits.clone(),
+        equipped: caster.equipped.clone(),
     }));
     let caster_t = build_owner(&lua, &st)?;
     let setup = Arc::new(Mutex::new(SetupStatus {
@@ -736,6 +751,29 @@ pub fn run_command_setup(
         lua.create_function(move |_, _: Variadic<Value>| {
             if let Ok(mut s) = s.lock() {
                 s.did_action = true;
+            }
+            Ok(Value::Nil)
+        })?,
+    )?;
+    // `action.TryStatus` is where pmeteor applies the status, so the
+    // skill's status fields count as they are at that call: Steel Cyclone
+    // sets its Stun, tries it, then clears `statusId` for the next use.
+    let tried: Arc<Mutex<Option<[f64; 5]>>> = Arc::new(Mutex::new(None));
+    let (t, sk) = (tried.clone(), skill.clone());
+    action.set(
+        "TryStatus",
+        lua.create_function(move |_, _: Variadic<Value>| {
+            let get = |k: &str| sk.get::<Option<f64>>(k).ok().flatten().unwrap_or(0.0);
+            if let Ok(mut t) = t.lock()
+                && t.is_none()
+            {
+                *t = Some([
+                    get("statusId"),
+                    get("statusDuration"),
+                    get("statusMagnitude"),
+                    get("statusTier"),
+                    get("statusChance"),
+                ]);
             }
             Ok(Value::Nil)
         })?,
@@ -770,7 +808,18 @@ pub fn run_command_setup(
     if let Some(e) = &failed {
         tracing::debug!(command = command_name, error = %e, "command setup stopped early");
     }
-    let num = |k: &str, d: f64| skill.get::<Option<f64>>(k).ok().flatten().unwrap_or(d);
+    let tried = tried.lock().ok().and_then(|t| *t);
+    let num = |k: &str, d: f64| {
+        let at_try = tried.and_then(|v| match k {
+            "statusId" => Some(v[0]),
+            "statusDuration" => Some(v[1]),
+            "statusMagnitude" => Some(v[2]),
+            "statusTier" => Some(v[3]),
+            "statusChance" => Some(v[4]),
+            _ => None,
+        });
+        at_try.unwrap_or_else(|| skill.get::<Option<f64>>(k).ok().flatten().unwrap_or(d))
+    };
     let (removed, added, did_action) = setup
         .lock()
         .map(|s| (s.removed.clone(), s.added.clone(), s.did_action))
@@ -1434,6 +1483,7 @@ mod tests {
             max_mp: 100,
             status_ids: Vec::new(),
             traits: Vec::new(),
+            equipped: Default::default(),
         }
     }
 
@@ -1547,6 +1597,40 @@ mod tests {
             chance: 1.0,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn steel_cyclone_keeps_the_stun_it_tries() {
+        // The script sets Stun, tries it, then clears statusId: the
+        // status at TryStatus is the one that counts.
+        let out = run_command_setup(&root(), "steel_cyclone", &owner(), start(223015))
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.status_id, 223015);
+    }
+
+    #[test]
+    fn af_gear_reaches_the_command_scripts() {
+        // Fighter's Gauntlets (hands, 13): Collusion recast -10 s.
+        let mut start90 = start(223097);
+        start90.recast_ms = 90_000.0;
+        let bare = run_command_setup(&root(), "collusion", &owner(), start90.clone())
+            .unwrap()
+            .unwrap();
+        assert_eq!(bare.recast_ms, 90_000.0);
+        let mut geared = owner();
+        geared.equipped.insert(13, 8_071_403);
+        let out = run_command_setup(&root(), "collusion", &geared, start90)
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.recast_ms, 80_000.0);
+        // Fighter's Cuirass (body, 10): Vengeance tier 2.
+        let mut cuirass = owner();
+        cuirass.equipped.insert(10, 8_032_703);
+        let out = run_command_setup(&root(), "vengeance", &cuirass, start(223250))
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.tier, 2);
     }
 
     #[test]
