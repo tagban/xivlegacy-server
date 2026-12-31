@@ -22672,3 +22672,94 @@ async fn a_level_up_on_a_job_equips_into_the_live_job_bar() {
     assert_eq!(hotbar_row(&db, 1203, 3, 2).await.map(|r| r.0), Some(27142));
     assert_eq!(hotbar_row(&db, 1203, 3, 1).await.map(|r| r.0), Some(27152));
 }
+
+/// Gcl103's Aleport push at SEQ_005 plays the betrayal scene, then enters
+/// the duty in place (0x16). The client scene fades back in where you stand
+/// only when its argument is `true`; anything else waits for a warp that
+/// never comes, leaving the player unable to move or Tab-target
+/// (xivlegacy-launcher #98).
+#[tokio::test]
+async fn gcl103_aleport_scene_fades_in_where_you_stand() {
+    use crate::lua::command::{CommandQueue, LuaCommand, LuaCommandArg};
+    use crate::lua::userdata::{LuaQuestHandle, PlayerSnapshot};
+    use crate::lua::{LuaEngine, LuaNpcSpec, QuestHookArg, QuestStateSnapshot};
+
+    let script_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .join("scripts/lua");
+    let gcl103 = script_root.join("quests/gcl/gcl103.lua");
+    if !gcl103.exists() {
+        return; // trimmed artifact; skip
+    }
+    let engine = LuaEngine::new(&script_root);
+
+    const PLAYER_ID: u32 = 0x0250_4103;
+    const QUEST_ID: u32 = 111_429;
+    const ALEPORT: u32 = 1_090_335;
+    let player = PlayerSnapshot {
+        actor_id: PLAYER_ID,
+        zone_id: 129,
+        active_quests: vec![QUEST_ID],
+        active_quest_states: vec![QuestStateSnapshot {
+            quest_id: QUEST_ID,
+            sequence: 5,
+            flags: 0,
+            counters: [0; 4],
+            npc_ls_from: 0,
+            npc_ls_msg_step: 0,
+        }],
+        ..Default::default()
+    };
+    let quest_handle = LuaQuestHandle {
+        player_id: PLAYER_ID,
+        quest_id: QUEST_ID,
+        has_quest: true,
+        sequence: 5,
+        flags: 0,
+        counters: [0; 4],
+        npc_ls_from: 0,
+        npc_ls_msg_step: 0,
+        queue: CommandQueue::new(),
+    };
+    let trigger = QuestHookArg::Npc(LuaNpcSpec {
+        actor_id: 0x4408_0017,
+        name: "gcl103_aleport".to_string(),
+        class_name: "PopulaceStandard".to_string(),
+        class_path: "/Chara/Npc/Populace/PopulaceStandard".to_string(),
+        unique_id: "gcl103_aleport".to_string(),
+        zone_id: 129,
+        zone_name: "sea0Field03".to_string(),
+        state: 0,
+        pos: (-1316.0, 2.5, -620.0),
+        rotation: 0.0,
+        actor_class_id: ALEPORT,
+        quest_graphic: 0,
+    });
+
+    let result = engine.call_quest_hook(&gcl103, "onPush", player, quest_handle, vec![trigger]);
+    assert!(result.error.is_none(), "onPush errored: {:?}", result.error);
+    let scene = result
+        .commands
+        .iter()
+        .find_map(|c| match c {
+            LuaCommand::RunEventFunction { args, .. }
+                if args.iter().any(
+                    |a| matches!(a, LuaCommandArg::String(s) if s == "processEvent005_NQ"),
+                ) =>
+            {
+                Some(args.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "SEQ_005 push must play processEvent005_NQ; got {:?}",
+                result.commands
+            )
+        });
+    assert!(
+        matches!(scene.last(), Some(LuaCommandArg::Bool(true))),
+        "processEvent005_NQ must get `true` (fade in where you stand), got {scene:?}"
+    );
+}
