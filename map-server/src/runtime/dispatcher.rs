@@ -3844,6 +3844,9 @@ fn take_counters(
 }
 
 /// Send each counter as its own result, with the status owner as actor.
+/// Animation and command 0, like the other rows that aren't an action of
+/// their own: a swing would play on the owner at every hit, over their own
+/// weapon skill or a Spikes caster's casting pose.
 async fn broadcast_counters(
     counters: Vec<(u32, CommandResult)>,
     registry: &ActorRegistry,
@@ -3851,12 +3854,10 @@ async fn broadcast_counters(
     zone: &Arc<RwLock<Zone>>,
 ) {
     for (owner, row) in counters {
-        let player = registry.get(owner).await.is_some_and(|h| h.is_player());
-        let animation = if player { 0x1900_1000 } else { 0x1100_1000 };
         broadcast_results(
             owner,
-            animation,
-            AUTO_ATTACK_COMMAND_ID,
+            0,
+            0,
             std::slice::from_ref(&row),
             registry,
             world,

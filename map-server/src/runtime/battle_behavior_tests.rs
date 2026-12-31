@@ -2994,24 +2994,28 @@ async fn counter_rows_come_from_the_status_owner() {
         counters.extend(
             rows_with_actor(&mut sc.rx)
                 .into_iter()
-                .filter(|r| r.3 == 30350),
+                .filter(|r| r.4 == 30350),
         );
         if !counters.is_empty() {
             break;
         }
     }
     assert!(!counters.is_empty(), "no counter row in 10 hits");
-    for (actor, target, amount, _) in counters {
+    for (actor, anim, target, amount, _) in counters {
         assert_eq!(
             (actor, target),
             (PLAYER, ENEMY),
             "counter row for {amount}: actor {actor}, target {target}"
         );
+        // No swing: the owner isn't acting, only countering.
+        assert_eq!(anim, 0, "counter row for {amount}: animation {anim:#x}");
     }
 }
 
-/// Command result rows as (packet actor, target, amount, text id).
-fn rows_with_actor(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<(u32, u32, u16, u16)> {
+/// Command result rows as (packet actor, animation, target, amount, text id).
+fn rows_with_actor(
+    rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>,
+) -> Vec<(u32, u32, u32, u16, u16)> {
     use crate::packets::opcodes::{OP_COMMAND_RESULT_X01, OP_COMMAND_RESULT_X10};
     let u32_at = |d: &[u8], o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
     let u16_at = |d: &[u8], o: usize| u16::from_le_bytes(d[o..o + 2].try_into().unwrap());
@@ -3025,14 +3029,22 @@ fn rows_with_actor(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<(u32, u
             let d = &sub.data;
             let op = sub.game_message.opcode;
             let actor = sub.header.source_id;
+            let anim = u32_at(d, 0x04);
             if op == OP_COMMAND_RESULT_X01 && d.len() >= 0x30 {
-                out.push((actor, u32_at(d, 0x28), u16_at(d, 0x2C), u16_at(d, 0x2E)));
+                out.push((
+                    actor,
+                    anim,
+                    u32_at(d, 0x28),
+                    u16_at(d, 0x2C),
+                    u16_at(d, 0x2E),
+                ));
             } else if op == OP_COMMAND_RESULT_X10 && d.len() >= 0x78 {
                 for i in 0..10 {
                     let target = u32_at(d, 0x28 + 4 * i);
                     if target != 0 {
                         out.push((
                             actor,
+                            u32_at(d, 0x04),
                             target,
                             u16_at(d, 0x50 + 2 * i),
                             u16_at(d, 0x64 + 2 * i),
