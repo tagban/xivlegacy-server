@@ -5797,12 +5797,17 @@ impl Database {
     /// Everything the character carries, as (catalog id, total quantity)
     /// summed over its packages: what a quest script's `HasItem` and
     /// `GetItemQuantity` answer from.
-    /// `(package, slot, itemId)` for every occupied inventory slot.
-    pub async fn item_slots(&self, character_id: u32) -> Result<Vec<(u16, u16, u32)>> {
+    /// `(package, slot, itemId, quantity, quality)` for every occupied
+    /// inventory slot.
+    pub async fn item_slots(
+        &self,
+        character_id: u32,
+    ) -> Result<Vec<crate::lua::userdata::SlotItem>> {
         self.conn
             .call_db(move |c| {
                 let mut stmt = c.prepare(
-                    r"SELECT ci.itemPackage, ci.slot, i.itemId FROM characters_inventory ci
+                    r"SELECT ci.itemPackage, ci.slot, i.itemId, i.quantity, i.quality
+                      FROM characters_inventory ci
                       JOIN server_items i ON i.id = ci.serverItemId
                       WHERE ci.characterId = :c",
                 )?;
@@ -5812,6 +5817,8 @@ impl Database {
                             r.get::<_, u16>(0)?,
                             r.get::<_, u16>(1)?,
                             r.get::<_, u32>(2)?,
+                            r.get::<_, i32>(3)?,
+                            r.get::<_, u8>(4)?,
                         ))
                     })?
                     .collect::<common::sql::Result<_>>()?;

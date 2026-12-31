@@ -571,6 +571,24 @@ pub async fn apply_runtime_lua_command(
             .await;
             true
         }
+        LC::RemoveItemAtSlot {
+            actor_id,
+            item_package,
+            slot,
+            quantity,
+        } => {
+            apply_remove_item_at_slot(
+                actor_id,
+                item_package,
+                slot,
+                quantity,
+                registry,
+                Some(world),
+                db,
+            )
+            .await;
+            true
+        }
         LC::AddItemToRetainer {
             retainer_id,
             item_package,
@@ -6936,13 +6954,127 @@ pub async fn apply_remove_item(
         removed = quantity - remaining.max(0),
         "RemoveItem applied",
     );
-    let packed = realign_after_remove(&rows, &updated, &removed_ids);
+    realign_and_send_after_remove(
+        actor_id,
+        item_package,
+        &rows,
+        &updated,
+        &removed_ids,
+        registry,
+        world,
+        db,
+    )
+    .await;
+}
+
+/// `package:RemoveItemAtSlot(slot[, quantity])` (#907): take `quantity`
+/// from the stack at `slot`, or all of it when `None`. Nothing happens when
+/// the slot is empty or holds fewer than asked for, so a sale can never
+/// remove less than it pays for. Returns how many were removed.
+pub async fn apply_remove_item_at_slot(
+    actor_id: u32,
+    item_package: u16,
+    slot: u16,
+    quantity: Option<i32>,
+    registry: &ActorRegistry,
+    world: Option<&WorldManager>,
+    db: &Database,
+) -> i32 {
+    let rows = match db.get_item_package(actor_id, item_package as u32).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(
+                actor = actor_id,
+                package = item_package,
+                slot,
+                err = %e,
+                "RemoveItemAtSlot: DB read failed",
+            );
+            return 0;
+        }
+    };
+    let Some(row) = rows.iter().find(|r| r.slot == slot) else {
+        tracing::warn!(
+            actor = actor_id,
+            package = item_package,
+            slot,
+            "RemoveItemAtSlot: slot is empty, nothing removed",
+        );
+        return 0;
+    };
+    let take = quantity.unwrap_or(row.quantity);
+    if take <= 0 || take > row.quantity {
+        tracing::warn!(
+            actor = actor_id,
+            package = item_package,
+            slot,
+            item = row.item_id,
+            have = row.quantity,
+            asked = take,
+            "RemoveItemAtSlot: the slot doesn't hold that many, nothing removed",
+        );
+        return 0;
+    }
+    let mut updated: Vec<crate::data::InventoryItem> = Vec::new();
+    let mut removed_ids: Vec<u64> = Vec::new();
+    if take < row.quantity {
+        if let Err(e) = db.set_quantity(row.unique_id, row.quantity - take).await {
+            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: set_quantity failed");
+            return 0;
+        }
+        let mut r = row.clone();
+        r.quantity -= take;
+        updated.push(r);
+    } else {
+        if let Err(e) = db.remove_item(actor_id, row.unique_id).await {
+            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: remove_item failed");
+            return 0;
+        }
+        removed_ids.push(row.unique_id);
+    }
+    tracing::info!(
+        actor = actor_id,
+        package = item_package,
+        slot,
+        item = row.item_id,
+        removed = take,
+        "RemoveItemAtSlot applied",
+    );
+    realign_and_send_after_remove(
+        actor_id,
+        item_package,
+        &rows,
+        &updated,
+        &removed_ids,
+        registry,
+        world,
+        db,
+    )
+    .await;
+    take
+}
+
+/// Close the holes a removal left, save the new slots and send the client
+/// the changed stacks. Shared by [`apply_remove_item`] and
+/// [`apply_remove_item_at_slot`].
+#[allow(clippy::too_many_arguments)]
+async fn realign_and_send_after_remove(
+    actor_id: u32,
+    item_package: u16,
+    rows: &[crate::data::InventoryItem],
+    updated: &[crate::data::InventoryItem],
+    removed_ids: &[u64],
+    registry: &ActorRegistry,
+    world: Option<&WorldManager>,
+    db: &Database,
+) {
+    let packed = realign_after_remove(rows, updated, removed_ids);
     if !packed.moved.is_empty()
         && let Err(e) = db.update_item_positions(&packed.moved).await
     {
         tracing::warn!(
             actor = actor_id,
-            item = catalog_id,
+            package = item_package,
             err = %e,
             "RemoveItem: update_item_positions failed",
         );

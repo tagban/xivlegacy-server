@@ -618,6 +618,15 @@ pub enum LuaCommand {
         /// How many to remove (defaults to 1 in the binding).
         quantity: i32,
     },
+    /// `package:RemoveItemAtSlot(slot[, quantity])`: take from the stack at
+    /// one slot (the shop sell window, discard). `None` = the whole stack.
+    /// Applied only when the slot holds at least that many (#907).
+    RemoveItemAtSlot {
+        actor_id: u32,
+        item_package: u16,
+        slot: u16,
+        quantity: Option<i32>,
+    },
     AddQuest {
         player_id: u32,
         quest_id: u32,

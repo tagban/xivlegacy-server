@@ -2106,6 +2106,23 @@ impl PacketProcessor {
                 )
                 .await;
             }
+            LC::RemoveItemAtSlot {
+                actor_id,
+                item_package,
+                slot,
+                quantity,
+            } => {
+                crate::runtime::quest_apply::apply_remove_item_at_slot(
+                    actor_id,
+                    item_package,
+                    slot,
+                    quantity,
+                    &self.registry,
+                    Some(&self.world),
+                    &self.db,
+                )
+                .await;
+            }
             LC::AddItemToRetainer {
                 retainer_id,
                 item_package,

@@ -1478,6 +1478,66 @@ async fn live_add_key_item_emits_keyitems_bracket() {
     );
 }
 
+/// `RemoveItemAtSlot` (#907, the shop sell window and discard): takes part
+/// of the stack at that slot, then all of it, and refuses to take more than
+/// the slot holds or to touch an empty slot, so a sale can't pay for items
+/// that weren't removed.
+#[tokio::test]
+async fn remove_item_at_slot_takes_only_what_the_slot_holds() {
+    use common::db::ConnCallExt;
+
+    const SINEW: u32 = 10_007_507;
+    const MINT: u32 = 3_011_520;
+
+    let registry = ActorRegistry::new();
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    db.conn_for_test()
+        .call_db(|c| {
+            c.execute(
+                r"INSERT INTO characters (id, userId, slot, serverId, name)
+                  VALUES (42, 0, 0, 0, 'Baggins Bagholder')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // slot 0: 5 sinew, slot 1: 3 mint
+    assert_eq!(db.add_harvest_item(42, SINEW, 5, 1).await.unwrap(), 5);
+    assert_eq!(db.add_harvest_item(42, MINT, 3, 1).await.unwrap(), 3);
+    let bag = || async {
+        db.get_item_package(42, crate::inventory::PKG_NORMAL as u32)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| (r.slot, r.item_id, r.quantity))
+            .collect::<Vec<_>>()
+    };
+    let remove = |slot: u16, qty: Option<i32>| {
+        crate::runtime::quest_apply::apply_remove_item_at_slot(
+            42,
+            crate::inventory::PKG_NORMAL,
+            slot,
+            qty,
+            &registry,
+            None,
+            &db,
+        )
+    };
+
+    assert_eq!(remove(0, Some(6)).await, 0, "more than the stack");
+    assert_eq!(remove(0, Some(0)).await, 0, "zero");
+    assert_eq!(remove(7, None).await, 0, "empty slot");
+    assert_eq!(bag().await, vec![(0, SINEW, 5), (1, MINT, 3)]);
+
+    assert_eq!(remove(0, Some(2)).await, 2);
+    assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 3)]);
+
+    // the whole stack: the mint closes the hole at slot 0
+    assert_eq!(remove(0, None).await, 3);
+    assert_eq!(bag().await, vec![(0, MINT, 3)]);
+}
+
 /// Inventory live-producer increment 1 — a mid-session `RemoveItem` that
 /// fully drains a stack frees its slot: DB row deleted, and the owning
 /// client sees a no-wipe bracket carrying a `RemoveX01` for the freed
@@ -22091,7 +22151,7 @@ end
         let player = PlayerSnapshot {
             actor_id: player_id,
             inventory: vec![(111, 1)],
-            inventory_slots: vec![(0, 5, 111)],
+            inventory_slots: vec![(0, 5, 111, 1, 1)],
             ..Default::default()
         };
         let quest = LuaQuestHandle {
@@ -22133,7 +22193,7 @@ end
     };
 
     assert_eq!(
-        run(0x0250_6781, Some((vec![(222, 1)], vec![(0, 5, 222)]))),
+        run(0x0250_6781, Some((vec![(222, 1)], vec![(0, 5, 222, 1, 1)]))),
         "111/222/true",
         "the resumed slice must see the bag it was given",
     );

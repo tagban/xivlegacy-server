@@ -70,15 +70,29 @@ end
 
 function sellItem(player, itemId, quantity, quality, itemPrice, slot, currency)
     local worldMaster = GetWorldMaster();
+    local bag = player:GetItemPackage(INVENTORY_NORMAL);
+    quantity = math.tointeger(quantity) or 1;
+
+    -- Only pay for what the slot really holds: the item the client asked
+    -- about, at least this many, at a known price in a known currency
+    -- (#907). Anything else sells nothing.
+    local held = bag:GetItemAtSlot(slot);
+    if (held == nil or held.itemId ~= itemId or quantity < 1
+        or (held.quantity ~= nil and quantity > held.quantity) or itemPrice == nil
+        or currency == nil) then
+        return;
+    end
     local cost = quantity * itemPrice;
-    
+
+    -- Take the item first and pay after, so a sale that fails part way
+    -- can't leave the player both the item and the gil.
+    bag:RemoveItemAtSlot(slot, quantity);
     player:GetItemPackage(INVENTORY_CURRENCY):AddItem(currency, cost);
     -- What the visit expects to have left grows by the sale too.
     local left = leftThisVisit[player];
     if (left ~= nil and left[currency] ~= nil) then
         left[currency] = left[currency] + cost;
     end
-    player:GetItemPackage(INVENTORY_NORMAL):RemoveItemAtSlot(slot, quantity);   
     -- You sell <quantity> <itemId> <quality> for <cost> gil.
     player:SendGameMessage(player, worldMaster, 25075, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, cost);
 end

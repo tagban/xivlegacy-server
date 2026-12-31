@@ -630,13 +630,17 @@ function openSellMenu(player)
         else
             if sellState == 1 then
                 itemToSell = player:GetItemPackage(INVENTORY_NORMAL):GetItemAtSlot(sellItemSlot-1);
-                gItemSellId = itemToSell.itemId; 
-                gItemQuality = itemToSell.quality;
-                gItemPrice = GetItemGamedata(gItemSellId);
-                gItemPrice = gItemPrice.sellPrice;
-                
-                
-                if gItemQuality == 2 then       -- +1
+                -- An empty slot (the bag changed under the window) sells nothing.
+                gItemSellId = itemToSell and itemToSell.itemId;
+                gItemQuality = itemToSell and itemToSell.quality or 1;
+                gItemPrice = gItemSellId and GetItemGamedata(gItemSellId);
+                -- nil when unknown: sellItem then refuses rather than
+                -- taking the item for nothing.
+                gItemPrice = gItemPrice and gItemPrice.sellPrice;
+
+                if gItemPrice == nil then
+                    -- no markup on an unknown price
+                elseif gItemQuality == 2 then       -- +1
                     gItemPrice = (math.floor(gItemPrice * 1.10));
                 elseif gItemQuality == 3 then   -- +2
                     gItemPrice = (math.floor(gItemPrice * 1.25));
@@ -647,7 +651,9 @@ function openSellMenu(player)
                 callClientFunction(player, "informSellPrice", 1, sellItemSlot, gItemPrice);
 
             elseif sellState == nil then
-                sellItem(player, gItemSellId, sellQuantity, gItemQuality, gItemPrice, sellItemSlot-1, shopCurrency);
+                -- An NPC pays gil for what it buys. (`shopCurrency` is
+                -- onEventStarted's local: it was nil here, so no sale paid.)
+                sellItem(player, gItemSellId, sellQuantity, gItemQuality, gItemPrice, sellItemSlot-1, 1000001);
             end
         end
     end

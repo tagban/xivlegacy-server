@@ -667,11 +667,12 @@ pub struct PlayerSnapshot {
     pub traits: Vec<u16>,
     /// (item_id, quantity) tuples in inventory.
     pub inventory: Vec<(u32, i32)>,
-    /// (package, slot, item_id) per occupied bag slot. Filled from the DB
-    /// only where a script needs it (quest hooks, CraftCommand) so
-    /// `package:GetItemAtSlot(slot)` can resolve the item references the
-    /// craft start widget returns.
-    pub inventory_slots: Vec<(u16, u16, u32)>,
+    /// (package, slot, item_id, quantity, quality) per occupied bag slot.
+    /// Filled from the DB only where a script needs it (quest hooks,
+    /// CraftCommand, NPC events) so `package:GetItemAtSlot(slot)` can
+    /// resolve the item references the craft start widget and the shop
+    /// sell window return.
+    pub inventory_slots: Vec<SlotItem>,
     /// The bait or lure in the Pack gear slot: `(catalog id, quantity,
     /// is a lure)`. Filled from the DB only for the gathering commands
     /// (DummyCommand.lua), read by `player:GetFishingTackle()`.
@@ -904,8 +905,12 @@ impl PlayerSnapshot {
 #[derive(Default)]
 pub struct FreshBags(pub std::collections::HashMap<u32, BagView>);
 
-/// `(item totals, (package, slot, item id) per occupied slot)`.
-pub type BagView = (Vec<(u32, i32)>, Vec<(u16, u16, u32)>);
+/// `(item totals, one [`SlotItem`] per occupied slot)`.
+pub type BagView = (Vec<(u32, i32)>, Vec<SlotItem>);
+
+/// One occupied inventory slot: `(package, slot, item id, quantity,
+/// quality)`.
+pub type SlotItem = (u16, u16, u32, i32, u8);
 
 pub struct LuaPlayer {
     pub snapshot: PlayerSnapshot,
@@ -3103,8 +3108,8 @@ impl UserData for LuaPlayer {
                     inventory_snapshot: inventory,
                     slot_snapshot: slots
                         .iter()
-                        .filter(|(pkg, _, _)| *pkg == pkg_code)
-                        .map(|(_, slot, id)| (*slot, *id))
+                        .filter(|(pkg, ..)| *pkg == pkg_code)
+                        .map(|&(_, slot, id, qty, quality)| (slot, id, qty, quality))
                         .collect(),
                     is_retainer: false,
                 };
@@ -5753,9 +5758,10 @@ pub struct LuaItemPackage {
     /// `HasItem == false` (matches the conservative C# default of
     /// "missing item").
     pub inventory_snapshot: Vec<(u32, i32)>,
-    /// `(slot, item_id)` for this package's occupied slots, when the
-    /// owning snapshot carries slot data (see `PlayerSnapshot::inventory_slots`).
-    pub slot_snapshot: Vec<(u16, u32)>,
+    /// `(slot, item_id, quantity, quality)` for this package's occupied
+    /// slots, when the owning snapshot carries slot data (see
+    /// `PlayerSnapshot::inventory_slots`).
+    pub slot_snapshot: Vec<(u16, u32, i32, u8)>,
     /// `true` when the owning handle is a [`LuaRetainer`], `false`
     /// when it's a [`LuaPlayer`]. Routes `AddItem` through
     /// [`LuaCommand::AddItemToRetainer`] (Tier 4 #14 C) instead of
@@ -5886,19 +5892,43 @@ impl UserData for LuaItemPackage {
         // `PopulaceCompanyShop` cost-vs-balance branch) treats the
         // missing-item case as a zero balance and the explicit `-1`
         // would force every caller to special-case it.
-        // `package:GetItemAtSlot(slot)` — `{itemId = id}` for an occupied
-        // slot, nil otherwise. CraftCommand resolves the craft start
-        // widget's placed-material references (itemPackage + slot) with it.
+        // `package:GetItemAtSlot(slot)` — `{itemId, quantity, quality}` for
+        // an occupied slot, nil otherwise. CraftCommand resolves the craft
+        // start widget's placed-material references (itemPackage + slot)
+        // with it; the shop sell window checks what it is about to buy
+        // back (#907).
         methods.add_method("GetItemAtSlot", |lua, this, slot: u16| {
-            match this.slot_snapshot.iter().find(|(s, _)| *s == slot) {
-                Some((_, item_id)) => {
+            match this.slot_snapshot.iter().find(|(s, ..)| *s == slot) {
+                Some(&(_, item_id, quantity, quality)) => {
                     let t = lua.create_table()?;
-                    t.set("itemId", *item_id)?;
+                    t.set("itemId", item_id)?;
+                    t.set("quantity", quantity)?;
+                    t.set("quality", quality)?;
                     Ok(Value::Table(t))
                 }
                 None => Ok(Value::Nil),
             }
         });
+        // `package:RemoveItemAtSlot(slot[, quantity])` — take `quantity`
+        // from the stack at `slot`, or the whole stack when it is left out
+        // (discard). The shop sells and the discard command use it (#907).
+        // Refused when the slot doesn't hold that many: the apply step
+        // checks again against the database.
+        methods.add_method(
+            "RemoveItemAtSlot",
+            |_, this, (slot, quantity): (u16, Option<i32>)| {
+                push(
+                    &this.queue,
+                    LuaCommand::RemoveItemAtSlot {
+                        actor_id: this.owner_actor_id,
+                        item_package: this.package_code,
+                        slot,
+                        quantity,
+                    },
+                );
+                Ok(())
+            },
+        );
         methods.add_method("GetItemQuantity", |_, this, catalog_id: u32| {
             let total: i32 = this
                 .inventory_snapshot
@@ -7145,6 +7175,78 @@ mod shop_purchase_tests {
             )),
             "no materia in the normal bag: {cmds:?}"
         );
+    }
+
+    /// A sale takes the item first and pays after, and only when the slot
+    /// holds the item the window asked about, at least that many, at a
+    /// known price (#907).
+    #[test]
+    fn sell_takes_the_item_before_paying_and_checks_the_slot() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        let player = LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 9,
+                inventory: vec![(10_007_507, 5)],
+                // slot 169: 5 mole sinew
+                inventory_slots: vec![(0, 169, 10_007_507, 5, 1)],
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        };
+        lua.globals().set("player", player).unwrap();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua");
+        lua.load(
+            "INVENTORY_NORMAL = 0; INVENTORY_CURRENCY = 99; MESSAGE_TYPE_SYSTEM = 0x20;\n\
+             INV_ERROR_SUCCESS = 0; INV_ERROR_FULL = 1;\n\
+             INV_ERROR_ALREADY_HAS_UNIQUE = 2; INV_ERROR_SYSTEM_ERROR = 3;\n\
+             function GetWorldMaster() return nil end",
+        )
+        .exec()
+        .unwrap();
+        lua.load(std::fs::read_to_string(format!("{root}/shop.lua")).unwrap())
+            .exec()
+            .unwrap();
+        let sell = |call: &str| {
+            lua.load(call).exec().unwrap();
+            CommandQueue::drain(&queue)
+        };
+
+        // sell 2 of the 5 at 28 each: remove first, then 56 gil
+        let cmds = sell("sellItem(player, 10007507, 2, 1, 28, 169, 1000001)");
+        assert!(
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::RemoveItemAtSlot {
+                        item_package: 0,
+                        slot: 169,
+                        quantity: Some(2),
+                        ..
+                    },
+                    LuaCommand::AddItem {
+                        item_package: 99,
+                        item_id: 1_000_001,
+                        quantity: 56,
+                        ..
+                    },
+                    ..
+                ]
+            ),
+            "{cmds:?}"
+        );
+        // refused: another item, more than the stack, an empty slot, no
+        // price, no currency
+        for call in [
+            "sellItem(player, 3011520, 1, 1, 28, 169, 1000001)",
+            "sellItem(player, 10007507, 6, 1, 28, 169, 1000001)",
+            "sellItem(player, 10007507, 1, 1, 28, 170, 1000001)",
+            "sellItem(player, 10007507, 1, 1, nil, 169, 1000001)",
+            "sellItem(player, 10007507, 1, 1, 28, 169, nil)",
+        ] {
+            let cmds = sell(call);
+            assert!(cmds.is_empty(), "{call} sold something: {cmds:?}");
+        }
     }
 
     /// When the bag is read fresh on each reply (#678), a visit can buy
