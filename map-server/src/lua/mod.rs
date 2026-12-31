@@ -2026,6 +2026,30 @@ mod tests {
             .unwrap();
         assert!(!room.call::<bool>(not_held).unwrap());
         CommandQueue::drain(&queue);
+
+        // Crafting: a Unique result already held stops the synthesis before
+        // any material or crystal is taken; one not held may start.
+        let (lua, queue) = engine
+            .load_script(&root.join("commands/CraftCommand.lua"))
+            .unwrap();
+        let can: mlua::Function = lua.globals().get("canStartSynthesis").unwrap();
+        let recipe = lua
+            .load("{ resultItemID = 7030002, level = 1, crystalId1 = 0, crystalQuantity1 = 0, crystalId2 = 0, crystalQuantity2 = 0 }")
+            .eval::<mlua::Table>()
+            .unwrap();
+        let p = player_with(&lua, &queue, vec![(ROD, 1)]);
+        assert!(!can.call::<bool>((p, recipe.clone())).unwrap());
+        let cmds = CommandQueue::drain(&queue);
+        assert!(said(&cmds, 40279), "no 40279: {cmds:?}");
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, LuaCommand::RemoveItem { .. })),
+            "{cmds:?}"
+        );
+        let p = player_with(&lua, &queue, Vec::new());
+        assert!(can.call::<bool>((p, recipe)).unwrap());
+        CommandQueue::drain(&queue);
     }
 
     #[test]

@@ -6197,6 +6197,14 @@ impl UserData for LuaItemPackage {
                 Ok(true)
             },
         );
+        // `pkg:HoldsUnique(catalogId)`: true when the item is Unique and
+        // AddItem would refuse it as already held (any package, or queued
+        // this turn). Lets a script stop before it takes anything (#931).
+        methods.add_method("HoldsUnique", |lua, this, catalog: u32| {
+            Ok(!this.is_retainer
+                && item_is_unique(lua, catalog)
+                && already_holds(lua, this, catalog))
+        });
         methods.add_method("AddItem", add_item_handler);
         methods.add_method("addItem", add_item_handler);
         methods.add_method("AddItems", |lua, this, items: mlua::Table| {

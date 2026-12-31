@@ -248,3 +248,31 @@ describe("Quests that give a Unique item the player already has", function()
             :expectCompleted(110840)
     end)
 end)
+
+-- A trade whose prize is Unique and already held keeps the payment (#931).
+describe("Trades for a Unique prize the player already has", function()
+    local WADARD, ZIGGY = 1001585, 1001999
+    local CAP_EGGS = {10012001, 10012006, 10012008, 10012010}
+    local FANCY = {10012001, 10012002, 10012003, 10012004}
+    local PRISTINE_CAP, CHOCOBO_CAP = 8012801, 8012805
+
+    it("Spl0u2: a held egg cap shows as traded and keeps the eggs", function()
+        local w = walkthrough.start("Spl0u2", 0)
+        w:unique({PRISTINE_CAP, CHOCOBO_CAP})
+        w:setFlag(0)
+        for _, egg in ipairs(CAP_EGGS) do w:give(egg, 1) end
+        w:give(PRISTINE_CAP, 1)
+        w:talk(WADARD):expectDelegate("eventBricotExchange"):answer(1)
+            :expectNoAddItem():expectNoRemoveItem()
+        w:expectSequence(0)
+    end)
+
+    it("Spl0u2: the thief won't trade for a Chocobo Egg Cap already held", function()
+        local w = walkthrough.start("Spl0u2", 0)
+        w:unique({PRISTINE_CAP, CHOCOBO_CAP})
+        for _, egg in ipairs(FANCY) do w:give(egg, 1) end
+        w:give(CHOCOBO_CAP, 1)
+        w:talk(ZIGGY):expectDelegate("eventTwiggyResist"):ack()
+            :expectNoAddItem():expectNoRemoveItem()
+    end)
+end)
