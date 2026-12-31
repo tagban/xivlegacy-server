@@ -3526,17 +3526,22 @@ mod tests {
         // Every swing connects (hit rate clamps at 100%), so the test
         // doesn't depend on the miss roll. Without this, every swing in the
         // 10 s "back beside it" phase missed now and then.
+        //
+        // The monster also gets real attack power and the player can't
+        // parry (#754): with no Attack mod every swing did the 1 HP minimum,
+        // a parry (x0.75, truncated) took that to 0, and natural regen on
+        // the same tick could hide the hit, so the phase could end with no
+        // HP lost now and then.
         {
             let monster = ticker.registry.get(2).await.unwrap();
-            monster
-                .character
-                .write()
-                .await
-                .set_mod(crate::actor::Modifier::RawHitRate, 100.0);
+            let mut m = monster.character.write().await;
+            m.set_mod(crate::actor::Modifier::RawHitRate, 100.0);
+            m.set_mod(crate::actor::Modifier::Attack, 200.0);
         }
         let player = ticker.registry.get(1).await.unwrap();
         let hp_before = {
             let mut c = player.character.write().await;
+            c.set_mod(crate::actor::Modifier::RawParryRate, -100.0);
             c.base.position_x = 40.0;
             c.get_hp()
         };
@@ -3554,7 +3559,10 @@ mod tests {
             ticker.tick_once(i * 100).await;
             lowest = lowest.min(player.character.read().await.get_hp());
         }
-        assert!(lowest < hp_before, "hit at 2 yalms");
+        assert!(
+            lowest < hp_before.saturating_sub(5),
+            "hit at 2 yalms (lowest {lowest} of {hp_before})"
+        );
     }
 
     /// Inside the leash a monster keeps fighting.
