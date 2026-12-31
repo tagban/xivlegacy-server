@@ -1245,7 +1245,9 @@ impl Database {
             .call_db(|c| {
                 let mut stmt = c.prepare(
                     r"SELECT i.catalogID, i.name, i.singular, i.plural, i.icon, i.rarity,
-                             i.itemUICategory, i.stackSize, i.itemLevel, i.equipLevel,
+                             i.itemUICategory,
+                             COALESCE(NULLIF(i.maxStack, 0), NULLIF(i.stackSize, 0), 99),
+                             i.itemLevel, i.equipLevel,
                              i.price, i.buyPrice, i.sellPrice,
                              e.paramBonusType1,  e.paramBonusValue1,
                              e.paramBonusType2,  e.paramBonusValue2,
@@ -5809,27 +5811,35 @@ impl Database {
             .await
     }
 
+    /// The classes of the character that have this item (by server item
+    /// id) in a gear slot, lowest class id first; empty when none do.
+    pub async fn classes_equipping_item(
+        &self,
+        character_id: u32,
+        server_item_id: u64,
+    ) -> Result<Vec<u8>> {
+        self.conn
+            .call_db(move |c| {
+                let mut stmt = c.prepare(
+                    r"SELECT DISTINCT classId FROM characters_inventory_equipment
+                      WHERE characterId = :c AND itemId = :i ORDER BY classId",
+                )?;
+                let ids = stmt
+                    .query_map(
+                        named_params! { ":c": character_id, ":i": server_item_id as i64 },
+                        |r| r.get::<_, i64>(0),
+                    )?
+                    .collect::<common::sql::Result<Vec<_>>>()?;
+                Ok(ids.into_iter().map(|v| v as u8).collect())
+            })
+            .await
+    }
+
     /// Everything the character carries, as (catalog id, total quantity)
     /// summed over its packages: what a quest script's `HasItem` and
     /// `GetItemQuantity` answer from.
     /// `(package, slot, itemId, quantity, quality)` for every occupied
     /// inventory slot.
-    /// Whether any class of the character has this item (by server item
-    /// id) in a gear slot.
-    pub async fn is_item_equipped(&self, character_id: u32, server_item_id: u64) -> Result<bool> {
-        self.conn
-            .call_db(move |c| {
-                let n: i64 = c.query_row(
-                    r"SELECT COUNT(*) FROM characters_inventory_equipment
-                      WHERE characterId = :c AND itemId = :i",
-                    named_params! { ":c": character_id, ":i": server_item_id as i64 },
-                    |r| r.get(0),
-                )?;
-                Ok(n > 0)
-            })
-            .await
-    }
-
     pub async fn item_slots(
         &self,
         character_id: u32,

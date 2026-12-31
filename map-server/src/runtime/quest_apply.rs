@@ -6985,12 +6985,32 @@ pub async fn apply_remove_item(
     .await;
 }
 
-/// `package:RemoveItemAtSlot(slot[, quantity])` (#907): take `quantity`
-/// from the stack at `slot`, or all of it when `None`. Nothing happens when
-/// the slot is empty or holds fewer than asked for, so a sale can never
-/// remove less than it pays for. Returns how many were removed.
 /// The most gil a player can hold.
 pub const GIL_CAP: i64 = 999_999_999;
+
+/// "That item is equipped by your Gladiator and can't be sold." — naming
+/// every class whose gear set holds it, so the player knows where to
+/// unequip it. `done` finishes the line ("sold", "discarded").
+pub(crate) fn equipped_by_message(classes: &[u8], done: &str) -> String {
+    // class_name is lowercase ("gladiator"); the chat line capitalizes.
+    let names: Vec<String> = classes
+        .iter()
+        .map(|&c| {
+            let n = crate::runtime::class_level::class_name(c);
+            let mut chars = n.chars();
+            chars
+                .next()
+                .map(|f| f.to_uppercase().collect::<String>() + chars.as_str())
+                .unwrap_or_default()
+        })
+        .collect();
+    let who = match names.as_slice() {
+        [] => "one of your classes".to_string(),
+        [one] => format!("your {one}"),
+        [rest @ .., last] => format!("your {} and {last}", rest.join(", ")),
+    };
+    format!("That item is equipped by {who} and can't be {done}.")
+}
 
 /// An NPC buys the stack (or part of it) at one bag slot: see
 /// [`LuaCommand::SellItemAtSlot`]. Pays only for what was removed, in one
@@ -7043,20 +7063,14 @@ pub async fn apply_sell_item_at_slot(
     }
     // Gear any class has equipped (a gear set the client doesn't show from
     // another class too) stays: say why, since the window offered it.
-    if !matches!(
-        db.is_item_equipped(actor_id, row.unique_id).await,
-        Ok(false)
-    ) {
-        apply_send_message(
-            actor_id,
-            0x20,
-            "",
-            "That item is equipped by one of your classes and can't be sold.",
-            registry,
-            world,
-        )
-        .await;
-        return refuse("item is equipped");
+    match db.classes_equipping_item(actor_id, row.unique_id).await {
+        Ok(classes) if classes.is_empty() => {}
+        Ok(classes) => {
+            let text = equipped_by_message(&classes, "sold");
+            apply_send_message(actor_id, 0x20, "", &text, registry, world).await;
+            return refuse("item is equipped");
+        }
+        Err(_) => return refuse("equipped check failed"),
     }
     let cost = i64::from(quantity) * i64::from(unit_price);
     let held: i64 = match db
@@ -7118,6 +7132,10 @@ pub async fn apply_sell_item_at_slot(
     paid
 }
 
+/// `package:RemoveItemAtSlot(slot[, quantity])` (#907): take `quantity`
+/// from the stack at `slot`, or all of it when `None`. Nothing happens when
+/// the slot is empty or holds fewer than asked for, so a sale can never
+/// remove less than it pays for. Returns how many were removed.
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_remove_item_at_slot(
     actor_id: u32,
@@ -7151,9 +7169,9 @@ pub async fn apply_remove_item_at_slot(
         );
         return 0;
     };
-    let tell = |text: &'static str| async move {
+    let tell = |text: String| async move {
         if let Some(w) = world {
-            apply_send_message(actor_id, 0x20, "", text, registry, w).await;
+            apply_send_message(actor_id, 0x20, "", &text, registry, w).await;
         }
     };
     // The item the caller saw there has moved (the bag closed a gap since
@@ -7169,14 +7187,14 @@ pub async fn apply_remove_item_at_slot(
             found = row.unique_id,
             "RemoveItemAtSlot: the slot holds another item now, nothing removed",
         );
-        tell("That item has moved in your bag. Reopen the window and try again.").await;
+        tell("That item has moved in your bag. Reopen the window and try again.".to_string()).await;
         return 0;
     }
     // Gear a class has equipped stays put: discarding or selling it would
     // leave that class's gear slot pointing at nothing.
-    match db.is_item_equipped(actor_id, row.unique_id).await {
-        Ok(false) => {}
-        Ok(true) => {
+    match db.classes_equipping_item(actor_id, row.unique_id).await {
+        Ok(classes) if classes.is_empty() => {}
+        Ok(classes) => {
             tracing::warn!(
                 actor = actor_id,
                 package = item_package,
@@ -7184,7 +7202,7 @@ pub async fn apply_remove_item_at_slot(
                 item = row.item_id,
                 "RemoveItemAtSlot: the item is equipped, nothing removed",
             );
-            tell("That item is equipped by one of your classes.").await;
+            tell(equipped_by_message(&classes, "discarded")).await;
             return 0;
         }
         Err(e) => {
@@ -11238,5 +11256,31 @@ mod man0g1_gate_trigger_tests {
             .collect();
         zones.sort_unstable();
         assert_eq!(zones, vec![150, 155, 206]);
+    }
+}
+
+#[cfg(test)]
+mod equipped_message_tests {
+    use super::equipped_by_message;
+    use crate::runtime::class_level::class_by_name;
+
+    /// The refusal names every class whose gear set holds the item (#907).
+    #[test]
+    fn names_each_class_that_has_it_equipped() {
+        let gla = class_by_name("Gladiator").unwrap();
+        let lnc = class_by_name("Lancer").unwrap();
+        let mrd = class_by_name("Marauder").unwrap();
+        assert_eq!(
+            equipped_by_message(&[gla], "sold"),
+            "That item is equipped by your Gladiator and can't be sold."
+        );
+        assert_eq!(
+            equipped_by_message(&[gla, lnc], "discarded"),
+            "That item is equipped by your Gladiator and Lancer and can't be discarded."
+        );
+        assert_eq!(
+            equipped_by_message(&[gla, mrd, lnc], "sold"),
+            "That item is equipped by your Gladiator, Marauder and Lancer and can't be sold."
+        );
     }
 }

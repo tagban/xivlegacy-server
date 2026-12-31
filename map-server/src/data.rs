@@ -531,6 +531,8 @@ pub struct ItemData {
     pub icon: u16,
     pub rarity: u16,
     pub item_ui_category: u16,
+    /// Most of this item one bag slot holds (`gamedata_items.maxStack`; the
+    /// `stackSize` column is empty). 99 when the data has none (#909).
     pub stack_size: u32,
     pub item_level: u16,
     pub equip_level: u16,
