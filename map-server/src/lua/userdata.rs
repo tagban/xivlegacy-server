@@ -5802,13 +5802,55 @@ fn item_max_stack(lua: &mlua::Lua, catalog_id: u32) -> i32 {
         .unwrap_or(99)
 }
 
-/// Whether `qty` of an item fits in the bag as `slots` shows it (`(slot,
-/// item, quantity, quality)` per occupied slot): room left in stacks of the
-/// same item and quality, then new stacks in free slots, the same order the
-/// database adds in (#909). An empty `slots` means the bag wasn't read for
-/// this script: that answers yes, as before.
+/// An item add already queued for the bag this script turn: `(item,
+/// quality, quantity, most per slot)`.
+pub(crate) type QueuedAdd = (u32, u8, i32, i32);
+
+/// The adds `queue` holds for `actor_id`'s bag that haven't reached the
+/// database yet (they apply after the script yields), so two adds in one
+/// turn can't both count the same free room (#909).
+fn queued_bag_adds(
+    lua: &mlua::Lua,
+    queue: &Arc<Mutex<CommandQueue>>,
+    actor_id: u32,
+) -> Vec<QueuedAdd> {
+    let adds: Vec<(u32, u8, i32)> = match queue.lock() {
+        Ok(q) => q
+            .commands()
+            .iter()
+            .filter_map(|c| match *c {
+                LuaCommand::AddItem {
+                    actor_id: a,
+                    item_package,
+                    item_id,
+                    quantity,
+                    quality,
+                } if a == actor_id
+                    && item_package == crate::inventory::PKG_NORMAL
+                    && quantity > 0 =>
+                {
+                    Some((item_id, quality, quantity))
+                }
+                _ => None,
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    adds.into_iter()
+        .map(|(id, q, n)| (id, q, n, item_max_stack(lua, id)))
+        .collect()
+}
+
+/// Whether `qty` of an item fits in a bag of `capacity` slots as `slots`
+/// shows it (`(slot, item, quantity, quality)` per occupied slot), after
+/// the adds `queued` this turn: room left in stacks of the same item and
+/// quality, then new stacks in free slots, the same order the database
+/// adds in (#909). An empty `slots` means the bag wasn't read for this
+/// script: that answers yes, as before.
 pub(crate) fn bag_has_room(
     slots: &[(u16, u32, i32, u8)],
+    capacity: u16,
+    queued: &[QueuedAdd],
     catalog_id: u32,
     quality: u8,
     qty: i32,
@@ -5817,21 +5859,49 @@ pub(crate) fn bag_has_room(
     if slots.is_empty() {
         return true;
     }
-    let max_stack = max_stack.max(1);
-    let in_stacks: i32 = slots
+    // The bag as the database will hold it once the queued adds land:
+    // (item, quality, quantity, most per slot) per stack.
+    let mut stacks: Vec<(u32, u8, i32, i32)> = slots
         .iter()
-        .filter(|(_, id, _, q)| *id == catalog_id && *q == quality)
-        .map(|(_, _, have, _)| (max_stack - have).max(0))
-        .sum();
-    let left = qty - in_stacks;
-    if left <= 0 {
-        return true;
+        .map(|&(_, id, have, q)| {
+            let most = if id == catalog_id && q == quality {
+                max_stack
+            } else {
+                queued
+                    .iter()
+                    .find(|a| a.0 == id && a.1 == q)
+                    .map_or(i32::MAX, |a| a.3)
+            };
+            (id, q, have, most)
+        })
+        .collect();
+    let place = |stacks: &mut Vec<(u32, u8, i32, i32)>, id: u32, q: u8, n: i32, most: i32| {
+        let most = most.max(1);
+        let mut left = n;
+        for st in stacks.iter_mut().filter(|st| st.0 == id && st.1 == q) {
+            let take = (most - st.2).clamp(0, left);
+            st.2 += take;
+            left -= take;
+        }
+        while left > 0 {
+            let take = left.min(most);
+            stacks.push((id, q, take, most));
+            left -= take;
+        }
+    };
+    for &(id, q, n, most) in queued {
+        place(&mut stacks, id, q, n, most);
     }
-    let free = i32::from(crate::inventory::default_capacity(
-        crate::inventory::PKG_NORMAL,
-    )) - slots.len() as i32;
-    let needed = (left + max_stack - 1) / max_stack;
-    free >= needed
+    place(&mut stacks, catalog_id, quality, qty, max_stack);
+    stacks.len() <= usize::from(capacity)
+}
+
+/// The bag's size: the `storage.bag_slots` setting, clamped to the
+/// client's 200 the same way the database clamps it.
+fn bag_capacity() -> u16 {
+    crate::gameplay::current()
+        .bag_slots
+        .min(crate::inventory::CAP_NORMAL)
 }
 
 impl UserData for LuaItemPackage {
@@ -5868,7 +5938,16 @@ impl UserData for LuaItemPackage {
                 if !this.is_retainer && this.package_code == crate::inventory::PKG_NORMAL && qty > 0
                 {
                     let max_stack = item_max_stack(lua, catalog as u32);
-                    if !bag_has_room(&this.slot_snapshot, catalog as u32, quality, qty, max_stack) {
+                    let queued = queued_bag_adds(lua, &this.queue, this.owner_actor_id);
+                    if !bag_has_room(
+                        &this.slot_snapshot,
+                        bag_capacity(),
+                        &queued,
+                        catalog as u32,
+                        quality,
+                        qty,
+                        max_stack,
+                    ) {
                         return Ok(INV_ERROR_FULL);
                     }
                 }
@@ -7293,23 +7372,92 @@ mod shop_purchase_tests {
     /// whole free slots (#909).
     #[test]
     fn bag_room_counts_stacks_then_free_slots() {
+        let room = |slots: &[(u16, u32, i32, u8)], id, q, n, most| {
+            bag_has_room(slots, 200, &[], id, q, n, most)
+        };
         let full: Vec<(u16, u32, i32, u8)> = (0..200).map(|s| (s, 9_040_001, 1, 1)).collect();
-        assert!(!bag_has_room(&full, 10_007_507, 1, 1, 99), "full bag");
+        assert!(!room(&full, 10_007_507, 1, 1, 99), "full bag");
         // one slot is a part stack of the item: 94 more fit there, 95 don't
         let mut part = full.clone();
         part[199] = (199, 10_007_507, 5, 1);
-        assert!(bag_has_room(&part, 10_007_507, 1, 94, 99));
-        assert!(!bag_has_room(&part, 10_007_507, 1, 95, 99));
+        assert!(room(&part, 10_007_507, 1, 94, 99));
+        assert!(!room(&part, 10_007_507, 1, 95, 99));
         // the same item at another quality is a different stack
-        assert!(!bag_has_room(&part, 10_007_507, 2, 1, 99));
+        assert!(!room(&part, 10_007_507, 2, 1, 99));
         // one free slot takes one stack of 99, not 100
         let one_free: Vec<_> = full[..199].to_vec();
-        assert!(bag_has_room(&one_free, 10_007_507, 1, 99, 99));
-        assert!(!bag_has_room(&one_free, 10_007_507, 1, 100, 99));
+        assert!(room(&one_free, 10_007_507, 1, 99, 99));
+        assert!(!room(&one_free, 10_007_507, 1, 100, 99));
         // non-stackables need a slot each
-        assert!(!bag_has_room(&one_free, 9_040_001, 1, 2, 1));
+        assert!(!room(&one_free, 9_040_001, 1, 2, 1));
         // no bag read for this script: as before, yes
-        assert!(bag_has_room(&[], 10_007_507, 1, 1, 99));
+        assert!(room(&[], 10_007_507, 1, 1, 99));
+    }
+
+    /// A smaller `storage.bag_slots` is full sooner: 30 items fill a
+    /// 30-slot bag (#909).
+    #[test]
+    fn bag_room_follows_the_bag_size() {
+        let thirty: Vec<(u16, u32, i32, u8)> = (0..30).map(|s| (s, 9_040_001, 1, 1)).collect();
+        assert!(!bag_has_room(&thirty, 30, &[], 10_007_507, 1, 1, 99));
+        assert!(bag_has_room(&thirty[..29], 30, &[], 10_007_507, 1, 1, 99));
+        // the database clamps the setting to 200; so does the check
+        assert!(bag_capacity() <= crate::inventory::CAP_NORMAL);
+    }
+
+    /// Adds queued earlier in the same turn take their room first: with
+    /// one free slot, a second non-stackable doesn't fit, nor more of a
+    /// stack than the slot has left (#909).
+    #[test]
+    fn bag_room_counts_adds_already_queued() {
+        let one_free: Vec<(u16, u32, i32, u8)> = (0..29).map(|s| (s, 9_040_001, 1, 1)).collect();
+        let axe = [(4_040_010, 1, 1, 1)];
+        assert!(!bag_has_room(&one_free, 30, &axe, 4_040_010, 1, 1, 1));
+        assert!(!bag_has_room(&one_free, 30, &axe, 10_007_507, 1, 1, 99));
+        // 60 sinew queued into the free slot: 39 more fit there, 40 don't
+        let sinew = [(10_007_507, 1, 60, 99)];
+        assert!(bag_has_room(&one_free, 30, &sinew, 10_007_507, 1, 39, 99));
+        assert!(!bag_has_room(&one_free, 30, &sinew, 10_007_507, 1, 40, 99));
+        // a queued add that tops up an existing stack takes no slot
+        let mut part = one_free.clone();
+        part[28] = (28, 10_007_507, 5, 1);
+        let topup = [(10_007_507, 1, 10, 99)];
+        assert!(bag_has_room(&part, 30, &topup, 4_040_010, 1, 1, 1));
+    }
+
+    /// One free slot and two buys in one visit: the first goes through,
+    /// the second answers FULL and takes no gil (#909).
+    #[test]
+    fn one_free_slot_takes_one_of_two_buys() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        let mut slots: Vec<SlotItem> = (0..199).map(|s| (0, s, 9_040_001, 1, 1)).collect();
+        slots.push((99, 0, 1_000_001, 5000, 1));
+        let player = LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 9,
+                inventory: vec![(1_000_001, 5000), (9_040_001, 199)],
+                inventory_slots: slots,
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        };
+        lua.globals().set("player", player).unwrap();
+        lua.load(
+            "local bag = player:GetItemPackage(0)\n\
+             first = bag:AddItem(4040010, 1, 1)\n\
+             second = bag:AddItem(4040011, 1, 1)",
+        )
+        .exec()
+        .unwrap();
+        let g = lua.globals();
+        assert_eq!(g.get::<i64>("first").unwrap(), INV_ERROR_SUCCESS);
+        assert_eq!(g.get::<i64>("second").unwrap(), INV_ERROR_FULL);
+        let adds = CommandQueue::drain(&queue)
+            .into_iter()
+            .filter(|c| matches!(c, LuaCommand::AddItem { .. }))
+            .count();
+        assert_eq!(adds, 1);
     }
 
     /// With a full bag the shop says so and takes nothing (#909).

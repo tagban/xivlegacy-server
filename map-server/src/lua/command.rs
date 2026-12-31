@@ -1522,6 +1522,11 @@ impl CommandQueue {
         }
     }
 
+    /// The commands queued so far, in order, without taking them.
+    pub fn commands(&self) -> &[LuaCommand] {
+        &self.commands
+    }
+
     pub fn drain(queue: &Arc<Mutex<Self>>) -> Vec<LuaCommand> {
         match queue.lock() {
             Ok(mut inner) => std::mem::take(&mut inner.commands),
