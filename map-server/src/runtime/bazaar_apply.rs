@@ -129,6 +129,11 @@ pub async fn show(
         rows.iter()
             .map(|r| inv::build_inventory_list_x01(seller, r)),
     );
+    // The viewer's window keeps rows it was sent before: after a sale or a
+    // take-down the list is shorter, so clear every slot past it.
+    for slot in rows.len()..usize::from(CAP_BAZAAR) {
+        subs.push(inv::build_inventory_remove_x01(seller, slot as u16));
+    }
     subs.push(inv::build_inventory_set_end(seller));
     subs.push(inv::build_inventory_end_change(seller));
     tracing::info!(
