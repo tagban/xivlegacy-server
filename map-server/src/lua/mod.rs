@@ -1888,6 +1888,81 @@ mod tests {
     /// A unique override handles only the functions it defines: the blank
     /// Limsa aetheryte override and a shop salesman's stock-only override
     /// leave `onEventStarted` to their base classes.
+    /// #932: a Monster Points trade with a full bag takes no points; with
+    /// room it gives the item, then takes the points, and says so.
+    #[test]
+    fn monster_points_take_nothing_when_the_bag_is_full() {
+        use crate::packets::send::WORLD_MASTER_ACTOR_ID as WM;
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        const ME: u32 = 932_001;
+        const MP: u32 = 1_000_124;
+        let run = |full: bool| {
+            let (lua, queue) = engine.load_script(&root.join("monsterpoints.lua")).unwrap();
+            let cap = userdata::bag_capacity();
+            let slots: Vec<userdata::SlotItem> = if full {
+                (0..cap).map(|s| (0, s, 10_009_999, 1, 1)).collect()
+            } else {
+                Vec::new()
+            };
+            let player = userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: ME,
+                    inventory: vec![(MP, 5000)],
+                    inventory_slots: slots,
+                    ..Default::default()
+                },
+                queue: queue.clone(),
+            };
+            let buy: mlua::Function = lua.globals().get("MonsterPointsBuy").unwrap();
+            let ok: bool = buy.call((lua.create_userdata(player).unwrap(), 1)).unwrap();
+            (ok, CommandQueue::drain(&queue))
+        };
+
+        let (ok, cmds) = run(true);
+        assert!(!ok, "a full bag must refuse the trade");
+        assert!(
+            !cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem { .. } | LuaCommand::RemoveItem { .. }
+            )),
+            "a full bag took or gave something: {cmds:?}"
+        );
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::SendGameMessage { text_owner_id, text_id: 60022, .. } if *text_owner_id == WM
+            )),
+            "no 60022: {cmds:?}"
+        );
+
+        let (ok, cmds) = run(false);
+        assert!(ok);
+        let add = cmds.iter().position(|c| {
+            matches!(
+                c,
+                LuaCommand::AddItem {
+                    item_id: 8_013_601,
+                    ..
+                }
+            )
+        });
+        let take = cmds.iter().position(
+            |c| matches!(c, LuaCommand::RemoveItem { catalog_id, quantity: 1500, .. } if *catalog_id == MP),
+        );
+        assert!(
+            matches!((add, take), (Some(a), Some(t)) if a < t),
+            "expected the item, then the points: {cmds:?}"
+        );
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::SendGameMessage { text_owner_id, text_id: 25071, .. } if *text_owner_id == WM
+            )),
+            "no World Master 25071: {cmds:?}"
+        );
+    }
+
     #[test]
     fn unique_override_defines_only_its_own_functions() {
         let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
@@ -6790,11 +6865,6 @@ end
                 "unique/fst0Town01/PopulaceStandard/pfarahr.lua",
                 "25225",
                 "passes the quest id as the log type; shows nothing either way",
-            ),
-            (
-                "monsterpoints.lua",
-                "25071",
-                "the trade ignores AddItem's answer; fix with that",
             ),
         ];
         fn walk(dir: &std::path::Path, root: &std::path::Path, bad: &mut Vec<String>) {
