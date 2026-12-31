@@ -167,6 +167,24 @@ fn register_walkthrough(lua: &Lua, script_root: &Path) -> anyhow::Result<()> {
         lua.create_userdata(w)
     })?;
     table.set("start", start)?;
+    let root = script_root.to_path_buf();
+    let files = lua.create_function(move |_, ()| Ok(walkthrough::reward_guard_files(&root)))?;
+    table.set("rewardGuardFiles", files)?;
+    let root = script_root.to_path_buf();
+    let sweep = lua.create_function(move |_, (rel, expect): (String, Option<String>)| {
+        let expect = match expect.as_deref() {
+            None | Some("complete") => walkthrough::SweepExpect::Complete,
+            Some("give") => walkthrough::SweepExpect::Give,
+            Some("battle") => walkthrough::SweepExpect::Battle,
+            Some(other) => {
+                return Err(mlua::Error::RuntimeError(format!(
+                    "rewardSweep: unknown expectation '{other}'"
+                )));
+            }
+        };
+        walkthrough::reward_sweep(&root, &rel, expect).map_err(mlua::Error::RuntimeError)
+    })?;
+    table.set("rewardSweep", sweep)?;
     lua.globals().set("walkthrough", table)?;
     Ok(())
 }

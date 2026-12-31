@@ -90,6 +90,11 @@ function onPush(player, quest, npc)
 	local piece = PIECES[npc:GetActorClassId()];
 	local data = quest:GetData();
 	if (quest:GetSequence() == SEQ_000 and piece ~= nil and not data:GetFlag(piece.flag)) then
+		-- Room first (#933): with no room, no scene, no reward and no completion.
+		if (not questBagHasRoom(player, {{piece.item, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+			player:EndEvent();
+			return;
+		end
 		data:SetFlag(piece.flag);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(piece.item, 1, 1);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");

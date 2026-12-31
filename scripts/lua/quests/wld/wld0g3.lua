@@ -76,6 +76,11 @@ function onTalk(player, quest, npc, eventName)
 		if (npcClassId == ENPC_EUGENAIRE) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_000");
 		elseif (npcClassId == ENPC_CHAMBERLIAUX) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{8031227, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
 			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);

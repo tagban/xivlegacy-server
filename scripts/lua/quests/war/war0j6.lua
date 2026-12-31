@@ -80,6 +80,11 @@ function onPush(player, quest, npc)
 			questBattle.start(player, "War0j601", FIGHT, "Quest/SimpleQuestBattle/QuestDirectorWar0j101");
 			return;
 		elseif (seq == SEQ_010) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{FIGHTER_S_CUIRASS, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			-- The fifth piece.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(FIGHTER_S_CUIRASS, 1, 1);

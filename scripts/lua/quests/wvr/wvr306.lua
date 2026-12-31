@@ -169,7 +169,11 @@ function onTalk(player, quest, npc, eventName)
 			-- Use the strand you have first.
 			callClientFunction(player, "delegateEvent", player, quest, "processEventS003_1");
 		else
-			-- Peel off another strand of silk.
+			-- Peel off another strand of silk. Room first (#933).
+			if (not questBagHasRoom(player, {{ITEM_SPIDER_SILK, 1}})) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventS001_1");
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(ITEM_SPIDER_SILK, 1, 1);
 		end

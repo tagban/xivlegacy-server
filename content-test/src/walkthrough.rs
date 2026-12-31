@@ -779,6 +779,7 @@ fn resolve_quest(code: &str) -> Option<(u32, u32)> {
         "Pgl306" => (110_062, 0),
         "Cnj306" => (110_262, 0),
         "Spl0i2" => (110_800, 230),
+        "Spl0u2" => (110_790, 0), // Dreamer's Dilemma, Ul'dah
         "Blm0j2" => (111_262, 209),
         "Blm0j3" => (111_263, 209),
         "Blm0j4" => (111_264, 209),
@@ -1221,4 +1222,340 @@ impl UserData for Walkthrough {
             },
         );
     }
+}
+
+// --- #933: the reward room sweep -------------------------------------------
+//
+// Every quest script that asks `questBagHasRoom(..., QUEST_BAG_FULL_REWARD)`
+// is driven without a hand-written spec: the sweep searches the script's
+// steps, NPC and trigger ids for the talk or push that answers 40228 with a
+// full bag, checks that the refusal queued nothing but that line and
+// `EndEvent`, then frees the bag and runs the same action to its end.
+
+/// "Unable to receive reward. Make room in your inventory and try again."
+const REWARD_BAG_FULL: u32 = 40228;
+
+/// Integer literals in Lua source (decimal only), in order of appearance.
+fn lua_integers(src: &str) -> Vec<u64> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let code = line.split("--").next().unwrap_or("");
+        let bytes = code.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_digit()
+                && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+            {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_digit() {
+                    i += 1;
+                }
+                if i < bytes.len() && (bytes[i] == b'.' || bytes[i] == b'x') {
+                    i += 1;
+                    continue;
+                }
+                if let Ok(n) = code[start..i].parse::<u64>() {
+                    out.push(n);
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The values of `SEQ_xxx = n` assignments.
+fn lua_sequences(src: &str) -> Vec<u32> {
+    let mut out = vec![0];
+    for line in src.lines() {
+        let code = line.split("--").next().unwrap_or("").trim_start();
+        let code = code.strip_prefix("local ").unwrap_or(code);
+        if let Some(rest) = code.strip_prefix("SEQ_")
+            && let Some((_, value)) = rest.split_once('=')
+            && let Ok(n) = value.trim().trim_end_matches(';').trim().parse::<u32>()
+            && !out.contains(&n)
+        {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// A script's source followed by the quest libraries it `require`s, two
+/// levels deep (a library's own `require`s included).
+fn with_libraries(script_root: &Path, src: &str) -> String {
+    let mut all = src.to_string();
+    let mut todo = vec![src.to_string()];
+    for _ in 0..2 {
+        let mut next = Vec::new();
+        for text in &todo {
+            for line in text.lines() {
+                if let Some(rest) = line.trim().strip_prefix("require")
+                    && let Some(name) = rest.split('"').nth(1)
+                    && name.starts_with("quests/")
+                    && let Ok(lib) =
+                        std::fs::read_to_string(script_root.join(format!("{name}.lua")))
+                    && !all.contains(&lib)
+                {
+                    all.push_str(&lib);
+                    next.push(lib);
+                }
+            }
+        }
+        todo = next;
+    }
+    all
+}
+
+/// Quest scripts (relative to `quests/`) with a reward room check, their
+/// own or in a quest library they require.
+pub fn reward_guard_files(script_root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "lua") {
+                out.push(p);
+            }
+        }
+    }
+    let quests = script_root.join("quests");
+    let mut files = Vec::new();
+    walk(&quests, &mut files);
+    // Shared scripts that wrappers `require` (gc702 for the three
+    // nations' Gc?702) run through their wrappers, not on their own.
+    let mut libraries = std::collections::HashSet::new();
+    for p in &files {
+        if let Ok(s) = std::fs::read_to_string(p) {
+            for line in s.lines() {
+                if let Some(rest) = line.trim().strip_prefix("require")
+                    && let Some(name) = rest.split('"').nth(1)
+                    && let Some(rel) = name.strip_prefix("quests/")
+                {
+                    libraries.insert(format!("{rel}.lua"));
+                }
+            }
+        }
+    }
+    let mut out: Vec<String> = files
+        .into_iter()
+        .filter(|p| {
+            let rel = p
+                .strip_prefix(&quests)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            !libraries.contains(&rel)
+        })
+        .filter(|p| {
+            std::fs::read_to_string(p).is_ok_and(|s| {
+                let all = with_libraries(script_root, &s);
+                (all.contains("function onTalk")
+                    || all.contains("function onPush")
+                    || all.contains("function onEmote"))
+                    && all.contains("QUEST_BAG_FULL_REWARD")
+            })
+        })
+        .filter_map(|p| {
+            p.strip_prefix(&quests)
+                .ok()
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// One attempt's starting state.
+#[derive(Clone, Copy)]
+struct SweepState {
+    sequence: u32,
+    flags: u32,
+    counters: [u16; 4],
+    hold_items: bool,
+}
+
+/// What the action must do once the bag has room.
+#[derive(Clone, Copy, PartialEq)]
+pub enum SweepExpect {
+    /// The reward is given and the quest completes.
+    Complete,
+    /// The item is given; the quest goes on (one piece of several).
+    Give,
+    /// The action goes on to a quest battle whose win gives the reward.
+    Battle,
+}
+
+impl Walkthrough {
+    fn for_sweep(script_root: &Path, rel: &str, state: SweepState, items: &[u32]) -> Self {
+        Self {
+            engine: LuaEngine::new(script_root.to_path_buf()),
+            script_path: script_root.join("quests").join(rel),
+            quest_id: 119_933,
+            zone_id: 0,
+            sequence: state.sequence,
+            flags: state.flags,
+            counters: state.counters,
+            step: Vec::new(),
+            added: Vec::new(),
+            completed: Vec::new(),
+            inventory: if state.hold_items {
+                items.iter().map(|&id| (id, 99)).collect()
+            } else {
+                Vec::new()
+            },
+            filler_slots: 0,
+        }
+    }
+
+    /// Acknowledge every client call until the event ends (first choice
+    /// in menus), at most `limit` times.
+    fn run_to_end(&mut self, limit: usize) {
+        for _ in 0..limit {
+            if self.resume(&[LuaParam::Int32(1)]).is_err() {
+                return;
+            }
+            if self.drive_time_parks().is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Find the action that refuses the reward with a full bag, check the
+/// refusal and then the run with room. Returns a one-line account.
+pub fn reward_sweep(script_root: &Path, rel: &str, expect: SweepExpect) -> Result<String, String> {
+    let path = script_root.join("quests").join(rel);
+    let src = std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}"))?;
+    let all_src = with_libraries(script_root, &src);
+    let ints = lua_integers(&all_src);
+    let mut ids: Vec<u32> = Vec::new();
+    let mut items: Vec<u32> = Vec::new();
+    for n in ints {
+        let Ok(n) = u32::try_from(n) else { continue };
+        if (1_000_000..2_000_000).contains(&n) && !(1_000_003..=1_000_020).contains(&n) {
+            if !ids.contains(&n) {
+                ids.push(n);
+            }
+        } else if (2_000_000..20_000_000).contains(&n) && !items.contains(&n) {
+            items.push(n);
+        }
+    }
+    let seqs = lua_sequences(&all_src);
+    let variants = [
+        (0u32, [0u16; 4], false),
+        (0, [0; 4], true),
+        (u32::MAX, [99; 4], true),
+        (u32::MAX, [99; 4], false),
+    ];
+    let hooks: Vec<&str> = ["onTalk", "onPush", "onEmote"]
+        .into_iter()
+        .filter(|h| all_src.contains(&format!("function {h}")))
+        .collect();
+    let fire = |w: &mut Walkthrough, hook: &str, npc: u32| {
+        let mut args = vec![w.make_npc(npc)];
+        if hook == "onEmote" {
+            // The salutes and the emote quests read the first default emote.
+            args.push(QuestHookArg::Str("emoteDefault1".to_string()));
+        }
+        w.fire(hook, args)?;
+        // Past any wait() (an emote's animation), as the game loop would.
+        w.drive_time_parks()
+    };
+    for &(flags, counters, hold_items) in &variants {
+        for &sequence in &seqs {
+            for &hook in &hooks {
+                for &npc in &ids {
+                    let state = SweepState {
+                        sequence,
+                        flags,
+                        counters,
+                        hold_items,
+                    };
+                    let mut w = Walkthrough::for_sweep(script_root, rel, state, &items);
+                    w.fill_bag(0);
+                    if fire(&mut w, hook, npc).is_err() {
+                        continue;
+                    }
+                    let refused = w.step.iter().any(|c| {
+                        matches!(c, LuaCommand::SendGameMessage { text_id, .. } if *text_id == REWARD_BAG_FULL)
+                    });
+                    if !refused {
+                        continue;
+                    }
+                    let what = format!("{hook} {npc} at step {sequence}");
+                    // Full bag: the line and EndEvent, nothing else (no
+                    // scene, EXP, gil, item, flag, step or completion).
+                    let extra: Vec<String> = w
+                        .step
+                        .iter()
+                        .filter(|c| {
+                            !matches!(c, LuaCommand::EndEvent { .. })
+                                && !matches!(c, LuaCommand::SendGameMessage { text_id, .. } if *text_id == REWARD_BAG_FULL)
+                        })
+                        .map(cmd_token)
+                        .collect();
+                    if !extra.is_empty() {
+                        return Err(format!(
+                            "{what}: a full bag also queued [{}]",
+                            extra.join(", ")
+                        ));
+                    }
+                    if !w
+                        .step
+                        .iter()
+                        .any(|c| matches!(c, LuaCommand::EndEvent { .. }))
+                    {
+                        return Err(format!("{what}: a full bag left the event open"));
+                    }
+                    // Room: the same action, run to its end.
+                    let mut w = Walkthrough::for_sweep(script_root, rel, state, &items);
+                    fire(&mut w, hook, npc).map_err(|e| format!("{what}: {e}"))?;
+                    w.run_to_end(40);
+                    let gave = w
+                        .step
+                        .iter()
+                        .filter(|c| matches!(c, LuaCommand::AddItem { .. }))
+                        .count();
+                    let completed = !w.completed.is_empty();
+                    let refused_again = w.step.iter().any(|c| {
+                        matches!(c, LuaCommand::SendGameMessage { text_id, .. } if *text_id == REWARD_BAG_FULL)
+                    });
+                    if refused_again {
+                        return Err(format!("{what}: refused again with room"));
+                    }
+                    return match expect {
+                        SweepExpect::Complete if gave > 0 && completed => {
+                            Ok(format!("{what}: {gave} item(s), completed"))
+                        }
+                        SweepExpect::Give if gave > 0 => Ok(format!("{what}: {gave} item(s)")),
+                        SweepExpect::Battle
+                            if w.step.iter().any(|c| {
+                                matches!(
+                                    c,
+                                    LuaCommand::CreateContentArea { .. }
+                                        | LuaCommand::DoZoneChangeContent { .. }
+                                        | LuaCommand::StartDirectorMain { .. }
+                                )
+                            }) =>
+                        {
+                            Ok(format!("{what}: goes on to the battle"))
+                        }
+                        _ => Err(format!(
+                            "{what}: with room, gave {gave} item(s), completed={completed}: [{}]",
+                            summarize(&w.step)
+                        )),
+                    };
+                }
+            }
+        }
+    }
+    Err(format!(
+        "{rel}: no talk, push or emote answered 40228 with a full bag (steps {seqs:?}, {} ids)",
+        ids.len()
+    ))
 }

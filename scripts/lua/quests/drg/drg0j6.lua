@@ -67,6 +67,11 @@ function onTalk(player, quest, npc, eventName)
 		elseif (seq == SEQ_000) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent000");
 		elseif (seq == SEQ_010) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{DRACHEN_MAIL, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			-- Haldrath's likeness, and the drachen mail.
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(DRACHEN_MAIL, 1, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");

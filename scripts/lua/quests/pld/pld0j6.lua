@@ -65,6 +65,11 @@ function onTalk(player, quest, npc, eventName)
 		elseif (seq == SEQ_000) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEventStartAfter");
 		elseif (seq == SEQ_010) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{GALLANT_SURCOAT, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(GALLANT_SURCOAT, 1, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEventKokuti", GALLANT_SURCOAT);

@@ -122,6 +122,11 @@ function onTalk(player, quest, npc, eventName)
 		end
 	elseif (seq == SEQ_020) then
 		if (npcClassId == ENPC_LULUTSU) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{ITEM_IRON_SHORTSWORD, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
 			-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);

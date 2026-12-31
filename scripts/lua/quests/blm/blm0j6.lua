@@ -100,6 +100,11 @@ end
 
 function onPush(player, quest, npc)
 	if (quest:GetSequence() == SEQ_015 and npc:GetActorClassId() == REFLECTION_TRIGGER) then
+		-- Room first (#933): the fight ends in the reward, so ask before it starts.
+		if (not questBagHasRoom(player, {{WIZARDS_COAT, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+			player:EndEvent();
+			return;
+		end
 		-- Ququruka and Barbatos.
 		callClientFunction(player, "delegateEvent", player, quest, "processEventNQ01");
 		questBattle.start(player, "Blm0j601", FIGHT, "Quest/SimpleQuestBattle/QuestDirectorWar0j101");
@@ -110,6 +115,13 @@ end
 
 -- Barbatos is beaten.
 jobQuest.registerFight(111266, SEQ_015, function(player, quest)
+	-- The bag filled during the fight: no reward and no completion yet;
+	-- the fight can be done again after making room (#933).
+	if (not questBagHasRoom(player, {{WIZARDS_COAT, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+		player:EndEvent();
+		questBattle.leave(player, FIGHT);
+		return;
+	end
 	callClientFunction(player, "delegateEvent", player, quest, "processEventNQ02");
 	player:GetItemPackage(INVENTORY_NORMAL):AddItem(WIZARDS_COAT, 1, 1);
 	callClientFunction(player, "delegateEvent", player, quest, "processEventAfget", WIZARDS_COAT);
