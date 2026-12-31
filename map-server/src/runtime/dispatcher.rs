@@ -1411,6 +1411,10 @@ const STATUS_BLISSFUL_MIND: u32 = 223228;
 const STATUS_BERSERK2: u32 = 223207;
 /// Rampage (WAR): its stacks of Parry and attack speed live with the effect.
 const STATUS_RAMPAGE2: u32 = 223208;
+/// Gallant Gauntlets (PLD AF hands).
+const GALLANT_GAUNTLETS: u32 = 8_071_401;
+/// War Drum's enmity on top of its damage (pmeteor `war_drum.lua`).
+const WAR_DRUM_EXTRA_ENMITY: i32 = 400;
 /// "You recover [amount] HP." (pmeteor `holy_succor.lua`).
 const HOLY_SUCCOR_RECOVER_TEXT: u16 = 33012;
 /// The Combo status (pmeteor `StatusEffectId.Combo`): up for 13 s while a
@@ -2424,6 +2428,11 @@ fn run_after_roll_hooks(
     )
 }
 
+/// Spirits Within's damage scale at `hpp` percent HP (see its use).
+fn spirits_within_scale(hpp: f64) -> f64 {
+    (hpp.clamp(0.0, 100.0) + 25.0) / 125.0
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn resolve_action(
     attacker_actor_id: u32,
@@ -2541,6 +2550,28 @@ async fn resolve_action(
         }
         comboed = c;
         &comboed
+    } else {
+        command
+    };
+    // Spirits Within: "Increased damage with greater current HP" (client
+    // text). pmeteor scales by current HP% + 25; here that is taken
+    // relative to full HP (x1.0 at full, x0.2 near 0: our normalisation),
+    // so the balance bands, run at full HP, stay where they are.
+    let within;
+    let command = if command.name == "spirits_within" {
+        let hpp = {
+            let a = attacker_handle.character.read().await;
+            f64::from(a.chara.hp.max(0)) / f64::from(a.chara.max_hp.max(1)) * 100.0
+        };
+        let mut c = command.clone();
+        let m = if c.damage_multiplier > 0.0 {
+            f64::from(c.damage_multiplier)
+        } else {
+            battle_utils::DEFAULT_PHYSICAL_SKILL_MULTIPLIER
+        };
+        c.damage_multiplier = (m * spirits_within_scale(hpp)) as f32;
+        within = c;
+        &within
     } else {
         command
     };
@@ -2879,6 +2910,15 @@ async fn resolve_action(
                 &atk_effects,
             );
         }
+        // Gallant Gauntlets: "Increases HP recovered by Holy Succor"
+        // (the client's AF bonus text); +10% is pmeteor's number.
+        if command.name == "holy_succor"
+            && atk_equipped.get(&crate::actor::player::SLOT_HANDS) == Some(&GALLANT_GAUNTLETS)
+        {
+            result.amount = (f64::from(result.amount) * 1.10)
+                .round()
+                .min(f64::from(u16::MAX)) as u16;
+        }
         result.enmity = result.amount;
 
         let mut skill = command.clone();
@@ -3176,9 +3216,16 @@ async fn resolve_action(
             && dr.amount > 0
         {
             d_write.add_hp(-(dr.amount as i32));
+            // War Drum "generates massive enmity" (client text): pmeteor's
+            // +400 on each foe it hits.
+            let extra = if command.name == "war_drum" {
+                WAR_DRUM_EXTRA_ENMITY
+            } else {
+                0
+            };
             d_write
                 .hate
-                .update_hate(attacker_actor_id, dr.enmity as i32);
+                .update_hate(attacker_actor_id, dr.enmity as i32 + extra);
             wake_on_damage(&mut d_write, &mut wake_outbox);
             hit.damage = dr.amount;
             // #28 S3.3 — defender TP on damage taken, same formula as

@@ -724,11 +724,6 @@ async fn end_combo(sc: &Scene) {
     clear_status(sc, PLAYER, 223205).await;
 }
 
-/// Median damage of `cmd` over `n` landed presses; `before` runs first
-/// each time (a combo opener) when given. Partially resisted spells are
-/// left out on both sides (#936): about one cast in seven is, and when
-/// eight of 15 combo finishers were, the median read Thunder → Thundara
-/// as 1.17x though every unresisted finisher had its 1.5x.
 /// Does the row read as a partially resisted spell?
 fn partially_resisted(text: u16) -> bool {
     use crate::battle::effects::HitType;
@@ -741,6 +736,11 @@ fn partially_resisted(text: u16) -> bool {
     .any(|t| crate::battle::utils::magical_hit_text_id(t) == text)
 }
 
+/// Median damage of `cmd` over `n` landed presses; `before` runs first
+/// each time (a combo opener) when given. Partially resisted spells are
+/// left out on both sides (#936): about one cast in seven is, and when
+/// eight of 15 combo finishers were, the median read Thunder → Thundara
+/// as 1.17x though every unresisted finisher had its 1.5x.
 async fn median_damage(
     sc: &mut Scene,
     cmd: &BattleCommand,
@@ -3055,4 +3055,117 @@ fn rows_with_actor(
         }
     }
     out
+}
+
+/// Paladin job actions against the client's texts: Cover reaches 8
+/// yalms, Spirits Within hits harder at higher HP, War Drum adds
+/// pmeteor's +400 enmity, and Gallant Gauntlets raise Holy Succor's heal.
+#[tokio::test]
+async fn pld_cover_spirits_within_war_drum_holy_succor() {
+    let env = env().await;
+    assert_eq!(by_name(&env, "cover").range, 8.0, "cover: 8 yalms");
+
+    // Spirits Within: full HP vs 30% HP.
+    let within = by_name(&env, "spirits_within").clone();
+    let mut sc = real_scene(&env, &within, recipient(&within)).await;
+    sc.press_tp = within.tp_cost as u16;
+    let full = median_damage(&mut sc, &within, None, 9).await;
+    let max = {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        i32::from(h.character.read().await.chara.max_hp)
+    };
+    let mut low = Vec::new();
+    for _ in 0..27 {
+        if low.len() >= 9 {
+            break;
+        }
+        reset_enemy(&sc).await;
+        set_hp(&sc, PLAYER, max * 3 / 10).await;
+        let o = press(&mut sc, &within).await;
+        if o.damage_main > 0 {
+            low.push(o.damage_main);
+        }
+    }
+    let low = median(&mut low);
+    let r = f64::from(low) / f64::from(full.max(1));
+    // (30 + 25) / 125.
+    let want = 0.44;
+    assert!(
+        (r - want).abs() < 0.12,
+        "spirits within at 30% HP: {low} vs {full} at full ({r:.2}x, want about {want:.2}x)"
+    );
+
+    // War Drum: enmity on the foe beyond the damage dealt.
+    let drum = by_name(&env, "war_drum").clone();
+    let mut sc = real_scene(&env, &drum, recipient(&drum)).await;
+    sc.press_tp = drum.tp_cost as u16;
+    let mut extra = Vec::new();
+    for _ in 0..20 {
+        if extra.len() >= 5 {
+            break;
+        }
+        reset_enemy(&sc).await;
+        crate::runtime::dispatcher::test_open_proc(
+            &sc.registry,
+            &sc.processor.world,
+            sc.processor.lua.as_ref(),
+            Some(&sc.processor.db),
+            PLAYER,
+            drum.proc_requirement,
+        )
+        .await;
+        let before = enemy_hate(&sc).await;
+        let o = press(&mut sc, &drum).await;
+        if o.damage_main > 0 {
+            extra.push(enemy_hate(&sc).await - before - i64::from(o.damage_main));
+        }
+    }
+    println!("war drum enmity beyond damage: {extra:?}");
+    assert!(!extra.is_empty(), "war drum never landed");
+    assert!(
+        // Damage makes a little more or less enmity than the damage
+        // itself (about 10 above, once 34 below); without the +400 it was
+        // 9-61.
+        extra.iter().all(|e| *e >= 300),
+        "war drum enmity beyond its damage: {extra:?}, want +400"
+    );
+
+    // Holy Succor: Gallant Gauntlets on the hands, +10%.
+    let succor = by_name(&env, "holy_succor").clone();
+    let mut sc = real_scene(&env, &succor, recipient(&succor)).await;
+    let bare = median_heal_low(&mut sc, &succor).await;
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        h.character
+            .write()
+            .await
+            .equipped_by_slot
+            .insert(crate::actor::player::SLOT_HANDS, 8_071_401);
+    }
+    let geared = median_heal_low(&mut sc, &succor).await;
+    let r = f64::from(geared) / f64::from(bare.max(1));
+    assert!(
+        (1.05..=1.15).contains(&r),
+        "holy succor with Gallant Gauntlets: {geared} vs {bare} ({r:.2}x, want 1.10x)"
+    );
+}
+
+/// Median heal of `cmd` over 9 presses with the player and friend at 1 HP.
+async fn median_heal_low(sc: &mut Scene, cmd: &BattleCommand) -> i32 {
+    let mut v = Vec::new();
+    for _ in 0..9 {
+        set_hp(sc, FRIEND, 1).await;
+        set_hp(sc, PLAYER, 1).await;
+        v.push(press(sc, cmd).await.heal);
+    }
+    median(&mut v)
+}
+
+/// The enemy's enmity toward the player.
+async fn enemy_hate(sc: &Scene) -> i64 {
+    let h = sc.registry.get(ENEMY).await.unwrap();
+    let c = h.character.read().await;
+    c.hate.get(PLAYER).map_or(0, |e| {
+        i64::from(e.cumulative_enmity) + i64::from(e.volatile_enmity)
+    })
 }

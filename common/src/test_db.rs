@@ -17,7 +17,8 @@
 //! database is reset to the template's contents and handed to a later test,
 //! because creating 75 InnoDB tables per test is slow. A process's
 //! databases are dropped when it exits; a crashed run's are swept by the
-//! next one.
+//! next one. A running process also keeps an empty database that names its
+//! template, so a run on another branch leaves that template alone.
 //!
 //! The MariaDB server comes from `XIVLEGACY_TEST_DB_URL`
 //! (`mysql://user:pass@host:port/`), else `XIV_DB_ADMIN_URL` in
@@ -116,8 +117,43 @@ async fn admin() -> Result<Connection> {
         .context("connecting to the test MariaDB server (set XIVLEGACY_TEST_DB_URL)")
 }
 
+/// The empty database that says process `pid` copies from template `tpl`.
+/// It is named like a test database, so it goes when the process exits, or
+/// with a crashed process's databases.
+fn marker_name(pid: u32, tpl: &str) -> String {
+    let sum = tpl.strip_prefix("xivlegacy_tpl_").unwrap_or(tpl);
+    format!("xivlegacy_t_{pid}_uses_{sum}")
+}
+
+/// Which of `names` can go: databases of processes that are `gone`, and
+/// templates other than `keep_template` that no running process copies
+/// from. Another branch's test run has its own template, and taking it
+/// away mid-run fails every test that still needs a copy.
+fn stale(names: &[String], keep_template: &str, gone: impl Fn(i32) -> bool) -> Vec<String> {
+    let mut in_use = HashSet::from([keep_template.to_string()]);
+    let mut out = Vec::new();
+    for n in names {
+        let Some(rest) = n.strip_prefix("xivlegacy_t_") else {
+            continue;
+        };
+        let (pid, what) = rest.split_once('_').unwrap_or((rest, ""));
+        if gone(pid.parse().unwrap_or(0)) {
+            out.push(n.clone());
+        } else if let Some(sum) = what.strip_prefix("uses_") {
+            in_use.insert(format!("xivlegacy_tpl_{sum}"));
+        }
+    }
+    out.extend(
+        names
+            .iter()
+            .filter(|n| n.starts_with("xivlegacy_tpl_") && !in_use.contains(*n))
+            .cloned(),
+    );
+    out
+}
+
 /// Drop test databases left by processes that are no longer running, and
-/// templates built from older SQL.
+/// templates built from other SQL that nobody is using.
 async fn sweep(admin: &Connection, keep_template: String) -> Result<()> {
     let names: Vec<String> = admin
         .call(|c| {
@@ -125,23 +161,9 @@ async fn sweep(admin: &Connection, keep_template: String) -> Result<()> {
             st.query_map((), |r| r.get(0))?.collect()
         })
         .await?;
-    for n in names {
-        let stale = if let Some(rest) = n.strip_prefix("xivlegacy_t_") {
-            let pid: i32 = rest
-                .split('_')
-                .next()
-                .and_then(|p| p.parse().ok())
-                .unwrap_or(0);
-            owner_gone(pid)
-        } else if n.starts_with("xivlegacy_tpl_") {
-            n != keep_template
-        } else {
-            false
-        };
-        if stale {
-            let sql = format!("DROP DATABASE IF EXISTS `{n}`");
-            let _ = admin.call(move |c| c.execute_batch(&sql)).await;
-        }
+    for n in stale(&names, &keep_template, owner_gone) {
+        let sql = format!("DROP DATABASE IF EXISTS `{n}`");
+        let _ = admin.call(move |c| c.execute_batch(&sql)).await;
     }
     Ok(())
 }
@@ -160,6 +182,10 @@ async fn template() -> Result<String> {
                 })
                 .await?;
             let result = async {
+                let marker = marker_name(std::process::id(), &name);
+                remember(marker.clone());
+                let mark = format!("CREATE DATABASE IF NOT EXISTS `{marker}`");
+                admin.call(move |c| c.execute_batch(&mark)).await?;
                 let _ = sweep(&admin, name.clone()).await;
                 let check = name.clone();
                 let ready: bool = admin
@@ -194,17 +220,22 @@ async fn template() -> Result<String> {
         .cloned()
 }
 
-fn next_name() -> String {
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let name = format!("xivlegacy_t_{}_{n}", std::process::id());
-    let mut created = CREATED.lock().unwrap_or_else(|e| e.into_inner());
-    if created.is_empty() && n == 0 {
+/// Have `name` dropped when this process exits.
+fn remember(name: String) {
+    static AT_EXIT: std::sync::Once = std::sync::Once::new();
+    AT_EXIT.call_once(|| {
         // SAFETY: registers a plain function with the C runtime.
         unsafe {
             atexit(drop_created);
         }
-    }
-    created.push(name.clone());
+    });
+    CREATED.lock().unwrap_or_else(|e| e.into_inner()).push(name);
+}
+
+fn next_name() -> String {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let name = format!("xivlegacy_t_{}_{n}", std::process::id());
+    remember(name.clone());
     name
 }
 
@@ -424,4 +455,37 @@ pub async fn empty() -> Result<String> {
 pub async fn open_fresh() -> Result<Connection> {
     let url = fresh().await?;
     Ok(Connection::open(&url).await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_leaves_a_template_another_run_is_using() {
+        let names: Vec<String> = [
+            "xivlegacy_tpl_mine",
+            "xivlegacy_tpl_busy",
+            "xivlegacy_tpl_crashed",
+            "xivlegacy_tpl_old",
+            "xivlegacy_t_10_0",
+            "xivlegacy_t_10_uses_busy",
+            "xivlegacy_t_99_3",
+            "xivlegacy_t_99_uses_crashed",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(marker_name(10, "xivlegacy_tpl_busy"), names[5]);
+        let mut out = stale(&names, "xivlegacy_tpl_mine", |pid| pid == 99);
+        out.sort();
+        assert_eq!(
+            out,
+            [
+                "xivlegacy_t_99_3",
+                "xivlegacy_t_99_uses_crashed",
+                "xivlegacy_tpl_crashed",
+                "xivlegacy_tpl_old",
+            ]
+        );
+    }
 }
