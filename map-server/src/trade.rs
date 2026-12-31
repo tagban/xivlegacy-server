@@ -204,11 +204,35 @@ impl TradeManager {
     /// End `player`'s trade (refuse, cancel, zone out, logout, swap done).
     /// Returns the ended trade.
     pub fn end(&mut self, player: u32) -> Option<Trade> {
-        let id = self.by_player.remove(&player)?;
+        let id = *self.by_player.get(&player)?;
+        self.end_id(id)
+    }
+
+    /// End trade `id`, if it still exists. The swap works by id: if its
+    /// trade was dropped meanwhile (a logout) and a player started a new
+    /// one, the old swap's end must not touch the new trade.
+    pub fn end_id(&mut self, id: u64) -> Option<Trade> {
         let t = self.trades.remove(&id)?;
-        self.by_player.remove(&t.inviter);
-        self.by_player.remove(&t.invitee);
+        for p in [t.inviter, t.invitee] {
+            if self.by_player.get(&p) == Some(&id) {
+                self.by_player.remove(&p);
+            }
+        }
         Some(t)
+    }
+
+    /// A player's own cancel (or the one their client sends on a zone
+    /// change): nothing while the swap runs, which ends the trade itself.
+    pub fn cancel(&mut self, player: u32) -> Option<Trade> {
+        if self.is_swapping(player) {
+            return None;
+        }
+        self.end(player)
+    }
+
+    /// Whether `player`'s trade is in its swap.
+    pub fn is_swapping(&self, player: u32) -> bool {
+        self.trade_of(player).is_some_and(|t| t.swapping)
     }
 
     pub fn view(&self, player: u32) -> Option<TradeView> {
@@ -325,10 +349,7 @@ impl TradeManager {
 
     /// The swap was refused or failed with nothing changed: the trade goes
     /// on with both accepts cleared (a new revision) and the offers kept.
-    pub fn swap_refused(&mut self, player: u32) {
-        let Some(id) = self.by_player.get(&player).copied() else {
-            return;
-        };
+    pub fn swap_refused(&mut self, id: u64) {
         if let Some(t) = self.trades.get_mut(&id) {
             t.swapping = false;
             t.changed();
@@ -342,6 +363,50 @@ mod tests {
 
     const A: u32 = 1;
     const B: u32 = 2;
+
+    /// Open a trade between A and B with both accepted (swapping).
+    fn swapping_trade(m: &mut TradeManager) -> u64 {
+        let id = m.invite(A, B).unwrap();
+        m.accept_invite(B).unwrap();
+        for p in [A, B] {
+            m.poll_sent(p, 0);
+            m.poll_sent(p, 0);
+        }
+        assert_eq!(m.accept(A), AcceptOutcome::Waiting);
+        assert_eq!(m.accept(B), AcceptOutcome::Both);
+        id
+    }
+
+    #[test]
+    fn a_cancel_during_the_swap_does_nothing() {
+        let mut m = TradeManager::new();
+        let id = swapping_trade(&mut m);
+        assert!(m.is_swapping(A));
+        assert!(m.cancel(A).is_none());
+        assert!(m.cancel(B).is_none());
+        assert_eq!(m.trade_of(A).map(|t| t.id), Some(id));
+        // The swap ends it.
+        assert!(m.end_id(id).is_some());
+        assert!(!m.is_trading(A) && !m.is_trading(B));
+    }
+
+    #[test]
+    fn an_old_swap_never_ends_or_reopens_a_newer_trade() {
+        let mut m = TradeManager::new();
+        let old = swapping_trade(&mut m);
+        // B logs out mid-swap: the trade is dropped.
+        assert!(m.end(B).is_some());
+        // A starts a new trade with C.
+        const C: u32 = 3;
+        let new = m.invite(A, C).unwrap();
+        assert_ne!(old, new);
+        // The old swap finishes: by id, it touches nothing.
+        m.swap_refused(old);
+        assert!(m.end_id(old).is_none());
+        let t = m.trade_of(A).expect("A's new trade is still there");
+        assert_eq!((t.id, t.invitee, t.swapping), (new, C, false));
+        assert!(m.is_trading(C));
+    }
 
     fn offer(id: u64, qty: i32) -> Offer {
         Offer {

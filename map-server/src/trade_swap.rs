@@ -323,6 +323,7 @@ pub fn plan_swap(
                         || r.item_id != o.item_id
                         || r.quality != o.quality
                         || receiver.has_modifiers.contains(&r.unique_id)
+                        || giver.has_modifiers.contains(&r.unique_id)
                     {
                         continue;
                     }
@@ -368,7 +369,9 @@ pub fn plan_swap(
             }
             plans[i].got.push((o.item_id, o.server_item_id, o.quantity));
         }
-        if bag.len() > usize::from(bag_slots) {
+        // Over the limit only counts if this trade grew the bag: a host
+        // may have lowered `bag_slots` under bags that are already larger.
+        if bag.len() > usize::from(bag_slots) && bag.len() > receiver.bag.len() {
             refusals.push(SwapRefusal::BagFull {
                 receiver: receiver.owner,
             });
@@ -528,6 +531,61 @@ mod tests {
                 slot: 0,
                 quantity: 1
             }]
+        );
+    }
+
+    /// A row with modifiers that moves in from the giver is never topped
+    /// up by a second offer of the same item.
+    #[test]
+    fn a_moved_in_row_with_modifiers_is_not_topped_up() {
+        let mut a = side(A, vec![row(10, POTION, 5, 0), row(11, POTION, 3, 1)], 0);
+        a.has_modifiers.insert(10);
+        let b = side(B, vec![], 0);
+        a.offers = vec![offer(&a.bag[0], 5), offer(&a.bag[1], 3)];
+        let p = plan_swap(&a, &b, &info(), 200).unwrap();
+        assert_eq!(
+            p.sides[1].places,
+            vec![
+                Place::MoveRow {
+                    server_item_id: 10,
+                    slot: 0,
+                    quantity: 5
+                },
+                Place::MoveRow {
+                    server_item_id: 11,
+                    slot: 1,
+                    quantity: 3
+                },
+            ]
+        );
+    }
+
+    /// A bag already over a lowered limit may still trade, as long as the
+    /// trade doesn't make it larger.
+    #[test]
+    fn a_bag_over_a_lowered_limit_refuses_only_growth() {
+        let full = || {
+            vec![
+                row(20, SWORD, 1, 0),
+                row(21, SWORD, 1, 1),
+                row(22, SWORD, 1, 2),
+            ]
+        };
+        // Gil only.
+        let mut a = side(A, vec![row(10, SWORD, 1, 0)], 100);
+        let b = side(B, full(), 0);
+        a.offers = vec![offer(&a.currency[0], 50)];
+        assert!(plan_swap(&a, &b, &info(), 2).is_ok());
+        // One row each way: B stays at 3.
+        let mut b = side(B, full(), 0);
+        a.offers = vec![offer(&a.bag[0], 1)];
+        b.offers = vec![offer(&b.bag[0], 1)];
+        assert!(plan_swap(&a, &b, &info(), 2).is_ok());
+        // One row in, none out: B grows to 4.
+        let b = side(B, full(), 0);
+        assert_eq!(
+            plan_swap(&a, &b, &info(), 2).unwrap_err(),
+            vec![SwapRefusal::BagFull { receiver: B }]
         );
     }
 

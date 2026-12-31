@@ -155,7 +155,14 @@ pub async fn invite(
             ?why,
             "trade: invite refused"
         );
-        tell(registry, world, player, MSG_TOO_FAR, None).await;
+        tell(
+            registry,
+            world,
+            player,
+            pair_problem_text(why).unwrap_or(MSG_TARGET_UNABLE),
+            None,
+        )
+        .await;
         return;
     }
     let made = world
@@ -193,15 +200,14 @@ pub async fn answer(
     accept: bool,
 ) {
     let opened = if accept {
-        world
-            .trades
-            .lock()
-            .ok()
-            .and_then(|mut t| t.accept_invite(player).map(|t| (t.inviter, t.invitee)))
+        world.trades.lock().ok().and_then(|mut t| {
+            t.accept_invite(player)
+                .map(|t| (t.id, t.inviter, t.invitee))
+        })
     } else {
         None
     };
-    if let Some((inviter, invitee)) = opened {
+    if let Some((id, inviter, invitee)) = opened {
         // Still together, in range and free when the answer comes.
         if let Err(why) = pair_check(registry, world, lua, inviter, invitee, false).await {
             tracing::info!(
@@ -214,8 +220,8 @@ pub async fn answer(
                 registry,
                 world,
                 db,
-                player,
-                Finish::Apart(Some(MSG_TOO_FAR)),
+                id,
+                Finish::Apart(pair_problem_text(why)),
             )
             .await;
             return;
@@ -271,7 +277,21 @@ pub async fn end(
     player: u32,
     canceller: Option<u32>,
 ) {
-    let ended = world.trades.lock().ok().and_then(|mut t| t.end(player));
+    // A player's own cancel (or the cancel their client sends on a zone
+    // change) waits out the swap: it has the bags locked and will end the
+    // trade itself. A logout (no canceller) still drops it; the swap then
+    // finds its trade gone and ends nothing else.
+    let ended = world.trades.lock().ok().and_then(|mut t| {
+        if canceller.is_some() {
+            let ended = t.cancel(player);
+            if ended.is_none() && t.is_swapping(player) {
+                tracing::info!(player, "trade: cancel during the swap ignored");
+            }
+            ended
+        } else {
+            t.end(player)
+        }
+    });
     let Some(t) = ended else {
         return;
     };
@@ -703,19 +723,18 @@ pub async fn poll_sent(
     player: u32,
     revision: u64,
 ) {
-    if let Ok(mut t) = world.trades.lock() {
+    let Some((id, partner)) = world.trades.lock().ok().and_then(|mut t| {
         t.poll_sent(player, revision);
-    }
-    let Some(partner) = partner_of(world, player) else {
+        let tr = t.trade_of(player)?;
+        // The swap re-checks the pair itself; a poll mid-swap leaves it be.
+        (!tr.swapping).then(|| Some((tr.id, tr.partner_of(player)?)))?
+    }) else {
         return;
     };
     if let Err(why) = pair_check(registry, world, lua, player, partner, true).await {
         tracing::info!(player, partner, ?why, "trade: the two can't trade any more");
-        let text = match why {
-            PairProblem::Offline(_) => None,
-            _ => Some(MSG_TOO_FAR),
-        };
-        finish(registry, world, db, player, Finish::Apart(text)).await;
+        let text = pair_problem_text(why);
+        finish(registry, world, db, id, Finish::Apart(text)).await;
     }
 }
 
@@ -828,6 +847,17 @@ pub(crate) fn pair_ok(a: &Spot, b: &Spot, allowed_events: &[u32]) -> Result<(), 
     Ok(())
 }
 
+/// The line for a pair that can't trade: 25042 for distance or being
+/// apart, 25044 for a busy or dead player, none for one who went offline
+/// (the other then gets 25040).
+fn pair_problem_text(why: PairProblem) -> Option<u32> {
+    match why {
+        PairProblem::Offline(_) => None,
+        PairProblem::Apart | PairProblem::TooFar => Some(MSG_TOO_FAR),
+        PairProblem::Busy(_) | PairProblem::Dead(_) => Some(MSG_TARGET_UNABLE),
+    }
+}
+
 async fn spot(registry: &ActorRegistry, world: &WorldManager, lua: Lua<'_>, actor: u32) -> Spot {
     let mut s = Spot {
         actor,
@@ -920,6 +950,7 @@ async fn swap(
     let snapshot = world.trades.lock().ok().and_then(|t| {
         t.trade_of(player).map(|tr| {
             (
+                tr.id,
                 tr.inviter,
                 tr.offers_of(tr.inviter),
                 tr.invitee,
@@ -927,7 +958,7 @@ async fn swap(
             )
         })
     });
-    let Some((a, oa, b, ob)) = snapshot else {
+    let Some((id, a, oa, b, ob)) = snapshot else {
         return;
     };
     if let Err(why) = pair_check(registry, world, lua, a, b, true).await {
@@ -937,11 +968,8 @@ async fn swap(
             ?why,
             "trade: refused at the swap, the two can't trade"
         );
-        let text = match why {
-            PairProblem::Offline(_) => None,
-            _ => Some(MSG_TOO_FAR),
-        };
-        finish(registry, world, db, player, Finish::Apart(text)).await;
+        let text = pair_problem_text(why);
+        finish(registry, world, db, id, Finish::Apart(text)).await;
         return;
     }
     let result = db.complete_trade((a, oa.clone()), (b, ob.clone())).await;
@@ -954,15 +982,18 @@ async fn swap(
                 b_gave = ?ob,
                 "trade: complete",
             );
-            finish(registry, world, db, player, Finish::Done).await;
-            for bag in &done.bags {
-                send_bags(registry, world, bag).await;
+            finish(registry, world, db, id, Finish::Done).await;
+            for owner in [a, b] {
+                match done.bags.iter().find(|x| x.owner == owner) {
+                    Some(bag) => send_bags(registry, world, bag).await,
+                    None => send_bag_reread(registry, world, db, owner).await,
+                }
             }
         }
         Ok(Err(TradeFailure::Refused(why))) => {
             tracing::info!(a, b, ?why, a_offers = ?oa, b_offers = ?ob, "trade: swap refused, nothing moved");
             if let Ok(mut t) = world.trades.lock() {
-                t.swap_refused(player);
+                t.swap_refused(id);
             }
             for (me, other) in [(a, b), (b, a)] {
                 match refusal_line(me, other, &why) {
@@ -985,32 +1016,49 @@ async fn swap(
                 error = %e,
                 "trade: the commit's outcome is unknown; both bags re-read and sent",
             );
-            finish(registry, world, db, player, Finish::Unclear).await;
+            finish(registry, world, db, id, Finish::Unclear).await;
             for owner in [a, b] {
-                let bag = crate::database::TradeBag {
-                    owner,
-                    bag: db
-                        .get_item_package(owner, u32::from(PKG_NORMAL))
-                        .await
-                        .unwrap_or_default(),
-                    currency: db
-                        .get_item_package(owner, u32::from(PKG_CURRENCY_CRYSTALS))
-                        .await
-                        .unwrap_or_default(),
-                    old_bag_len: usize::from(CAP_NORMAL),
-                };
-                send_bags(registry, world, &bag).await;
+                send_bag_reread(registry, world, db, owner).await;
             }
         }
         Err(e) => {
             // Rolled back: nothing changed. The trade stays open.
             tracing::warn!(a, b, error = %e, "trade: swap failed and rolled back");
             if let Ok(mut t) = world.trades.lock() {
-                t.swap_refused(player);
+                t.swap_refused(id);
             }
             for p in [a, b] {
                 tell(registry, world, p, MSG_UNABLE, None).await;
             }
+        }
+    }
+}
+
+/// Read a player's bag and currency again and send them. If either read
+/// fails, nothing is sent (an empty bag would show the player losing
+/// everything); the error is logged and the next login shows the truth.
+async fn send_bag_reread(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    owner: u32,
+) {
+    let bag = db.get_item_package(owner, u32::from(PKG_NORMAL)).await;
+    let currency = db
+        .get_item_package(owner, u32::from(PKG_CURRENCY_CRYSTALS))
+        .await;
+    match (bag, currency) {
+        (Ok(bag), Ok(currency)) => {
+            let bag = crate::database::TradeBag {
+                owner,
+                bag,
+                currency,
+                old_bag_len: usize::from(CAP_NORMAL),
+            };
+            send_bags(registry, world, &bag).await;
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            tracing::error!(owner, error = %e, "trade: couldn't re-read the bag; not sent");
         }
     }
 }
@@ -1123,16 +1171,20 @@ enum Finish {
     Unclear,
 }
 
-/// End `player`'s trade without anyone cancelling: the group goes, both
+/// End trade `trade_id` without anyone cancelling: the group goes, both
 /// trade packages are emptied (the windows close on their next poll).
 async fn finish(
     registry: &ActorRegistry,
     world: &WorldManager,
     db: &Database,
-    player: u32,
+    trade_id: u64,
     how: Finish,
 ) {
-    let ended = world.trades.lock().ok().and_then(|mut t| t.end(player));
+    let ended = world
+        .trades
+        .lock()
+        .ok()
+        .and_then(|mut t| t.end_id(trade_id));
     let Some(t) = ended else {
         return;
     };

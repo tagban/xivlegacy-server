@@ -5054,7 +5054,7 @@ impl Database {
                             // Dropping `tx` rolls back what was written.
                             return Ok(Err(RemoveRefusal::Changed));
                         }
-                        activity::item(
+                        activity::item_checked(
                             &tx,
                             owner_id,
                             row.item_id,
@@ -5062,7 +5062,7 @@ impl Database {
                             -i64::from(*take),
                             item_package,
                             "quantity",
-                        );
+                        )?;
                         let mut r = row.clone();
                         r.quantity -= take;
                         updated.push(r);
@@ -5079,7 +5079,7 @@ impl Database {
                         if n != 1 {
                             return Ok(Err(RemoveRefusal::Changed));
                         }
-                        activity::item(
+                        activity::item_checked(
                             &tx,
                             owner_id,
                             row.item_id,
@@ -5087,7 +5087,7 @@ impl Database {
                             -i64::from(row.quantity),
                             item_package,
                             "remove",
-                        );
+                        )?;
                         removed_ids.push(row.unique_id);
                     }
                     removed += take;
@@ -5147,15 +5147,24 @@ impl Database {
                 let mut states: Vec<SideState> = Vec::with_capacity(2);
                 let mut order = [a.clone(), b.clone()];
                 order.sort_by_key(|(owner, _)| *owner);
-                for (owner, offers) in &order {
-                    let owner = *owner;
-                    let bag = read_package_rows(&tx, owner, 0, true)?;
+                // Lock both players' bag and currency rows first, lower id
+                // first, before any plain read. At REPEATABLE READ the first
+                // plain SELECT fixes the snapshot: taken before the second
+                // player's lock, it would miss an equip (or a new unique
+                // item) that committed while this trade waited for it.
+                let mut locked: Vec<(Vec<InventoryItem>, Vec<InventoryItem>)> = Vec::with_capacity(2);
+                for (owner, _) in &order {
+                    let bag = read_package_rows(&tx, *owner, 0, true)?;
                     let currency = read_package_rows(
                         &tx,
-                        owner,
+                        *owner,
                         u32::from(crate::inventory::PKG_CURRENCY_CRYSTALS),
                         true,
                     )?;
+                    locked.push((bag, currency));
+                }
+                for ((owner, offers), (bag, currency)) in order.iter().zip(locked) {
+                    let owner = *owner;
                     let mut equipped: HashMap<u64, Vec<u8>> = HashMap::new();
                     {
                         let mut stmt = tx.prepare(
@@ -5287,7 +5296,7 @@ impl Database {
                         })?;
                     }
                     for (item_id, sid, q) in &side.gave {
-                        activity::item(&tx, owner, *item_id, *sid, -i64::from(*q), 0, "trade");
+                        activity::item_checked(&tx, owner, *item_id, *sid, -i64::from(*q), 0, "trade")?;
                     }
                 }
                 // Then into each receiver's bag.
@@ -5372,7 +5381,7 @@ impl Database {
                         }
                     }
                     for (item_id, sid, q) in &side.got {
-                        activity::item(&tx, owner, *item_id, *sid, i64::from(*q), 0, "trade");
+                        activity::item_checked(&tx, owner, *item_id, *sid, i64::from(*q), 0, "trade")?;
                     }
                 }
                 // Gil.
@@ -5437,7 +5446,7 @@ impl Database {
                                 *amount
                             }
                         };
-                        activity::gil(&tx, owner, delta, held + delta, "trade");
+                        activity::gil_checked(&tx, owner, delta, held + delta, "trade")?;
                     }
                 }
                 #[cfg(test)]
@@ -5451,19 +5460,32 @@ impl Database {
                 if TRADE_REPORT_COMMIT_UNCLEAR.load(std::sync::atomic::Ordering::SeqCst) == a.0 {
                     return Ok(Err(TradeFailure::CommitUnclear("test: reply lost".into())));
                 }
+                // Committed: from here nothing may turn this into an error,
+                // or the caller would report a done swap as rolled back. A
+                // bag that can't be re-read is left out (logged); the caller
+                // reads it again or skips sending it.
                 let mut bags = Vec::with_capacity(2);
                 for (i, side) in plan.sides.iter().enumerate() {
-                    bags.push(TradeBag {
-                        owner: side.owner,
-                        bag: read_package_rows(c, side.owner, 0, false)?,
-                        currency: read_package_rows(
-                            c,
-                            side.owner,
-                            u32::from(crate::inventory::PKG_CURRENCY_CRYSTALS),
-                            false,
-                        )?,
-                        old_bag_len: states[i].bag.len(),
-                    });
+                    let read = |pkg: u32| {
+                        #[cfg(test)]
+                        if TRADE_FAIL_REREAD.load(std::sync::atomic::Ordering::SeqCst) == side.owner {
+                            return Err(common::sql::Error::Other("test: re-read failed".into()));
+                        }
+                        read_package_rows(c, side.owner, pkg, false)
+                    };
+                    match (read(0), read(u32::from(crate::inventory::PKG_CURRENCY_CRYSTALS))) {
+                        (Ok(bag), Ok(currency)) => bags.push(TradeBag {
+                            owner: side.owner,
+                            bag,
+                            currency,
+                            old_bag_len: states[i].bag.len(),
+                        }),
+                        (Err(e), _) | (_, Err(e)) => tracing::error!(
+                            owner = side.owner,
+                            error = %e,
+                            "trade: committed, but the bag couldn't be re-read"
+                        ),
+                    }
                 }
                 Ok(Ok(TradeDone { plan, bags }))
             })
@@ -9864,6 +9886,7 @@ pub struct TradeBag {
 #[derive(Debug, Clone)]
 pub struct TradeDone {
     pub plan: crate::trade_swap::SwapPlan,
+    /// Both bags as committed; a bag that couldn't be re-read is missing.
     pub bags: Vec<TradeBag>,
 }
 
@@ -9872,6 +9895,10 @@ pub struct TradeDone {
 /// report the commit as unclear (a lost reply).
 #[cfg(test)]
 pub(crate) static TRADE_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+/// Test hook: after the commit, fail re-reading this player's bag.
+#[cfg(test)]
+pub(crate) static TRADE_FAIL_REREAD: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
 #[cfg(test)]
 pub(crate) static TRADE_REPORT_COMMIT_UNCLEAR: std::sync::atomic::AtomicU32 =
@@ -9901,6 +9928,8 @@ mod complete_trade_tests {
     const A: u32 = 947_001;
     const B: u32 = 947_002;
     const C: u32 = 947_003;
+    /// Only the re-read test uses D: the test hooks are global.
+    const D: u32 = 947_004;
     /// Stacks to 10.
     const ORE: u32 = 90_947_001;
     /// Gear: stacks to 1.
@@ -10248,6 +10277,107 @@ mod complete_trade_tests {
             )
             .await;
         }
+    }
+
+    /// The player locked second (B, the higher id) equips the offered item
+    /// while the trade waits for B's lock. The trade must see the equip
+    /// once it gets the lock: every plain read comes after both locks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_equip_committed_while_waiting_on_the_second_lock_refuses() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (db, url) = open_url().await;
+        let db2 = Database::open(&url).await.expect("second connection");
+        db.add_harvest_item(A, ORE, 3, 1).await.unwrap();
+        db.add_harvest_item(B, HELM, 1, 1).await.unwrap();
+        let helm = bag(&db, B)
+            .await
+            .into_iter()
+            .find(|r| r.item_id == HELM)
+            .unwrap();
+        let ore = bag(&db, A)
+            .await
+            .into_iter()
+            .find(|r| r.item_id == ORE)
+            .unwrap();
+        let held = std::sync::Arc::new(AtomicBool::new(false));
+        let held2 = held.clone();
+        let sid = helm.unique_id as i64;
+        // Connection 2: an equip of B's helm, held open for a second.
+        let equip = tokio::spawn(async move {
+            db2.conn_for_test()
+                .call_db(move |c| {
+                    let tx = c.transaction()?;
+                    tx.query_row(
+                        "SELECT 1 FROM characters_inventory WHERE characterId = :c \
+                         AND serverItemId = :s AND itemPackage = 0 FOR UPDATE",
+                        named_params! { ":c": B, ":s": sid },
+                        |r| r.get::<_, i64>(0),
+                    )?;
+                    tx.execute(
+                        "INSERT INTO characters_inventory_equipment \
+                         (characterId, classId, equipSlot, itemId) VALUES (:c, 3, 8, :s)",
+                        named_params! { ":c": B, ":s": sid },
+                    )?;
+                    held2.store(true, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    tx.commit()?;
+                    Ok(())
+                })
+                .await
+        });
+        while !held.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // A (locked first) gives ore, B gives the helm being equipped.
+        let r = db
+            .complete_trade((A, vec![offer(&ore, 1)]), (B, vec![offer(&helm, 1)]))
+            .await
+            .unwrap();
+        equip.await.unwrap().unwrap();
+        assert!(
+            matches!(r, Err(TradeFailure::Refused(ref v)) if v.iter().any(|w| matches!(w, SwapRefusal::Equipped { .. }))),
+            "the trade took gear equipped while it waited: {r:?}"
+        );
+        assert!(
+            bag(&db, B)
+                .await
+                .iter()
+                .any(|r| r.unique_id == helm.unique_id)
+        );
+        assert_eq!(
+            bag(&db, A)
+                .await
+                .iter()
+                .find(|r| r.item_id == ORE)
+                .unwrap()
+                .quantity,
+            3
+        );
+    }
+
+    /// A re-read that fails after the commit doesn't turn the done swap
+    /// into an error: it comes back done, without that bag.
+    #[tokio::test]
+    async fn a_failed_reread_after_commit_is_still_done() {
+        let db = open().await;
+        db.add_harvest_item(D, ORE, 4, 1).await.unwrap();
+        let ore = bag(&db, D).await.into_iter().next().unwrap();
+        TRADE_FAIL_REREAD.store(D, std::sync::atomic::Ordering::SeqCst);
+        let r = db
+            .complete_trade((D, vec![offer(&ore, 4)]), (B, vec![]))
+            .await;
+        TRADE_FAIL_REREAD.store(0, std::sync::atomic::Ordering::SeqCst);
+        let done = match r {
+            Ok(Ok(done)) => done,
+            other => panic!("a committed swap must come back done: {other:?}"),
+        };
+        assert!(
+            done.bags.iter().all(|x| x.owner != D),
+            "D's bag couldn't be read"
+        );
+        assert!(done.bags.iter().any(|x| x.owner == B));
+        assert!(bag(&db, D).await.is_empty());
+        assert_eq!(bag(&db, B).await[0].quantity, 4);
     }
 
     #[tokio::test]
