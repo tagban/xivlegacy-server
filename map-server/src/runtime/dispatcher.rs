@@ -806,10 +806,21 @@ async fn resolve_auto_attack(
     let base = battle_utils::attack_calculate_base_damage(&atk_view_for_base, &mut rng);
     // Extra hits from statuses (Spinning Heel) grow the swing; the
     // weapon's own hit count is what the swing is balanced for.
-    let hit_mult = battle_utils::auto_attack_hit_multiplier(
+    let mut hit_mult = battle_utils::auto_attack_hit_multiplier(
         atk_mods.get(crate::actor::modifier::Modifier::HitCount),
         atk_status.get(crate::actor::modifier::Modifier::HitCount),
     );
+    // Spinning Heel: "Damage of auto-attacks is reduced" (client text), so
+    // each hit of the longer swing is lighter.
+    if attacker_handle
+        .character
+        .read()
+        .await
+        .status_effects
+        .has(STATUS_SPINNING_HEEL)
+    {
+        hit_mult *= SPINNING_HEEL_HIT_SHARE;
+    }
     let base = (f64::from(base) * hit_mult).round() as i32;
 
     let mut result = CommandResult::for_target(defender_actor_id, 0, 0);
@@ -1411,6 +1422,27 @@ const STATUS_BLISSFUL_MIND: u32 = 223228;
 const STATUS_BERSERK2: u32 = 223207;
 /// Rampage (WAR): its stacks of Parry and attack speed live with the effect.
 const STATUS_RAMPAGE2: u32 = 223208;
+const STATUS_FISTS_OF_WIND: u32 = 223211;
+const STATUS_SPINNING_HEEL: u32 = 223245;
+/// Each auto-attack hit's share under Spinning Heel: fists 2 -> 3 hits at
+/// 0.8 each make the swing 1.2x. 0.8 is ours (unsourced).
+const SPINNING_HEEL_HIT_SHARE: f64 = 0.8;
+/// Hundred Fists and Spinning Heel: "Cannot be used simultaneously"
+/// (client text): using one ends the other.
+const MONK_STANCES: [u32; 2] = [223244, STATUS_SPINNING_HEEL];
+/// Fists of Wind's "bonus to ... weaponskill recast times" (client text):
+/// the share of the recast left. 0.9 is ours (unsourced).
+const FISTS_OF_WIND_RECAST: f64 = 0.9;
+
+/// The command's recast in seconds for a caster holding `held`.
+fn recast_seconds(command: &BattleCommand, held: &[u32]) -> u32 {
+    let s = command.max_recast_time_seconds;
+    if command.command_type == CommandType::WEAPON_SKILL && held.contains(&STATUS_FISTS_OF_WIND) {
+        (f64::from(s) * FISTS_OF_WIND_RECAST).round() as u32
+    } else {
+        s
+    }
+}
 /// Gallant Gauntlets (PLD AF hands).
 const GALLANT_GAUNTLETS: u32 = 8_071_401;
 /// War Drum's enmity on top of its damage (pmeteor `war_drum.lua`).
@@ -3202,14 +3234,21 @@ async fn resolve_action(
         if command.action_type == ActionType::Physical && target_id != attacker_actor_id {
             all_procs.extend(procs_for(result.hit_type, attacker_actor_id, target_id));
         }
-        // Steel Cyclone stuns only a target that is attacking you (the
-        // client's text; pmeteor checks `target.target == caster`).
-        let stun_ok = command.name != "steel_cyclone"
-            || d_write
-                .ai_container
-                .current_state()
-                .map(|s| s.target_actor_id)
-                == Some(attacker_actor_id);
+        // Steel Cyclone stuns only a target that is attacking you, and
+        // Shoulder Tackle only one that has no enmity toward you (the
+        // client's texts; pmeteor checks `target.target == caster` and
+        // `HasHateForTarget`). The hit's own enmity lands after this.
+        let stun_ok = match command.name.as_str() {
+            "steel_cyclone" => {
+                d_write
+                    .ai_container
+                    .current_state()
+                    .map(|s| s.target_actor_id)
+                    == Some(attacker_actor_id)
+            }
+            "shoulder_tackle" => !d_write.hate.has_hate_for(attacker_actor_id),
+            _ => true,
+        };
         if !is_status_row && command.status_id != 0 && stun_ok {
             hit.status_roll =
                 battle_utils::try_status(&atk_view, &def_view, &result, &skill, &mut rng);
@@ -3321,6 +3360,24 @@ async fn resolve_action(
             magnitude: 0.0,
             duration: BATTLE_VOICE_SONG_SECONDS,
         });
+    }
+
+    if MONK_STANCES.contains(&command.status_id) {
+        let mut outbox = crate::status::StatusOutbox::new();
+        {
+            let mut a = attacker_handle.character.write().await;
+            for id in MONK_STANCES {
+                if id != command.status_id && a.status_effects.has(id) {
+                    a.status_effects.remove_status_effect(
+                        id,
+                        crate::status::DEFAULT_LOSS_TEXT_ID,
+                        true,
+                        &mut outbox,
+                    );
+                }
+            }
+        }
+        flush_wake_outbox(outbox, registry, world, lua, db).await;
     }
 
     // What the command's script put on the caster (Cover gives the
@@ -3603,7 +3660,8 @@ async fn resolve_action(
     let landed: u32 = hits.iter().map(|h| u32::from(h.damage)).sum();
     if attacker_handle.is_player() {
         let now_unix = common::utils::unix_timestamp() as u32;
-        let recast_end = now_unix.saturating_add(command.max_recast_time_seconds);
+        let recast_s = recast_seconds(command, &atk_status_ids);
+        let recast_end = now_unix.saturating_add(recast_s);
         let (class_id, slot0) = {
             let mut a = attacker_handle.character.write().await;
             let bonus = if combo.continues {
@@ -3666,7 +3724,7 @@ async fn resolve_action(
             for sub in tx::actor::build_hotbar_recast_update(
                 attacker_actor_id,
                 slot0,
-                command.max_recast_time_seconds as u16,
+                recast_s as u16,
                 recast_end,
             ) {
                 // Self-only; the helper stamps the session id (proxy rule).
