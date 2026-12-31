@@ -58,6 +58,7 @@ use crate::social::{
 };
 use crate::world_manager::WorldManager;
 
+mod action_bar;
 mod cutscene;
 pub(crate) use cutscene::scene_of as cutscene_scene_of;
 mod dungeon;
@@ -5859,16 +5860,18 @@ impl PacketProcessor {
             return;
         }
         // Capture the soon-to-be-dropped command_id from the in-memory
-        // hotbar snapshot — needed to build the 30604 toast below.
-        // C# wire format strips the `0xA0F00000` mask via XOR; we do
-        // the same here so the LuaParam carries the raw command id.
+        // hotbar snapshot — needed to build the 30604 toast below. The
+        // toast carries the raw command id. The mirror holds raw ids
+        // (loaded from the DB) or masked ones (set this session), so the
+        // mask is cut off, not XORed: XOR turned a raw id into an id the
+        // client can't resolve, and its text module crashed (#893).
         let unmasked_command_id: u32 = if let Some(handle) = self.registry.get(player_id).await {
             let c = handle.character.read().await;
             c.chara
                 .hotbar
                 .iter()
                 .find(|e| e.hotbar_slot == hotbar_slot)
-                .map(|e| e.command_id ^ 0xA0F00000)
+                .map(|e| e.command_id & 0xFFFF)
                 .unwrap_or(0)
         } else {
             0
@@ -5997,15 +6000,23 @@ impl PacketProcessor {
         // Mirror the snapshot hotbar swap so subsequent reads
         // (FindFirstCommandSlotById, charaWork.command[N]) see
         // the new slot mapping immediately.
+        // A slot with no entry yet (moving onto an empty slot) gets one.
         if let Some(handle) = self.registry.get(player_id).await {
             let mut c = handle.character.write().await;
-            for entry in c.chara.hotbar.iter_mut() {
-                if entry.hotbar_slot == zero_1 {
-                    entry.command_id = cmd_2.0;
-                    entry.recast_time = cmd_2.1;
-                } else if entry.hotbar_slot == zero_2 {
-                    entry.command_id = cmd_1.0;
-                    entry.recast_time = cmd_1.1;
+            for (slot, (command_id, recast_time)) in [(zero_1, cmd_2), (zero_2, cmd_1)] {
+                match c.chara.hotbar.iter_mut().find(|e| e.hotbar_slot == slot) {
+                    Some(entry) => {
+                        entry.command_id = command_id;
+                        entry.recast_time = recast_time;
+                    }
+                    None if command_id & 0xFFFF != 0 => {
+                        c.chara.hotbar.push(crate::gamedata::HotbarEntry {
+                            hotbar_slot: slot,
+                            command_id,
+                            recast_time,
+                        })
+                    }
+                    None => {}
                 }
             }
         }
@@ -6324,6 +6335,7 @@ impl PacketProcessor {
         for slot0 in 0..crate::runtime::quest_apply::HOTBAR_SLOTS {
             self.send_hotbar_slot_update(player_id, slot0).await;
         }
+        self.send_other_class_ability_count(player_id).await;
         let level = handle.character.read().await.chara.level;
         self.send_class_line(handle.actor_id, class_id, level).await;
         // Job quests are offered by job: the offers change with it.
@@ -6727,6 +6739,7 @@ impl PacketProcessor {
         for slot0 in 0..crate::runtime::quest_apply::HOTBAR_SLOTS {
             self.send_hotbar_slot_update(player_id, slot0).await;
         }
+        self.send_other_class_ability_count(player_id).await;
 
         tracing::info!(
             player = player_id,
@@ -9533,6 +9546,12 @@ impl PacketProcessor {
                 .await;
             return;
         }
+        // The Actions menu, likewise (#893).
+        if command_name == "EquipAbilityCommand" {
+            self.apply_equip_ability_command(handle, command_actor_id, event_name, &lua_params)
+                .await;
+            return;
+        }
         // A held regional leve's journal page and its Abandon button read
         // the player's leve slots, which the scripts can't (#479).
         if command_name == "RequestInformationCommand"
@@ -9576,6 +9595,13 @@ impl PacketProcessor {
         } else {
             snapshot
         };
+        // A script that errors or panics must still end the event, or the
+        // client is left waiting on it (#893).
+        let end_on_error = crate::lua::command::LuaCommand::EndEvent {
+            player_id: handle.actor_id,
+            event_owner: command_actor_id,
+            event_name: event_name.clone(),
+        };
         let lua_clone = lua.clone();
         let script_path_clone = script_path.clone();
         let result = tokio::task::spawn_blocking(move || {
@@ -9598,10 +9624,11 @@ impl PacketProcessor {
                     error = %join_err,
                     "command onEventStarted dispatch panicked",
                 );
+                Box::pin(self.apply_event_script_commands(handle, vec![end_on_error])).await;
                 return;
             }
         };
-        if let Some(e) = partial.error {
+        if let Some(e) = &partial.error {
             tracing::warn!(
                 command = command_name,
                 error = %e,
@@ -9615,7 +9642,11 @@ impl PacketProcessor {
                 "command onEventStarted fired",
             );
         }
-        let commands = self.flush_battle_states_on_sheathe(partial.commands).await;
+        let mut commands = partial.commands;
+        if partial.error.is_some() {
+            ensure_end_event(&mut commands, end_on_error);
+        }
+        let commands = self.flush_battle_states_on_sheathe(commands).await;
         Box::pin(self.apply_event_script_commands(handle, commands)).await;
     }
 
@@ -12421,6 +12452,48 @@ fn npc_owner_quest(owners: &[(u32, u8)]) -> Option<u32> {
         .find(|(_, flag)| *flag != 0)
         .or_else(|| owners.first())
         .map(|(quest_id, _)| *quest_id)
+}
+
+/// Add `end` to a script's commands unless they already end an event.
+/// For scripts that errored part way: the client waits on the event
+/// until it is ended (#893).
+fn ensure_end_event(
+    commands: &mut Vec<crate::lua::command::LuaCommand>,
+    end: crate::lua::command::LuaCommand,
+) {
+    if !commands
+        .iter()
+        .any(|c| matches!(c, crate::lua::command::LuaCommand::EndEvent { .. }))
+    {
+        commands.push(end);
+    }
+}
+
+#[cfg(test)]
+mod ensure_end_event_tests {
+    use super::ensure_end_event;
+    use crate::lua::command::LuaCommand;
+
+    fn end(name: &str) -> LuaCommand {
+        LuaCommand::EndEvent {
+            player_id: 1,
+            event_owner: 0xA0F0_2EEA,
+            event_name: name.into(),
+        }
+    }
+
+    #[test]
+    fn an_errored_script_gets_one_end_event() {
+        let mut cmds = vec![LuaCommand::SendSignal { name: "x".into() }];
+        ensure_end_event(&mut cmds, end("commandForced"));
+        assert_eq!(cmds.len(), 2);
+        assert!(
+            matches!(&cmds[1], LuaCommand::EndEvent { event_name, .. } if event_name == "commandForced")
+        );
+        // One that already ended its event is left alone.
+        ensure_end_event(&mut cmds, end("again"));
+        assert_eq!(cmds.len(), 2);
+    }
 }
 
 #[cfg(test)]

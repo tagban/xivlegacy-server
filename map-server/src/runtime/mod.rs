@@ -26,6 +26,7 @@
 
 #![allow(unused_imports)]
 
+pub mod action_bar;
 pub mod actor_registry;
 pub mod anima;
 pub mod aurum_hazards;

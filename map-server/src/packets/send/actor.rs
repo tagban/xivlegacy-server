@@ -876,6 +876,9 @@ pub fn build_player_property_init(
     // owner=0xA0F0xxxx commandDefault` the skill path dispatches on.
     // (Garlemald-Server #28 S3.1.)
     hotbar: &[(u16, u32, u16, u32)],
+    // "Additional Actions n/m" in the Actions menu: actions from other
+    // classes on the bar, and how many may be (`runtime::action_bar`).
+    other_class_abilities: (u8, u8),
 ) -> Vec<SubPacket> {
     let mut b = ActorPropertyPacketBuilder::new(actor_id, "/_init");
 
@@ -1056,9 +1059,14 @@ pub fn build_player_property_init(
         "charaWork.parameterTemp.forceControl_int16_forClientSelf[1]",
         0xFFFF,
     );
-    // byte[2] sentinel values C# sets before AddProperty.
-    b.add_byte("charaWork.parameterTemp.otherClassAbilityCount[0]", 4);
-    b.add_byte("charaWork.parameterTemp.otherClassAbilityCount[1]", 5);
+    b.add_byte(
+        "charaWork.parameterTemp.otherClassAbilityCount[0]",
+        other_class_abilities.0,
+    );
+    b.add_byte(
+        "charaWork.parameterTemp.otherClassAbilityCount[1]",
+        other_class_abilities.1,
+    );
     b.add_byte("charaWork.parameterTemp.giftCount[1]", 5);
     // `depictionJudge` is a uint in C# (default 0xA0F50911).
     b.add_int("charaWork.depictionJudge", 0xA0F50911);
@@ -1796,6 +1804,7 @@ mod player_property_init_tests {
             &[],
             &[],
             &[],
+            (0, 1),
         );
         let stream: Vec<u8> = subs.iter().flat_map(|s| s.to_bytes()).collect();
         let activate = 0xA0F0_5209u32.to_le_bytes();
@@ -1849,6 +1858,7 @@ mod player_property_init_tests {
             &[],
             &[],
             &hotbar,
+            (0, 1),
         );
         let stream: Vec<u8> = subs.iter().flat_map(|s| s.to_bytes()).collect();
         for (label, needle) in [
@@ -1916,6 +1926,7 @@ mod player_property_init_tests {
             &local,
             &regional,
             &[],
+            (0, 1),
         );
         let stream: Vec<u8> = subs.iter().flat_map(|s| s.to_bytes()).collect();
         // Local leve: int, value carries the 0xA0F00000 quest mask.

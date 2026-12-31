@@ -1099,19 +1099,11 @@ impl UserData for LuaPlayer {
             Ok(this.snapshot.current_level)
         });
         methods.add_method("ConvertClassIdToJobId", |_, _, class_id: u8| {
-            // Direct port of Player.ConvertClassIdToJobId — classes get their
-            // corresponding jobs; everything else is the identity.
-            let job = match class_id {
-                2 => 19,  // PUG → MNK
-                3 => 20,  // GLA → PLD
-                4 => 21,  // MRD → WAR
-                7 => 23,  // ARC → BRD
-                8 => 22,  // LNC → DRG
-                22 => 25, // THM → BLM
-                23 => 24, // CNJ → WHM
-                other => other,
-            };
-            Ok(job)
+            // A class's job (this server's job ids: PUG 2 -> MNK 15 ...);
+            // anything else is returned as is.
+            Ok(crate::actor::job::job_of_class(class_id)
+                .map(|(job, _)| job)
+                .unwrap_or(class_id))
         });
 
         // --- Stats -----------------------------------------------------------
