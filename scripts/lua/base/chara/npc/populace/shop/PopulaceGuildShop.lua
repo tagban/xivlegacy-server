@@ -185,10 +185,15 @@ function tradeInShards(player, currency)
                 quantity = math.min(math.max(quantity or 1, 1), left);
             end
             if (owned ~= nil and isShard(owned.itemId) and quantity > 0) then
-                traded[owned.itemId] = (traded[owned.itemId] or 0) + quantity;
                 local marks = perShard * quantity;
+                -- The marks first: the shards go only once they were
+                -- taken (#932).
+                if (player:GetItemPackage(INVENTORY_CURRENCY):AddItem(currency, marks) ~= INV_ERROR_SUCCESS) then
+                    player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "The trade didn't go through. Your shards are still yours.");
+                    break;
+                end
+                traded[owned.itemId] = (traded[owned.itemId] or 0) + quantity;
                 player:GetItemPackage(pkg):RemoveItem(owned.itemId, quantity);
-                player:GetItemPackage(INVENTORY_CURRENCY):AddItem(currency, marks);
                 -- A plain line: game message 25071 ("You trade...") does
                 -- not show for this exchange (see monsterpoints.lua).
                 player:SendMessage(MESSAGE_TYPE_SYSTEM, "", string.format(

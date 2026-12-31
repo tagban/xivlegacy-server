@@ -52,15 +52,15 @@ impl PacketProcessor {
         if !script.exists() {
             return Some(Err(format!("{} is missing", script.display())));
         }
-        let mut snapshot = {
+        let snapshot = {
             let c = handle.character.read().await;
             super::build_player_snapshot_from_character(&c)
         };
-        // the balance and the price check read the money package
-        match self.db.item_totals(snapshot.actor_id).await {
-            Ok(items) => snapshot.inventory = items,
-            Err(e) => return Some(Err(format!("!mp: reading your items failed: {e}"))),
-        }
+        // The balance and the price check read the money package; the bag's
+        // slots let AddItem answer FULL. Without them a full bag looked
+        // empty, the database dropped the item and the points were taken
+        // anyway (#932).
+        let snapshot = self.with_item_totals(snapshot).await;
         match lua.call_player_hook_with_args(&script, "onTrigger", snapshot, &args) {
             Ok(result) => {
                 for cmd in result.commands {

@@ -126,9 +126,13 @@ function onEventStarted(player, npc, triggerName)
 			-- Use up the issuance and hand over the whistle together with the
 			-- bird, before the next scene: a disconnect during it must not
 			-- leave a chocobo and an unspent issuance.
-			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(issuanceItem, 1);
+			-- The whistle first; the issuance goes once it was taken (#932).
+			local whistle = INV_ERROR_SUCCESS;
 			if (player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(2001007) == false) then
-				player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(2001007);
+				whistle = player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(2001007);
+			end
+			if (whistle == INV_ERROR_SUCCESS) then
+				player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(issuanceItem, 1);
 			end
 
 			callClientFunction(player, "eventAfterChocoboName", player);
