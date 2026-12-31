@@ -1631,6 +1631,34 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(out.tier, 2);
+        // Gallant Cuisses (legs, 12): Divine Veil tier 2 (its script set
+        // the tier on a nil `ability`).
+        let bare = run_command_setup(&root(), "divine_veil", &owner(), start(223248))
+            .unwrap()
+            .unwrap();
+        assert_eq!(bare.tier, 1);
+        let mut cuisses = owner();
+        cuisses.equipped.insert(12, 8_051_401);
+        let out = run_command_setup(&root(), "divine_veil", &cuisses, start(223248))
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.tier, 2);
+        // Healer's Culottes (legs, 12): a stronger Regen tick.
+        let mut healer = owner();
+        healer.mods.set(Modifier::EnhancementMagicPotency, 400.0);
+        let bare = run_command_setup(&root(), "regen", &healer, start(223180))
+            .unwrap()
+            .unwrap();
+        healer.equipped.insert(12, 8_051_406);
+        let out = run_command_setup(&root(), "regen", &healer, start(223180))
+            .unwrap()
+            .unwrap();
+        assert!(
+            out.magnitude > bare.magnitude,
+            "regen with culottes {} vs {}",
+            out.magnitude,
+            bare.magnitude
+        );
     }
 
     #[test]
