@@ -65,6 +65,11 @@ function gospelTalk(city, player, quest, npc)
 		end
 	elseif (classId == city.helper) then
 		if (hatchHasEggs(player, H.GOSPEL_EGGS)) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{H.PRISTINE_CAP, 1}}, hatchEggTakes(H.GOSPEL_EGGS), QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			hatchTakeEggs(player, H.GOSPEL_EGGS);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(H.PRISTINE_CAP, 1, 1);

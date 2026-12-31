@@ -66,6 +66,11 @@ end
 
 function onPush(player, quest, npc)
 	if (quest:GetSequence() == SEQ_000 and npc:GetActorClassId() == CROSSING_TRIGGER) then
+		-- Room first (#933): the fight ends in the reward, so ask before it starts.
+		if (not questBagHasRoom(player, {{CHORAL_SHIRT, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+			player:EndEvent();
+			return;
+		end
 		questBattle.start(player, "Brd0j601", FIGHT, "Quest/SimpleQuestBattle/QuestDirectorWar0j101");
 		return;
 	end
@@ -74,6 +79,13 @@ end
 
 -- The crossing is clear: the requiem, and the last piece of the attire.
 jobQuest.registerFight(111306, SEQ_000, function(player, quest)
+	-- The bag filled during the fight: no reward and no completion yet;
+	-- the fight can be done again after making room (#933).
+	if (not questBagHasRoom(player, {{CHORAL_SHIRT, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+		player:EndEvent();
+		questBattle.leave(player, FIGHT);
+		return;
+	end
 	callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
 	player:GetItemPackage(INVENTORY_NORMAL):AddItem(CHORAL_SHIRT, 1, 1);
 	callClientFunction(player, "delegateEvent", player, quest, "processEventClear", CHORAL_SHIRT);
