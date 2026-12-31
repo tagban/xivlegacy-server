@@ -6305,28 +6305,10 @@ impl PacketProcessor {
         }
         let job = if mode == 1 { to } else { 0 };
         self.apply_set_current_job(player_id, job).await;
-        if mode != 1 {
-            // Back to the class: the nameplate shows the class again.
-            let bytes = crate::packets::send::player::build_set_current_job(
-                handle.actor_id,
-                class_id as u32,
-            )
-            .to_bytes();
-            crate::runtime::dispatcher::send_to_self_if_player(
-                &self.registry,
-                &self.world,
-                handle.actor_id,
-                bytes.clone(),
-            )
-            .await;
-            crate::runtime::dispatcher::broadcast_to_neighbours(
-                &self.world,
-                &self.registry,
-                handle.actor_id,
-                bytes,
-            )
-            .await;
-        }
+        // Back to the class: `apply_set_current_job` sent job 0 above,
+        // as at login on a class. A second 0x01A4 with the class id made
+        // the client take the class for a job and hide the Actions menu's
+        // class tabs (#902).
         match self.db.load_hotbar(player_id, to).await {
             Ok(bar) => {
                 handle.character.write().await.chara.hotbar = bar;
@@ -6708,11 +6690,12 @@ impl PacketProcessor {
             tracing::warn!(player = player_id, err = %e, "DoClassChange: clearing the job failed");
         }
 
-        // Broadcast 0x01A4 — same packet shape as SetCurrentJob;
-        // the client's per-actor class-id field is reused for
-        // both the "active class" and "active job" indicators.
-        let bytes = crate::packets::send::player::build_set_current_job(actor_id, class_id as u32)
-            .to_bytes();
+        // Broadcast 0x01A4 SetCurrentJob with job 0: a class change
+        // leaves any job, and 0 is what a player on a class has at login
+        // (no 0x01A4 is sent then). Sending the class id here made the
+        // client take it for a job: `checkClassCommandPermission` refused
+        // every class and the Actions menu hid its class tabs (#902).
+        let bytes = crate::packets::send::player::build_set_current_job(actor_id, 0).to_bytes();
         crate::runtime::dispatcher::send_to_self_if_player(
             &self.registry,
             &self.world,
@@ -13164,6 +13147,94 @@ mod change_job_tests {
         }];
         processor.apply_event_script_commands(&handle, back).await;
         assert_eq!(job().await, 0, "back to the class");
+    }
+
+    /// Every 0x01A4 SetCurrentJob body the client got, as job ids.
+    fn sent_jobs(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<u32> {
+        let mut jobs = Vec::new();
+        while let Ok(bytes) = rx.try_recv() {
+            let mut offset = 0;
+            while offset < bytes.len() {
+                let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                    break;
+                };
+                if sub.game_message.opcode == crate::packets::opcodes::OP_SET_CURRENT_JOB {
+                    jobs.push(u32::from_le_bytes(sub.data[..4].try_into().unwrap()));
+                }
+            }
+        }
+        jobs
+    }
+
+    /// #902 — on a class the client's job must be 0, as at login (where
+    /// no 0x01A4 is sent). A class change and leaving a job sent the class
+    /// id as the job, and the client's `checkClassCommandPermission` then
+    /// refused every class: the Actions menu hid its class tabs.
+    #[tokio::test]
+    async fn class_change_and_leaving_a_job_tell_the_client_job_0() {
+        const PLAYER: u32 = 10;
+        let db = Arc::new(
+            Database::open(common::test_db::fresh_blocking())
+                .await
+                .expect("db"),
+        );
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (10, 0, 0, 0, 'Class Changer')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("seed character");
+        db.add_unique_item(PLAYER, 2_000_207, crate::inventory::PKG_KEYITEMS)
+            .await
+            .expect("crystal");
+        let registry = Arc::new(ActorRegistry::new());
+        let world = Arc::new(WorldManager::new());
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1024);
+        world
+            .register_client(42, crate::data::ClientHandle::new(42, tx))
+            .await;
+        let mut player = Character::new(PLAYER);
+        player.chara.class = 22; // thaumaturge
+        player.chara.level = 50;
+        registry
+            .insert(ActorHandle::new(
+                PLAYER,
+                ActorKindTag::Player,
+                0,
+                42,
+                player,
+            ))
+            .await;
+        let processor = PacketProcessor {
+            db: db.clone(),
+            world,
+            registry: registry.clone(),
+            lua: None,
+            cmd: None,
+        };
+
+        processor.apply_do_class_change(PLAYER, 3).await;
+        assert_eq!(
+            sent_jobs(&mut rx),
+            vec![0],
+            "class change: job 0, not the class id"
+        );
+
+        processor.apply_do_class_change(PLAYER, 22).await;
+        let _ = sent_jobs(&mut rx);
+        processor.apply_change_job(PLAYER, 1).await;
+        assert_eq!(
+            sent_jobs(&mut rx),
+            vec![26],
+            "taking up the job sends the job"
+        );
+        processor.apply_change_job(PLAYER, 2).await;
+        assert_eq!(sent_jobs(&mut rx), vec![0], "leaving the job: job 0 only");
     }
 }
 
