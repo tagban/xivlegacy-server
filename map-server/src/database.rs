@@ -1224,6 +1224,21 @@ impl Database {
         Ok(map)
     }
 
+    /// Catalog ids whose `isExclusive` is set: the items the client marks
+    /// Untradable (#915).
+    pub async fn get_exclusive_item_ids(&self) -> Result<std::collections::HashSet<u32>> {
+        self.conn
+            .call_db(|c| {
+                let mut stmt =
+                    c.prepare("SELECT catalogID FROM gamedata_items WHERE isExclusive <> 0")?;
+                let ids = stmt
+                    .query_map([], |r| r.get::<_, i64>(0).map(|v| v as u32))?
+                    .collect::<common::sql::Result<_>>()?;
+                Ok(ids)
+            })
+            .await
+    }
+
     pub async fn get_item_gamedata(&self) -> Result<HashMap<u32, ItemData>> {
         let rows = self
             .conn
