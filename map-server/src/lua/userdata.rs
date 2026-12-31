@@ -7801,9 +7801,11 @@ mod shop_purchase_tests {
             "full bag still traded: {cmds:?}"
         );
         assert!(
-            cmds.iter()
-                .any(|c| matches!(c, LuaCommand::SendGameMessage { text_id: 60022, .. })),
-            "no full-bag message: {cmds:?}"
+            cmds.iter().any(
+                |c| matches!(c, LuaCommand::SendGameMessage { text_id: 60022, text_owner_id, .. }
+                    if *text_owner_id == crate::packets::send::WORLD_MASTER_ACTOR_ID)
+            ),
+            "no full-bag message from the World Master: {cmds:?}"
         );
     }
 
