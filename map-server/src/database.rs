@@ -5797,12 +5797,33 @@ impl Database {
     /// Everything the character carries, as (catalog id, total quantity)
     /// summed over its packages: what a quest script's `HasItem` and
     /// `GetItemQuantity` answer from.
-    /// `(package, slot, itemId)` for every occupied inventory slot.
-    pub async fn item_slots(&self, character_id: u32) -> Result<Vec<(u16, u16, u32)>> {
+    /// `(package, slot, itemId, quantity, quality)` for every occupied
+    /// inventory slot.
+    /// Whether any class of the character has this item (by server item
+    /// id) in a gear slot.
+    pub async fn is_item_equipped(&self, character_id: u32, server_item_id: u64) -> Result<bool> {
+        self.conn
+            .call_db(move |c| {
+                let n: i64 = c.query_row(
+                    r"SELECT COUNT(*) FROM characters_inventory_equipment
+                      WHERE characterId = :c AND itemId = :i",
+                    named_params! { ":c": character_id, ":i": server_item_id as i64 },
+                    |r| r.get(0),
+                )?;
+                Ok(n > 0)
+            })
+            .await
+    }
+
+    pub async fn item_slots(
+        &self,
+        character_id: u32,
+    ) -> Result<Vec<crate::lua::userdata::SlotItem>> {
         self.conn
             .call_db(move |c| {
                 let mut stmt = c.prepare(
-                    r"SELECT ci.itemPackage, ci.slot, i.itemId FROM characters_inventory ci
+                    r"SELECT ci.itemPackage, ci.slot, i.itemId, i.quantity, i.quality
+                      FROM characters_inventory ci
                       JOIN server_items i ON i.id = ci.serverItemId
                       WHERE ci.characterId = :c",
                 )?;
@@ -5812,6 +5833,8 @@ impl Database {
                             r.get::<_, u16>(0)?,
                             r.get::<_, u16>(1)?,
                             r.get::<_, u32>(2)?,
+                            r.get::<_, i32>(3)?,
+                            r.get::<_, u8>(4)?,
                         ))
                     })?
                     .collect::<common::sql::Result<_>>()?;

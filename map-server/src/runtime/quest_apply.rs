@@ -571,6 +571,42 @@ pub async fn apply_runtime_lua_command(
             .await;
             true
         }
+        LC::RemoveItemAtSlot {
+            actor_id,
+            item_package,
+            slot,
+            quantity,
+            expected_unique_id,
+        } => {
+            apply_remove_item_at_slot(
+                actor_id,
+                item_package,
+                slot,
+                quantity,
+                expected_unique_id,
+                registry,
+                Some(world),
+                db,
+            )
+            .await;
+            true
+        }
+        LC::SellItemAtSlot {
+            actor_id,
+            slot,
+            quantity,
+            item_id,
+            quality,
+            unit_price,
+            currency,
+        } => {
+            apply_sell_item_at_slot(
+                actor_id, slot, quantity, item_id, quality, unit_price, currency, registry, world,
+                db,
+            )
+            .await;
+            true
+        }
         LC::AddItemToRetainer {
             retainer_id,
             item_package,
@@ -6936,13 +6972,299 @@ pub async fn apply_remove_item(
         removed = quantity - remaining.max(0),
         "RemoveItem applied",
     );
-    let packed = realign_after_remove(&rows, &updated, &removed_ids);
+    realign_and_send_after_remove(
+        actor_id,
+        item_package,
+        &rows,
+        &updated,
+        &removed_ids,
+        registry,
+        world,
+        db,
+    )
+    .await;
+}
+
+/// `package:RemoveItemAtSlot(slot[, quantity])` (#907): take `quantity`
+/// from the stack at `slot`, or all of it when `None`. Nothing happens when
+/// the slot is empty or holds fewer than asked for, so a sale can never
+/// remove less than it pays for. Returns how many were removed.
+/// The most gil a player can hold.
+pub const GIL_CAP: i64 = 999_999_999;
+
+/// An NPC buys the stack (or part of it) at one bag slot: see
+/// [`LuaCommand::SellItemAtSlot`]. Pays only for what was removed, in one
+/// step, so a sale can't take the item without paying or pay without
+/// taking it. Returns the gil paid.
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_sell_item_at_slot(
+    actor_id: u32,
+    slot: u16,
+    quantity: i32,
+    item_id: u32,
+    quality: u8,
+    unit_price: i32,
+    currency: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+) -> i64 {
+    let refuse = |why: &str| {
+        tracing::warn!(
+            actor = actor_id,
+            slot,
+            item = item_id,
+            quality,
+            quantity,
+            unit_price,
+            why,
+            "SellItemAtSlot refused, nothing sold",
+        );
+        0
+    };
+    if quantity <= 0 || unit_price <= 0 || currency == 0 {
+        return refuse("bad quantity, price or currency");
+    }
+    let rows = match db
+        .get_item_package(actor_id, crate::inventory::PKG_NORMAL as u32)
+        .await
+    {
+        Ok(r) => r,
+        Err(_) => return refuse("bag read failed"),
+    };
+    let Some(row) = rows.iter().find(|r| r.slot == slot) else {
+        return refuse("slot is empty");
+    };
+    if row.item_id != item_id || row.quality != quality {
+        return refuse("slot holds a different item or quality");
+    }
+    if quantity > row.quantity {
+        return refuse("slot doesn't hold that many");
+    }
+    // Gear any class has equipped (a gear set the client doesn't show from
+    // another class too) stays: say why, since the window offered it.
+    if !matches!(
+        db.is_item_equipped(actor_id, row.unique_id).await,
+        Ok(false)
+    ) {
+        apply_send_message(
+            actor_id,
+            0x20,
+            "",
+            "That item is equipped by one of your classes and can't be sold.",
+            registry,
+            world,
+        )
+        .await;
+        return refuse("item is equipped");
+    }
+    let cost = i64::from(quantity) * i64::from(unit_price);
+    let held: i64 = match db
+        .get_item_package(actor_id, crate::inventory::PKG_CURRENCY_CRYSTALS as u32)
+        .await
+    {
+        Ok(r) => r
+            .iter()
+            .filter(|c| c.item_id == currency)
+            .map(|c| i64::from(c.quantity))
+            .sum(),
+        Err(_) => return refuse("currency read failed"),
+    };
+    if held + cost > GIL_CAP {
+        return refuse("pay would pass the gil cap");
+    }
+    let removed = apply_remove_item_at_slot(
+        actor_id,
+        crate::inventory::PKG_NORMAL,
+        slot,
+        Some(quantity),
+        Some(row.unique_id),
+        registry,
+        Some(world),
+        db,
+    )
+    .await;
+    if removed != quantity {
+        return refuse("removal failed");
+    }
+    let paid = i64::from(removed) * i64::from(unit_price);
+    apply_add_item_quality(
+        actor_id,
+        crate::inventory::PKG_CURRENCY_CRYSTALS,
+        currency,
+        paid as i32,
+        1,
+        registry,
+        Some(world),
+        db,
+    )
+    .await;
+    // You sell <quantity> <itemId> <quality> for <cost> gil.
+    apply_send_game_message(
+        actor_id,
+        crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+        25075,
+        0x20,
+        &[
+            i64::from(item_id),
+            i64::from(quality),
+            i64::from(removed),
+            paid,
+        ],
+        registry,
+        world,
+    )
+    .await;
+    paid
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_remove_item_at_slot(
+    actor_id: u32,
+    item_package: u16,
+    slot: u16,
+    quantity: Option<i32>,
+    expected_unique_id: Option<u64>,
+    registry: &ActorRegistry,
+    world: Option<&WorldManager>,
+    db: &Database,
+) -> i32 {
+    let rows = match db.get_item_package(actor_id, item_package as u32).await {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::warn!(
+                actor = actor_id,
+                package = item_package,
+                slot,
+                err = %e,
+                "RemoveItemAtSlot: DB read failed",
+            );
+            return 0;
+        }
+    };
+    let Some(row) = rows.iter().find(|r| r.slot == slot) else {
+        tracing::warn!(
+            actor = actor_id,
+            package = item_package,
+            slot,
+            "RemoveItemAtSlot: slot is empty, nothing removed",
+        );
+        return 0;
+    };
+    let tell = |text: &'static str| async move {
+        if let Some(w) = world {
+            apply_send_message(actor_id, 0x20, "", text, registry, w).await;
+        }
+    };
+    // The item the caller saw there has moved (the bag closed a gap since
+    // its window drew): leave whatever is there now.
+    if let Some(expected) = expected_unique_id
+        && expected != row.unique_id
+    {
+        tracing::warn!(
+            actor = actor_id,
+            package = item_package,
+            slot,
+            expected,
+            found = row.unique_id,
+            "RemoveItemAtSlot: the slot holds another item now, nothing removed",
+        );
+        tell("That item has moved in your bag. Reopen the window and try again.").await;
+        return 0;
+    }
+    // Gear a class has equipped stays put: discarding or selling it would
+    // leave that class's gear slot pointing at nothing.
+    match db.is_item_equipped(actor_id, row.unique_id).await {
+        Ok(false) => {}
+        Ok(true) => {
+            tracing::warn!(
+                actor = actor_id,
+                package = item_package,
+                slot,
+                item = row.item_id,
+                "RemoveItemAtSlot: the item is equipped, nothing removed",
+            );
+            tell("That item is equipped by one of your classes.").await;
+            return 0;
+        }
+        Err(e) => {
+            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: equipped check failed");
+            return 0;
+        }
+    }
+    let take = quantity.unwrap_or(row.quantity);
+    if take <= 0 || take > row.quantity {
+        tracing::warn!(
+            actor = actor_id,
+            package = item_package,
+            slot,
+            item = row.item_id,
+            have = row.quantity,
+            asked = take,
+            "RemoveItemAtSlot: the slot doesn't hold that many, nothing removed",
+        );
+        return 0;
+    }
+    let mut updated: Vec<crate::data::InventoryItem> = Vec::new();
+    let mut removed_ids: Vec<u64> = Vec::new();
+    if take < row.quantity {
+        if let Err(e) = db.set_quantity(row.unique_id, row.quantity - take).await {
+            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: set_quantity failed");
+            return 0;
+        }
+        let mut r = row.clone();
+        r.quantity -= take;
+        updated.push(r);
+    } else {
+        if let Err(e) = db.remove_item(actor_id, row.unique_id).await {
+            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: remove_item failed");
+            return 0;
+        }
+        removed_ids.push(row.unique_id);
+    }
+    tracing::info!(
+        actor = actor_id,
+        package = item_package,
+        slot,
+        item = row.item_id,
+        removed = take,
+        "RemoveItemAtSlot applied",
+    );
+    realign_and_send_after_remove(
+        actor_id,
+        item_package,
+        &rows,
+        &updated,
+        &removed_ids,
+        registry,
+        world,
+        db,
+    )
+    .await;
+    take
+}
+
+/// Close the holes a removal left, save the new slots and send the client
+/// the changed stacks. Shared by [`apply_remove_item`] and
+/// [`apply_remove_item_at_slot`].
+#[allow(clippy::too_many_arguments)]
+async fn realign_and_send_after_remove(
+    actor_id: u32,
+    item_package: u16,
+    rows: &[crate::data::InventoryItem],
+    updated: &[crate::data::InventoryItem],
+    removed_ids: &[u64],
+    registry: &ActorRegistry,
+    world: Option<&WorldManager>,
+    db: &Database,
+) {
+    let packed = realign_after_remove(rows, updated, removed_ids);
     if !packed.moved.is_empty()
         && let Err(e) = db.update_item_positions(&packed.moved).await
     {
         tracing::warn!(
             actor = actor_id,
-            item = catalog_id,
+            package = item_package,
             err = %e,
             "RemoveItem: update_item_positions failed",
         );

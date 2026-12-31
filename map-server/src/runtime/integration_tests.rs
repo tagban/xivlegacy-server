@@ -1478,6 +1478,214 @@ async fn live_add_key_item_emits_keyitems_bracket() {
     );
 }
 
+/// `RemoveItemAtSlot` (#907, the shop sell window and discard): takes part
+/// of the stack at that slot, then all of it, and refuses to take more than
+/// the slot holds or to touch an empty slot, so a sale can't pay for items
+/// that weren't removed.
+#[tokio::test]
+async fn remove_item_at_slot_takes_only_what_the_slot_holds() {
+    use common::db::ConnCallExt;
+
+    const SINEW: u32 = 10_007_507;
+    const MINT: u32 = 3_011_520;
+
+    let registry = ActorRegistry::new();
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    db.conn_for_test()
+        .call_db(|c| {
+            c.execute(
+                r"INSERT INTO characters (id, userId, slot, serverId, name)
+                  VALUES (42, 0, 0, 0, 'Baggins Bagholder')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // slot 0: 5 sinew, slot 1: 3 mint
+    assert_eq!(db.add_harvest_item(42, SINEW, 5, 1).await.unwrap(), 5);
+    assert_eq!(db.add_harvest_item(42, MINT, 3, 1).await.unwrap(), 3);
+    let bag = || async {
+        db.get_item_package(42, crate::inventory::PKG_NORMAL as u32)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| (r.slot, r.item_id, r.quantity))
+            .collect::<Vec<_>>()
+    };
+    let remove = |slot: u16, qty: Option<i32>| {
+        crate::runtime::quest_apply::apply_remove_item_at_slot(
+            42,
+            crate::inventory::PKG_NORMAL,
+            slot,
+            qty,
+            None,
+            &registry,
+            None,
+            &db,
+        )
+    };
+
+    assert_eq!(remove(0, Some(6)).await, 0, "more than the stack");
+    assert_eq!(remove(0, Some(0)).await, 0, "zero");
+    assert_eq!(remove(7, None).await, 0, "empty slot");
+    assert_eq!(bag().await, vec![(0, SINEW, 5), (1, MINT, 3)]);
+
+    assert_eq!(remove(0, Some(2)).await, 2);
+    assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 3)]);
+
+    // A discard names the item it saw: the mint's id at the sinew's slot
+    // (a window that hasn't redrawn) removes nothing; the right id does.
+    let ids = db
+        .get_item_package(42, crate::inventory::PKG_NORMAL as u32)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.unique_id)
+        .collect::<Vec<_>>();
+    let remove_seen = |slot: u16, id: u64| {
+        crate::runtime::quest_apply::apply_remove_item_at_slot(
+            42,
+            crate::inventory::PKG_NORMAL,
+            slot,
+            Some(1),
+            Some(id),
+            &registry,
+            None,
+            &db,
+        )
+    };
+    assert_eq!(remove_seen(0, ids[1]).await, 0, "another item's id");
+    assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 3)]);
+    assert_eq!(remove_seen(1, ids[1]).await, 1);
+    assert_eq!(bag().await, vec![(0, SINEW, 3), (1, MINT, 2)]);
+
+    // the whole stack: the mint closes the hole at slot 0
+    assert_eq!(remove(0, None).await, 3);
+    assert_eq!(bag().await, vec![(0, MINT, 2)]);
+}
+
+/// An NPC sale pays for exactly what it removed, and refuses (with nothing
+/// removed or paid) a quote that no longer matches the slot, more than the
+/// stack, equipped gear, and pay past the gil cap (#907). Equipped gear
+/// can't be discarded either.
+#[tokio::test]
+async fn sell_item_at_slot_pays_only_for_what_it_removes() {
+    use common::db::ConnCallExt;
+
+    const SINEW: u32 = 10_007_507;
+    const MINT: u32 = 3_011_520;
+    const GIL: u32 = 1_000_001;
+
+    let registry = ActorRegistry::new();
+    let world = WorldManager::new();
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    db.conn_for_test()
+        .call_db(|c| {
+            c.execute(
+                r"INSERT INTO characters (id, userId, slot, serverId, name)
+                  VALUES (42, 0, 0, 0, 'Baggins Bagholder')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    // slot 0: 5 sinew, slot 1: 2 sinew +1, slot 2: 1 mint (equipped below)
+    db.add_harvest_item(42, SINEW, 5, 1).await.unwrap();
+    db.add_harvest_item(42, SINEW, 2, 2).await.unwrap();
+    db.add_harvest_item(42, MINT, 1, 1).await.unwrap();
+    crate::runtime::quest_apply::apply_add_item_quality(
+        42,
+        crate::inventory::PKG_CURRENCY_CRYSTALS,
+        GIL,
+        999_999_000,
+        1,
+        &registry,
+        None,
+        &db,
+    )
+    .await;
+    let mint_id = db
+        .get_item_package(42, crate::inventory::PKG_NORMAL as u32)
+        .await
+        .unwrap()
+        .iter()
+        .find(|r| r.slot == 2)
+        .unwrap()
+        .unique_id;
+    db.conn_for_test()
+        .call_db(move |c| {
+            c.execute(
+                r"INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId)
+                  VALUES (42, 4, 13, ?1)",
+                [mint_id as i64],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    let bag = || async {
+        db.get_item_package(42, crate::inventory::PKG_NORMAL as u32)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| (r.slot, r.item_id, r.quantity, r.quality))
+            .collect::<Vec<_>>()
+    };
+    let gil = || async {
+        db.get_item_package(42, crate::inventory::PKG_CURRENCY_CRYSTALS as u32)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.item_id == GIL)
+            .map(|r| r.quantity)
+            .sum::<i32>()
+    };
+    let sell = |slot: u16, qty: i32, item: u32, quality: u8, price: i32| {
+        crate::runtime::quest_apply::apply_sell_item_at_slot(
+            42, slot, qty, item, quality, price, GIL, &registry, &world, &db,
+        )
+    };
+
+    // part of a stack
+    assert_eq!(sell(0, 2, SINEW, 1, 28).await, 56);
+    assert_eq!(gil().await, 999_999_056);
+    let start = bag().await;
+    assert_eq!(start[0], (0, SINEW, 3, 1));
+
+    // refused, nothing moves: NQ quote on the +1 slot, more than the stack,
+    // no price, equipped, past the gil cap
+    assert_eq!(sell(1, 1, SINEW, 1, 28).await, 0);
+    assert_eq!(sell(1, 3, SINEW, 2, 30).await, 0);
+    assert_eq!(sell(0, 1, SINEW, 1, 0).await, 0);
+    assert_eq!(sell(2, 1, MINT, 1, 5).await, 0);
+    assert_eq!(sell(0, 3, SINEW, 1, 1_000).await, 0);
+    assert_eq!(bag().await, start);
+    assert_eq!(gil().await, 999_999_056);
+    // and equipped gear can't be discarded
+    assert_eq!(
+        crate::runtime::quest_apply::apply_remove_item_at_slot(
+            42,
+            crate::inventory::PKG_NORMAL,
+            2,
+            None,
+            None,
+            &registry,
+            None,
+            &db,
+        )
+        .await,
+        0
+    );
+
+    // the whole +1 stack at the +1 price: the mint moves up into slot 1
+    assert_eq!(sell(1, 2, SINEW, 2, 30).await, 60);
+    assert_eq!(gil().await, 999_999_116);
+    assert_eq!(bag().await, vec![(0, SINEW, 3, 1), (1, MINT, 1, 1)]);
+}
+
 /// Inventory live-producer increment 1 — a mid-session `RemoveItem` that
 /// fully drains a stack frees its slot: DB row deleted, and the owning
 /// client sees a no-wipe bracket carrying a `RemoveX01` for the freed
@@ -22091,7 +22299,7 @@ end
         let player = PlayerSnapshot {
             actor_id: player_id,
             inventory: vec![(111, 1)],
-            inventory_slots: vec![(0, 5, 111)],
+            inventory_slots: vec![(0, 5, 111, 1, 1)],
             ..Default::default()
         };
         let quest = LuaQuestHandle {
@@ -22133,7 +22341,7 @@ end
     };
 
     assert_eq!(
-        run(0x0250_6781, Some((vec![(222, 1)], vec![(0, 5, 222)]))),
+        run(0x0250_6781, Some((vec![(222, 1)], vec![(0, 5, 222, 1, 1)]))),
         "111/222/true",
         "the resumed slice must see the bag it was given",
     );

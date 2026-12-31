@@ -24,16 +24,12 @@ function doItemTrade(player, retainer)
 	while (true) do
 		resultCode, item, un1, quantity, itemId, quality = callClientFunction(player, "eventTalkRetainerItemTrade", 2);		
 		
-		--Retreieve
-		if (resultCode == 31) then		
-			retainer:GetItemPackage(item.itemPackage):RemoveItemAtSlot(item.slot, quantity);
-			retainer:GetItemPackage(item.itemPackage):SendUpdatePackets(player, true);
-			player:GetItemPackage(item.itemPackage):AddItem(itemId, quantity, quality);
-		--Entrust
-		elseif (resultCode == 32) then					
-			player:GetItemPackage(item.itemPackage):RemoveItemAtSlot(item.slot, quantity);
-			retainer:GetItemPackage(item.itemPackage):AddItem(itemId, quantity, quality);
-			retainer:GetItemPackage(item.itemPackage):SendUpdatePackets(player, true);
+		-- Retrieve (31) and entrust (32) move nothing yet. The server
+		-- doesn't keep a retainer's bag by slot, and entrusting would drop
+		-- the item's quality, so a move could lose or change an item. These
+		-- used to stop the script at RemoveItemAtSlot, which didn't exist.
+		if (resultCode == 31 or resultCode == 32) then
+			player:SendMessage(0x20, "", "Retainers can't hold or return items yet.");
 		end
 		
 		callClientFunction(player, "eventReturnResult", resultCode, false);
