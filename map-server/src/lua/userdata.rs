@@ -5322,11 +5322,20 @@ pub struct LuaItemData {
     pub item_level: u16,
     pub equip_level: u16,
     pub price: u32,
+    /// What an NPC shop pays for one (`gamedata_items.sellPrice`), before
+    /// the shop script's HQ markup (#903).
+    pub sell_price: u32,
     pub icon: u16,
     pub rarity: u16,
 }
 
 impl UserData for LuaItemData {
+    // Fields for scripts that read the item like a table:
+    // PopulaceShopSalesman.lua uses `GetItemGamedata(id).sellPrice` (#903).
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        fields.add_field_method_get("sellPrice", |_, this| Ok(this.sell_price));
+    }
+
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("GetId", |_, this, _: ()| Ok(this.id));
         methods.add_method("GetName", |_, this, _: ()| Ok(this.name.clone()));
@@ -5334,6 +5343,7 @@ impl UserData for LuaItemData {
         methods.add_method("GetItemLevel", |_, this, _: ()| Ok(this.item_level));
         methods.add_method("GetEquipLevel", |_, this, _: ()| Ok(this.equip_level));
         methods.add_method("GetPrice", |_, this, _: ()| Ok(this.price));
+        methods.add_method("GetSellPrice", |_, this, _: ()| Ok(this.sell_price));
         methods.add_method("GetIcon", |_, this, _: ()| Ok(this.icon));
         methods.add_method("GetRarity", |_, this, _: ()| Ok(this.rarity));
     }
