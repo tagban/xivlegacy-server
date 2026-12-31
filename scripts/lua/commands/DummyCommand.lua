@@ -160,7 +160,7 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
 
     -- No gathering point under the target: nothing to mine here.
     if harvestNodeId == nil then
-        player:SendGameMessage(GetWorldMaster(), 40339, 0x20, 0); -- "There is nothing left to gather at this location."
+        player:SendGameMessage(player, GetWorldMaster(), 40339, 0x20, 0); -- "There is nothing left to gather at this location."
         player:EndEvent();
         return;
     end
@@ -303,9 +303,9 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
                         end
                         harvestAttempts = harvestAttempts - 1;
                         if harvestAttempts > 0 then
-                            player:SendGameMessage(worldMaster, 40344, 0x20, harvestAttempts);
+                            player:SendGameMessage(player, worldMaster, 40344, 0x20, harvestAttempts);
                         else
-                            player:SendGameMessage(worldMaster, 40339, 0x20, harvestAttempts);
+                            player:SendGameMessage(player, worldMaster, 40339, 0x20, harvestAttempts);
                         end
                         goto nextCast;
                     end
@@ -360,10 +360,10 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
 
                         if harvestAttempts > 0 then
                             -- You can make # more gathering attempts.
-                            player:SendGameMessage(worldMaster, 40344, 0x20, harvestAttempts);
+                            player:SendGameMessage(player, worldMaster, 40344, 0x20, harvestAttempts);
                         else
                             -- There is nothing left to gather at this location.
-                            player:SendGameMessage(worldMaster, 40339, 0x20, harvestAttempts);
+                            player:SendGameMessage(player, worldMaster, 40339, 0x20, harvestAttempts);
                         end
                         break;
 
@@ -389,9 +389,9 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
                                 FishText(player, commandActor, FISH_TEXT.lureLost);
                                 harvestAttempts = harvestAttempts - 1;
                                 if harvestAttempts > 0 then
-                                    player:SendGameMessage(worldMaster, 40344, 0x20, harvestAttempts);
+                                    player:SendGameMessage(player, worldMaster, 40344, 0x20, harvestAttempts);
                                 else
-                                    player:SendGameMessage(worldMaster, 40339, 0x20, harvestAttempts);
+                                    player:SendGameMessage(player, worldMaster, 40339, 0x20, harvestAttempts);
                                 end
                                 break;
                             end
@@ -418,7 +418,7 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
                             -- "You obtain <yield> <item> <quality>"
                             callClientFunction(player, "delegateCommand", harvestJudge, "textInputWidget", commandActor, harvestType, harvestJudge, 25, nodeItem, 0, nodeYield, 0);
 
-                            player:SendGameMessage(worldMaster, 40301, MESSAGE_TYPE_SYSTEM, player, nodeItem, nodeYield); -- TODO: Refer to caps to see wtf is going on here
+                            player:SendGameMessage(player, worldMaster, 40301, MESSAGE_TYPE_SYSTEM, player, nodeItem, nodeYield); -- TODO: Refer to caps to see wtf is going on here
 
 
                             HarvestReward(player, nodeItem, nodeYield);
@@ -468,11 +468,11 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
 
                             if harvestAttempts > 0 then
                                 -- You can make # more gathering attempts.
-                                player:SendGameMessage(worldMaster, 40344, 0x20, harvestAttempts);
+                                player:SendGameMessage(player, worldMaster, 40344, 0x20, harvestAttempts);
                             else
                                 -- There is nothing left to gather at this location.
                                 player:ChangeMusic(101);
-                                player:SendGameMessage(worldMaster, 40339, 0x20, harvestAttempts);
+                                player:SendGameMessage(player, worldMaster, 40339, 0x20, harvestAttempts);
                             end
 
                             wait(2);
@@ -515,7 +515,7 @@ function onEventStarted(player, commandActor, triggerName, arg1, arg2, arg3, arg
         -- worked without an item: the point still counts for a locate leve
         player:LeveGatherVisit(nodeZoneId, nodeUniqueId, 0);
     elseif harvestAttempts == 0 then
-        player:SendGameMessage(worldMaster, 40310, 0x20); -- "The deposit has been exhausted."
+        player:SendGameMessage(player, worldMaster, 40310, 0x20); -- "The deposit has been exhausted."
         -- The point leaves only this gatherer's world and comes back for
         -- them later; everyone else still sees it and can gather there.
         if nodeUniqueId ~= nil and nodeUniqueId ~= "" then

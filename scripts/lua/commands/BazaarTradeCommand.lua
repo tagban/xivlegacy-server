@@ -27,7 +27,7 @@ function onEventStarted(player, actor, triggerName, rewardItem, seekItemOrCost, 
 	
 	--Abort if no actor
 	if (bazaarActor == nil) then
-		player:SendGameMessage(worldMaster, 25111, 0x20);
+		player:SendGameMessage(player, worldMaster, 25111, 0x20);
 		player:EndEvent();
 		return;
 	end
@@ -37,10 +37,10 @@ function onEventStarted(player, actor, triggerName, rewardItem, seekItemOrCost, 
 		if (player:GetCurrentGil() >= seekItemOrCost) then
 			if (GetWorldManager():BazaarBuyOperation(bazaarActor, player, bazaarActor:GetItem(rewardItem), rewardAmount, seekItemOrCost)) then			
 			else
-				player:SendGameMessage(worldMaster, 25111, 0x20);
+				player:SendGameMessage(player, worldMaster, 25111, 0x20);
 			end
 		else
-			player:SendGameMessage(worldMaster, 40252, 0x20);
+			player:SendGameMessage(player, worldMaster, 40252, 0x20);
 		end	
 	else --Else we are fufilling a sought out item (ExecuteBazaarSell)
 		local rewardItem = bazaarActor:GetItem(rewardItem);
@@ -48,7 +48,7 @@ function onEventStarted(player, actor, triggerName, rewardItem, seekItemOrCost, 
 		if (rewardItem ~= nil and seekItem ~= nil) then
 			if (GetWorldManager():BazaarSellOperation(bazaarActor, player, rewardItem, rewardAmount, seekItem, seekAmount)) then			
 			else
-				player:SendGameMessage(worldMaster, 25111, 0x20);
+				player:SendGameMessage(player, worldMaster, 25111, 0x20);
 			end
 		else
 		end

@@ -1804,6 +1804,87 @@ mod tests {
         }
     }
 
+    /// The party and dice commands' lines are World Master texts (#920):
+    /// owned by the World Master, with the params the sentence needs. The
+    /// party lines need two characters in the client, so this is their check.
+    #[test]
+    fn party_and_dice_lines_are_world_master_texts_with_their_params() {
+        use crate::packets::send::WORLD_MASTER_ACTOR_ID as WM;
+        use crate::runtime::quest_apply::actor_param;
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        // A member of someone else's party (actor ids no other test uses).
+        const ME: u32 = 920_007;
+        crate::parties::join_for_test(920_001, ME).unwrap();
+        let run = |name: &str, args: Vec<mlua::Value>| {
+            let path = root.join(format!("commands/{name}.lua"));
+            let (lua, queue) = engine.load_script(&path).unwrap();
+            let player = userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: ME,
+                    ..Default::default()
+                },
+                queue: queue.clone(),
+            };
+            let f: mlua::Function = lua.globals().get("onEventStarted").unwrap();
+            let mut all = vec![
+                mlua::Value::UserData(lua.create_userdata(player).unwrap()),
+                mlua::Value::Nil,
+                mlua::Value::String(lua.create_string("trigger").unwrap()),
+            ];
+            all.extend(args);
+            f.call::<()>(mlua::MultiValue::from_vec(all))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            CommandQueue::drain(&queue)
+                .into_iter()
+                .filter_map(|c| match c {
+                    LuaCommand::SendGameMessage {
+                        text_owner_id,
+                        text_id,
+                        params,
+                        ..
+                    } => Some((text_owner_id, text_id, params)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let int = mlua::Value::Integer;
+        let me = actor_param(ME);
+        // 100 = "Attack this target!", text icon 296
+        assert_eq!(
+            run("PartyTargetCommand", vec![int(100), int(1)]),
+            vec![(WM, 30422, vec![me, 296])]
+        );
+        // 30412 and 30413 stay silent (player-owned) until their params
+        // are right: "You is marked with", and icon 0 is a broken icon.
+        assert_eq!(
+            run("PartyTargetCommand", vec![int(100), int(2)]),
+            vec![(ME, 30412, vec![me, 296])]
+        );
+        assert_eq!(
+            run("PartyTargetCommand", vec![int(0), int(1)]),
+            vec![(ME, 30413, vec![me, 0])]
+        );
+        // Not the party's leader: "That command can only be executed by
+        // the party leader."
+        for name in [
+            "PartyBreakupCommand",
+            "PartyDisbandCommand",
+            "PartyKickCommand",
+            "PartyLeaderCommand",
+        ] {
+            assert_eq!(run(name, vec![]), vec![(WM, 30540, vec![])], "{name}");
+        }
+        let dice = run("DiceCommand", vec![int(50)]);
+        assert_eq!(dice.len(), 1, "{dice:?}");
+        let (owner, id, params) = &dice[0];
+        assert_eq!((*owner, *id), (WM, 25342));
+        assert!(
+            params.len() == 2 && (0..=50).contains(&params[0]) && params[1] == 50,
+            "{params:?}"
+        );
+    }
+
     /// A unique override handles only the functions it defines: the blank
     /// Limsa aetheryte override and a shop salesman's stock-only override
     /// leave `onEventStarted` to their base classes.
@@ -6642,39 +6723,123 @@ end
 
     /// `GetWorldMaster()` is nil, so `SendGameMessage(player, GetWorldMaster(),
     /// id, …)` makes the player the text owner, and the client shows nothing
-    /// for a World Master text (#920, checked in the client for 25xxx, 26xxx,
+    /// for a World Master text (#920, seen in the client for 25xxx, 26xxx,
     /// 30xxx, 34xxx, 40xxx, 50xxx, 51xxx and 60xxx ids). The World Master
     /// form is `player:SendGameMessage(GetWorldMaster(), id, log, …)`.
+    /// ALLOWED lists the calls #920 left silent on purpose, each with why.
     #[test]
     fn no_script_makes_the_player_own_a_world_master_text() {
-        fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+        const ALLOWED: &[(&str, &str, &str)] = &[
+            // (script, text id, why it stays silent)
+            (
+                "commands/EquipCommand.lua",
+                "*",
+                "not run: equipping is native (equip.rs sends 30601/30602/30730)",
+            ),
+            (
+                "commands/BazaarTradeCommand.lua",
+                "*",
+                "not run: returns at the bazaar-not-yet line",
+            ),
+            (
+                "commands/gm/giveitem.lua",
+                "*",
+                "not run: GM commands are native",
+            ),
+            (
+                "commands/gm/givecurrency.lua",
+                "*",
+                "not run: GM commands are native",
+            ),
+            (
+                "commands/gm/test.lua",
+                "*",
+                "not run: GM commands are native",
+            ),
+            (
+                "commands/DummyCommand.lua",
+                "*",
+                "gathering not driven in the client; 40301's params are wrong",
+            ),
+            (
+                "commands/ChocoboRideCommand.lua",
+                "26001",
+                "\"You call .\": the chocobo name param is missing",
+            ),
+            (
+                "commands/ChocoboRideCommand.lua",
+                "26003",
+                "\"You dismount .\": the chocobo name param is missing",
+            ),
+            (
+                "commands/PartyTargetCommand.lua",
+                "30412",
+                "\"You is marked with\": wrong actor param",
+            ),
+            (
+                "commands/PartyTargetCommand.lua",
+                "30413",
+                "icon 0 shows as a broken icon",
+            ),
+            (
+                "base/chara/npc/object/MarketEntrance.lua",
+                "60004",
+                "ward and exit branches not seen in the client (the GC branch is converted)",
+            ),
+            (
+                "unique/fst0Town01/PopulaceStandard/pfarahr.lua",
+                "25225",
+                "passes the quest id as the log type; shows nothing either way",
+            ),
+            (
+                "monsterpoints.lua",
+                "25071",
+                "the trade ignores AddItem's answer; fix with that",
+            ),
+        ];
+        fn walk(dir: &std::path::Path, root: &std::path::Path, bad: &mut Vec<String>) {
             for entry in std::fs::read_dir(dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.is_dir() {
-                    walk(&path, bad);
+                    walk(&path, root, bad);
                     continue;
                 }
                 if path.extension().and_then(|e| e.to_str()) != Some("lua") {
                     continue;
                 }
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 let text = std::fs::read_to_string(&path).unwrap();
                 // Calls can span lines, so look at the text with the
                 // whitespace taken out.
                 let flat: String = text.chars().filter(|c| !c.is_whitespace()).collect();
                 for wm in ["worldMaster", "GetWorldMaster()", "wm"] {
                     let needle = format!("SendGameMessage(player,{wm},");
-                    if flat.contains(&needle) {
-                        bad.push(format!("{}: {needle}", path.display()));
+                    for (at, _) in flat.match_indices(&needle) {
+                        let rest = &flat[at + needle.len()..];
+                        let id: String = rest
+                            .chars()
+                            .take_while(|c| *c != ',' && *c != ')')
+                            .collect();
+                        let allowed = ALLOWED
+                            .iter()
+                            .any(|(f, i, _)| *f == rel && (*i == "*" || *i == id));
+                        if !allowed {
+                            bad.push(format!("{rel}: {needle}{id}"));
+                        }
                     }
                 }
             }
         }
-        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts"));
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
         let mut bad = Vec::new();
-        walk(root, &mut bad);
+        walk(root, root, &mut bad);
         assert!(
             bad.is_empty(),
-            "player-owned World Master text:\n{}",
+            "player-owned World Master text (use player:SendGameMessage(GetWorldMaster(), id, …)):\n{}",
             bad.join("\n")
         );
     }

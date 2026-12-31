@@ -136,14 +136,14 @@ function equipItem(player, equipSlot, item)
 			end	
 			
 			if (classId ~= nil) then
-				player:SendGameMessage(worldMaster, 30103, 0x20, 0, 0, player, classId); 
+				player:SendGameMessage(player, worldMaster, 30103, 0x20, 0, 0, player, classId); 
 				player:PrepareClassChange(classId);
 			end
 				
 		end		
 		
 		--Item Equipped message
-		player:SendGameMessage(worldMaster, 30601, 0x20, equipSlot+1, item.itemId, item.quality, 0, 0, 1); 
+		player:SendGameMessage(player, worldMaster, 30601, 0x20, equipSlot+1, item.itemId, item.quality, 0, 0, 1); 
 		
 		--Load gearset for new class and begin class change
 		if (classId ~= nil) then			
@@ -225,9 +225,9 @@ function unequipItem(player, equipSlot, item)
 	worldMaster = GetWorldMaster();
 
 	if (item ~= nil and (equipSlot == EQUIPSLOT_MAINHAND or equipSlot == EQUIPSLOT_UNDERSHIRT or equipSlot == EQUIPSLOT_UNDERGARMENT)) then
-		player:SendGameMessage(worldMaster, 30730, 0x20, equipSlot+1, item.itemId, item.quality, 0, 0, 1); --Unable to unequip
+		player:SendGameMessage(player, worldMaster, 30730, 0x20, equipSlot+1, item.itemId, item.quality, 0, 0, 1); --Unable to unequip
 	elseif (item ~= nil) then
-		player:SendGameMessage(worldMaster, 30602, 0x20, equipSlot+1, item.itemId, item.quality, 0, 0, 1); --Item Removed
+		player:SendGameMessage(player, worldMaster, 30602, 0x20, equipSlot+1, item.itemId, item.quality, 0, 0, 1); --Item Removed
 		player:GetEquipment():Clear(equipSlot);
 				
 		if (equipSlot == EQUIPSLOT_BODY) then --Show Undershirt
