@@ -522,7 +522,7 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
         let mut heals = Vec::new();
         let mut mp_spent = None;
         let mut tp_spent = None;
-        let mut recast = None;
+        let mut recast: Option<(i32, i32)> = None;
         let mut duration = None;
         for _ in 0..10 {
             // The friend and caster start at half HP for heals.
@@ -542,6 +542,9 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
                 let rid = super::battle_audit_tests::recipient_id(rcpt);
                 give_status(&env, &sc, rid, crate::status::ids::STATUS_POISON, 30, 1.0).await;
             }
+            // The clock before and after the press: the recast started in
+            // between, so a slow run can't push it out of the window.
+            let pressed_at = common::utils::unix_timestamp() as u32;
             let o = Box::pin(press_once(&mut sc, cmd, rcpt)).await;
             if !o.errors.is_empty() {
                 // Proc commands are refused without their proc: covered
@@ -559,12 +562,13 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
             if recast.is_none() {
                 let h = sc.registry.get(PLAYER).await.unwrap();
                 let c = h.character.read().await;
-                let now = common::utils::unix_timestamp() as u32;
-                recast = c
-                    .chara
-                    .hotbar
-                    .first()
-                    .map(|e| e.recast_time.saturating_sub(now) as i32);
+                let done_at = common::utils::unix_timestamp() as u32;
+                recast = c.chara.hotbar.first().map(|e| {
+                    (
+                        e.recast_time.saturating_sub(done_at) as i32,
+                        e.recast_time.saturating_sub(pressed_at) as i32,
+                    )
+                });
             }
             if duration.is_none() && o.status_on.is_some() {
                 let rid = super::battle_audit_tests::status_recipient_id(cmd, rcpt);
@@ -592,7 +596,7 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
             share * 100.0,
             mp_spent.unwrap_or(-1),
             tp_spent.unwrap_or(-1),
-            recast.unwrap_or(-1),
+            recast.map_or(-1, |(_, hi)| hi),
             duration.map_or(-1, |d| d as i64),
             mob_hp(level),
         );
@@ -660,7 +664,7 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
         if cmd.max_recast_time_seconds > 0 {
             let want = cmd.max_recast_time_seconds as i32;
             match recast {
-                Some(r) if (r - want).abs() <= 1 => {}
+                Some((lo, hi)) if lo - 1 <= want && want <= hi + 1 => {}
                 other => problems.push(format!("{} recast {other:?} s, row {want} s", cmd.name)),
             }
         }
@@ -3439,6 +3443,38 @@ async fn blm_freeze_flare_burst() {
         }
     }
     assert!(checked > 0, "freeze never landed");
+    // Monster move 23513 is also named "freeze": it adds enmity as any
+    // hit does.
+    let monster_freeze = env.catalog.get(&23513).expect("monster freeze").clone();
+    assert_eq!(monster_freeze.name, "freeze");
+    let mut gained = 0;
+    for _ in 0..6 {
+        heal_all(&sc).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            let mut c = h.character.write().await;
+            c.hate.clear_hate(None);
+            c.hate.update_hate(PLAYER, 1000);
+        }
+        let before = hp(&sc.registry, ENEMY).await;
+        crate::runtime::dispatcher::test_resolve(
+            &sc.registry,
+            &sc.processor.world,
+            Some(&env.lua),
+            Some(&env.db),
+            super::battle_audit_tests::ZONE,
+            PLAYER,
+            ENEMY,
+            &monster_freeze.to_battle_command(),
+        )
+        .await;
+        if hp(&sc.registry, ENEMY).await < before {
+            gained += 1;
+            let now = enemy_hate(&sc).await;
+            assert!(now > 1000, "monster freeze took enmity off: {now}");
+        }
+    }
+    assert!(gained > 0, "monster freeze never landed");
 
     // Flare (an area around the caster): a foe 7 yalms from the black mage
     // takes less than the main target at 3; the DoT lands at pmeteor's 20

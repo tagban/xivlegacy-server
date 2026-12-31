@@ -1445,6 +1445,11 @@ fn recast_seconds(command: &BattleCommand, held: &[u32]) -> u32 {
 }
 /// Gallant Gauntlets (PLD AF hands).
 const GALLANT_GAUNTLETS: u32 = 8_071_401;
+/// The Black Mage's Freeze, Flare and Burst (monster moves 23513, 23510
+/// and 23522 share the names).
+const FREEZE_ID: u16 = 27319;
+const FLARE_ID: u16 = 27318;
+const BURST_ID: u16 = 27316;
 /// Freeze's enmity off the caster on the foe it hits (pmeteor
 /// `freeze.lua`: `UpdateHate(caster, -720)`).
 const FREEZE_ENMITY_SHED: u32 = 720;
@@ -2891,10 +2896,12 @@ async fn resolve_action(
     // Flare: "Damage dealt increases with proximity" (client text). Its
     // area is around the caster, so foes farther from the black mage take
     // less. Burst's combo bonus: "Increased damage with lesser current
-    // HP" (the caster's).
+    // HP", the caster's: the French row says it falls with "votre
+    // pourcentage de PV restants". By id: monster moves 23510 flare and
+    // 23522 burst share the names.
     let flare_center =
-        (command.name == "flare" && command.aoe_range > 0.0).then_some((atk_pos.x, atk_pos.z));
-    let burst_scale = if command.name == "burst" && combo.continues {
+        (command.id == FLARE_ID && command.aoe_range > 0.0).then_some((atk_pos.x, atk_pos.z));
+    let burst_scale = if command.id == BURST_ID && combo.continues {
         let a = attacker_handle.character.read().await;
         burst_combo_scale(f64::from(a.chara.hp.max(0)) / f64::from(a.chara.max_hp.max(1)))
     } else {
@@ -3308,7 +3315,7 @@ async fn resolve_action(
             } else {
                 0
             };
-            if command.name == "freeze" {
+            if command.id == FREEZE_ID {
                 // Freeze "Reduces enmity" (client text): none for its
                 // damage, and pmeteor's flat 720 off.
                 d_write.hate.add_base_hate(attacker_actor_id);
