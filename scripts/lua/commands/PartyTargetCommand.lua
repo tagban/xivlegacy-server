@@ -49,9 +49,9 @@ function onEventStarted(player, actor, triggerName, commandValue, category, unk1
         elseif categoryKind == 2 then
             player:SendGameMessage(player, worldMaster, 30412, 0x20, player, iconIndex);
         end
-    elseif iconIndex == 0 then
-        player:SendGameMessage(player, worldMaster, 30413, 0x20, player, 0);
     end
+    -- Clearing a mark sends no line: 30413 ("<icon> removed from <actor>")
+    -- has no icon to show for a cleared mark and printed an empty line (#920).
 
 	player:EndEvent();
 end
