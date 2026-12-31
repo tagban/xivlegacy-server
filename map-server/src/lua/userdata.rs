@@ -7776,6 +7776,33 @@ mod shop_purchase_tests {
         assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_FULL);
     }
 
+    /// A package kept across a scene counts the bag as the resume read it,
+    /// not as it was when the package was made: a stack removed before the
+    /// scene frees its slot (tan200 takes the armor, plays a scene, then
+    /// gives the remnants).
+    #[test]
+    fn a_package_kept_across_a_scene_sees_the_fresh_bag() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        lua.globals()
+            .set("player", full_bag_player(&queue, 0))
+            .unwrap();
+        lua.load("bag = player:GetItemPackage(0)").exec().unwrap();
+        // The scene: the removal was applied, and the resume reads the bag.
+        let mut slots: Vec<SlotItem> = (0..199).map(|s| (0, s, 9_040_001, 1, 1)).collect();
+        slots.push((99, 0, 1_000_001, 5000, 1));
+        let mut bags = FreshBags::default();
+        bags.0.insert(9, (vec![(9_040_001, 199)], slots));
+        lua.set_app_data(bags);
+        lua.load("r = bag:AddItem(4040010, 1, 1)").exec().unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_SUCCESS);
+
+        // Without a fresh bag it is still the package's own copy: full.
+        lua.remove_app_data::<FreshBags>();
+        lua.load("r = bag:AddItem(4040010, 1, 1)").exec().unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_FULL);
+    }
+
     /// With a full bag the shop says so and takes nothing (#909).
     #[test]
     fn full_bag_buy_takes_no_gil() {
