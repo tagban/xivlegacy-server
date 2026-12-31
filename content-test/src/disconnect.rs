@@ -1,0 +1,707 @@
+// garlemald-server — Rust port of a FINAL FANTASY XIV v1.23b server emulator (lobby/world/map)
+// Copyright (C) 2026  Samuel Stegall
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Affero General Public License as published
+// by the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Affero General Public License for more details.
+//
+// You should have received a copy of the GNU Affero General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+//! The disconnect sweep: what happens to a quest when the player drops
+//! while a script waits on a client call (a scene or a menu).
+//!
+//! The server purges a waiting script at session end, so the rest of it
+//! never runs; what the script did before the wait is saved. At login the
+//! server re-runs `onStateChange` at the saved sequence to rebuild the NPC
+//! markers, and a talk reaches the quest only through a marked NPC.
+//!
+//! For each recorded walkthrough, the sweep cuts the playthrough at every
+//! point where a script waits, does exactly that, talks to the same NPC
+//! again (if it is marked) and plays the rest of the spec. The result must
+//! match an uninterrupted playthrough: the same completions and hand-offs,
+//! and the same EXP, gil and items, so nothing is lost and nothing is paid
+//! twice.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+
+use common::luaparam::LuaParam;
+use map_server::lua::QuestHookArg;
+
+use crate::walkthrough::{
+    Action, Arg, Outcome, Recording, Walkthrough, lua_integers, lua_sequences, with_libraries,
+};
+
+/// One cut that ends differently from the uninterrupted playthrough.
+pub struct Finding {
+    pub quest: String,
+    /// Index of the action the cut came before.
+    pub cut: usize,
+    /// The hook that started the interrupted step, e.g. `onTalk(1000123)`.
+    pub step: String,
+    pub problems: Vec<String>,
+}
+
+fn replay(rec: &Recording, actions: &[Action]) -> Result<Walkthrough, String> {
+    let mut w = Walkthrough::unrecorded(&rec.script_root, &rec.code, rec.start_sequence)?;
+    for a in actions {
+        // A hook error in a replay is part of what's being compared.
+        let _ = w.run(a);
+    }
+    Ok(w)
+}
+
+fn describe(action: &Action) -> String {
+    match action {
+        Action::Fire { hook, args, .. } => {
+            let args: Vec<String> = args
+                .iter()
+                .map(|a| match a {
+                    Arg::Npc(c) => c.to_string(),
+                    Arg::Int(v) => v.to_string(),
+                    Arg::Str(s) => format!("{s:?}"),
+                })
+                .collect();
+            format!("{hook}({})", args.join(", "))
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+/// What differs between the cut playthrough and the clean one.
+fn compare(quest_id: u32, clean: &Outcome, cut: &Outcome) -> Vec<String> {
+    let mut problems = Vec::new();
+    let done = |o: &Outcome| o.completed.contains(&quest_id);
+    if done(clean) && !done(cut) {
+        problems.push("the quest is not completed".to_string());
+    }
+    if clean.added != cut.added {
+        problems.push(format!(
+            "quests handed over {:?}, uninterrupted {:?}",
+            cut.added, clean.added
+        ));
+    }
+    if clean.exp != cut.exp {
+        problems.push(format!("EXP {} (uninterrupted {})", cut.exp, clean.exp));
+    }
+    if clean.gil != cut.gil {
+        problems.push(format!("gil {} (uninterrupted {})", cut.gil, clean.gil));
+    }
+    if clean.inventory != cut.inventory {
+        problems.push(format!(
+            "items {:?} (uninterrupted {:?})",
+            cut.inventory, clean.inventory
+        ));
+    }
+    if problems.is_empty()
+        && !done(clean)
+        && (clean.sequence, clean.counters) != (cut.sequence, cut.counters)
+    {
+        problems.push(format!(
+            "ends at sequence {} counters {:?} (uninterrupted {} {:?})",
+            cut.sequence, cut.counters, clean.sequence, clean.counters
+        ));
+    }
+    problems
+}
+
+/// Hooks the player starts by acting on an NPC.
+fn player_hook(hook: &str) -> bool {
+    matches!(hook, "onTalk" | "onPush" | "onEmote")
+}
+
+fn marker_kind(hook: &str) -> &'static str {
+    match hook {
+        "onPush" => "push",
+        "onEmote" => "emote",
+        _ => "talk",
+    }
+}
+
+/// Whether the markers let the player start `hook` on NPC `class`.
+fn is_marked(marked: &[(u32, bool, bool, bool)], class: u32, hook: &str) -> bool {
+    marked.iter().any(|&(c, talk, push, emote)| {
+        c == class
+            && match hook {
+                "onPush" => push,
+                "onEmote" => emote,
+                _ => talk,
+            }
+    })
+}
+
+/// Sweep one recording; returns the cuts that end differently.
+pub fn sweep(rec: &Recording) -> Result<Vec<Finding>, String> {
+    let actions = &rec.actions;
+    let clean = replay(rec, actions)?;
+    let quest_id = clean.quest_id();
+    let clean = clean.outcome();
+    let mut findings = Vec::new();
+
+    for cut in 1..=actions.len() {
+        let mut w = replay(rec, &actions[..cut])?;
+        if !w.waiting_on_client() {
+            continue;
+        }
+        // The step the wait belongs to: the last hook fired before it.
+        let Some(driver) = (0..cut)
+            .rev()
+            .find(|&i| matches!(actions[i], Action::Fire { .. }))
+        else {
+            continue;
+        };
+        let mut problems = Vec::new();
+
+        w.disconnect();
+        let marked = w.relog();
+        let quest_open = !w.outcome().completed.contains(&quest_id);
+
+        // The first action after the interrupted step's own answers.
+        let after_step = (cut..actions.len())
+            .find(|&i| !matches!(actions[i], Action::Resume(_)))
+            .unwrap_or(actions.len());
+
+        let redo_from = match &actions[driver] {
+            Action::Fire { hook, args, .. } if quest_open && player_hook(hook) => {
+                let class = match args.first() {
+                    Some(Arg::Npc(c)) => *c,
+                    _ => 0,
+                };
+                let marked_now = is_marked(&marked, class, hook);
+                // Only count a missing marker when the uninterrupted state
+                // before the step marks it the same way (some NPCs reach the
+                // quest by other routes the runner doesn't model).
+                let marked_before = {
+                    let mut before = replay(rec, &actions[..driver])?;
+                    is_marked(&before.relog(), class, hook)
+                };
+                if marked_now || !marked_before {
+                    Some(driver)
+                } else {
+                    problems.push(format!(
+                        "after a relog NPC {class} has no {} marker, so the step can't be redone",
+                        marker_kind(hook)
+                    ));
+                    None
+                }
+            }
+            // A completed quest no longer reaches any hook.
+            _ if !quest_open => None,
+            // Other steps start from the server (a sequence change, a
+            // director notice, a linkpearl call): carry on after them.
+            _ => Some(after_step),
+        };
+
+        if let Some(from) = redo_from {
+            for a in &actions[from..] {
+                if matches!(a, Action::Resume(_)) && !w.waiting_on_client() {
+                    continue;
+                }
+                let _ = w.run(a);
+            }
+        }
+
+        problems.extend(compare(quest_id, &clean, &w.outcome()));
+        if !problems.is_empty() {
+            findings.push(Finding {
+                quest: rec.code.clone(),
+                cut,
+                step: describe(&actions[driver]),
+                problems,
+            });
+        }
+    }
+    Ok(findings)
+}
+
+// --- the explorer: every quest script, no spec needed -------------------
+
+/// Most states the explorer visits per script.
+const MAX_STATES: usize = 300;
+/// Most client calls one step may wait on.
+const MAX_CALLS: usize = 16;
+
+/// Fire a step: talk, push or emote on `class`, or a fight's win (a hook
+/// named `win...`, no NPC), past any `wait(n)`.
+fn fire_step(w: &mut Walkthrough, hook: &str, class: u32) -> Result<(), String> {
+    let args = if is_win(hook) {
+        Vec::new()
+    } else {
+        let mut args = vec![w.make_npc(class)];
+        if hook == "onEmote" {
+            args.push(QuestHookArg::Str("emoteDefault1".to_string()));
+        }
+        args
+    };
+    w.fire(hook, args)?;
+    w.run_pending_start();
+    w.drive_time_parks()
+}
+
+/// Answer the waiting call (1: the first choice, or just "seen").
+fn answer(w: &mut Walkthrough) -> Result<(), String> {
+    w.resume(&[LuaParam::Int32(1)])?;
+    w.run_pending_start();
+    w.drive_time_parks()
+}
+
+/// The saved state a step starts from, minus what it has paid.
+fn start_of(o: &Outcome) -> Outcome {
+    Outcome {
+        completed: Vec::new(),
+        added: Vec::new(),
+        exp: 0,
+        gil: 0,
+        ..o.clone()
+    }
+}
+
+/// A fight's win: what a quest director runs once the foes are down.
+fn is_win(hook: &str) -> bool {
+    hook.starts_with("win") || hook == JOB_WIN
+}
+
+/// The shim's dispatcher for a job quest's registered fight win.
+const JOB_WIN: &str = "__jobWin";
+
+/// Job quests keep their fight wins in `jobQuest.fights`, not in a global
+/// the runner can fire: run them through a copy of the script with a
+/// global that looks the win up (`__jobWin`).
+fn job_shim(script: &Path, quest_id: u32) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join("content-test-disconnect");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let shim = dir.join(script.file_name().ok_or("no file name")?);
+    let body = format!(
+        "dofile([==[{}]==])\n\
+         function {JOB_WIN}(player, quest)\n\
+         \tlocal fights = jobQuest.fights[{quest_id}];\n\
+         \tlocal win = fights and fights[quest:GetSequence()];\n\
+         \tif (win ~= nil) then win(player, quest); end\n\
+         end\n",
+        script.display()
+    );
+    std::fs::write(&shim, body).map_err(|e| e.to_string())?;
+    Ok(shim)
+}
+
+/// Catalog ids marked Unique (`isRare`) in the repo's `gamedata_items`
+/// data file: the server won't give one the player already holds.
+fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
+    static UNIQUE: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
+    UNIQUE.get_or_init(|| {
+        let data = script_root.join("../../common/sql/data/gamedata_items.sql");
+        let text = std::fs::read_to_string(data).unwrap_or_default();
+        let mut out = HashSet::new();
+        for line in text.lines() {
+            let Some(row) = line.strip_prefix('(') else {
+                continue;
+            };
+            // Drop the quoted fields (names may hold commas and ''), then
+            // count: catalogID, maxStack, stackSize, isRare, ...
+            let mut plain = String::new();
+            let mut quoted = false;
+            let mut chars = row.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '\'' {
+                    if quoted && chars.peek() == Some(&'\'') {
+                        chars.next();
+                        continue;
+                    }
+                    quoted = !quoted;
+                    if !quoted {
+                        plain.push('Q');
+                    }
+                } else if !quoted {
+                    plain.push(c);
+                }
+            }
+            let fields: Vec<&str> = plain.split(',').map(str::trim).collect();
+            // catalogID, name, singular, plural, category, maxStack,
+            // stackSize, isRare.
+            if let (Some(id), Some(rare)) = (fields.first(), fields.get(7))
+                && *rare == "1"
+                && let Ok(id) = id.parse::<u32>()
+            {
+                out.insert(id);
+            }
+        }
+        out
+    })
+}
+
+/// Most states a completion search visits.
+const MAX_SEARCH: usize = 120;
+
+/// One quest script under exploration.
+struct Explorer<'a> {
+    script_root: &'a Path,
+    script: PathBuf,
+    quest_id: u32,
+    min_level: u16,
+    hooks: Vec<String>,
+    /// Fight wins (see `is_win`).
+    wins: Vec<String>,
+    /// The script's items that are Unique.
+    uniques: Vec<u32>,
+    /// Whether the quest can still be completed from a state.
+    finishable: HashMap<String, bool>,
+}
+
+/// One player step's result.
+struct Step {
+    outcome: Outcome,
+    calls: usize,
+}
+
+impl Explorer<'_> {
+    fn at(&self, state: &Outcome) -> Walkthrough {
+        let mut w = Walkthrough::at_state(
+            self.script_root,
+            &self.script,
+            self.quest_id,
+            self.min_level,
+            state,
+        );
+        let _ = w.run(&Action::Unique(self.uniques.clone()));
+        w
+    }
+
+    /// The steps open from a state: what the relog markers let the player
+    /// start, and the fight wins while any NPC is marked (a fight starts
+    /// from a marked NPC or trigger).
+    fn steps(&self, state: &Outcome) -> Vec<(String, u32)> {
+        let marked = self.at(state).relog();
+        let mut out: Vec<(String, u32)> = Vec::new();
+        for &(class, _, _, _) in &marked {
+            for hook in &self.hooks {
+                let step = (hook.clone(), class);
+                if is_marked(&marked, class, hook) && !out.contains(&step) {
+                    out.push(step);
+                }
+            }
+        }
+        if !marked.is_empty() {
+            out.extend(self.wins.iter().map(|w| (w.clone(), 0)));
+        }
+        out
+    }
+
+    /// Play a step to its end, answering 1 at every call.
+    fn play(&self, w: &mut Walkthrough, hook: &str, class: u32) -> Option<usize> {
+        fire_step(w, hook, class).ok()?;
+        let mut calls = 0;
+        while w.waiting_on_client() && calls < MAX_CALLS {
+            calls += 1;
+            if answer(w).is_err() {
+                break;
+            }
+        }
+        Some(calls)
+    }
+
+    fn step(&self, state: &Outcome, hook: &str, class: u32) -> Option<Step> {
+        let mut w = self.at(state);
+        let calls = self.play(&mut w, hook, class)?;
+        Some(Step {
+            outcome: w.outcome(),
+            calls,
+        })
+    }
+
+    /// Whether some run of player steps from `state` completes the quest.
+    fn can_finish(&mut self, state: &Outcome) -> bool {
+        let key = format!("{state:?}");
+        if let Some(&known) = self.finishable.get(&key) {
+            return known;
+        }
+        let mut queue = VecDeque::from([state.clone()]);
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut found = false;
+        while let Some(s) = queue.pop_front() {
+            if !seen.insert(format!("{s:?}")) {
+                continue;
+            }
+            if seen.len() > MAX_SEARCH {
+                break;
+            }
+            for (hook, class) in self.steps(&s) {
+                let Some(step) = self.step(&s, &hook, class) else {
+                    continue;
+                };
+                if step.outcome.completed.contains(&self.quest_id) {
+                    found = true;
+                    break;
+                }
+                let next = start_of(&step.outcome);
+                if next != s {
+                    queue.push_back(next);
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        self.finishable.insert(key, found);
+        found
+    }
+}
+
+/// What the redo paid on top of the uninterrupted step.
+fn paid_twice(clean: &Outcome, redo: &Outcome) -> Vec<String> {
+    let mut out = Vec::new();
+    if redo.exp > clean.exp {
+        out.push(format!("EXP paid twice: {} (once: {})", redo.exp, clean.exp));
+    }
+    if redo.gil > clean.gil {
+        out.push(format!("gil paid twice: {} (once: {})", redo.gil, clean.gil));
+    }
+    let count = |o: &Outcome, id: u32| {
+        o.inventory
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map_or(0, |(_, q)| *q)
+    };
+    for &(id, q) in &redo.inventory {
+        if q > count(clean, id) {
+            out.push(format!("item {id} given twice: {q} (once: {})", count(clean, id)));
+        }
+    }
+    for &(id, q) in &clean.inventory {
+        if count(redo, id) < q {
+            out.push(format!(
+                "item {id} taken again: {} left (once: {q})",
+                count(redo, id)
+            ));
+        }
+    }
+    out
+}
+
+/// Explore one quest script from each of its sequences and the states its
+/// steps lead to. At each player step (an NPC the relog markers allow),
+/// cut at every client call, disconnect and relog. Then:
+/// * STUCK: the quest can no longer be completed by any run of marked
+///   steps, though it can from the uninterrupted step's end;
+/// * PAID TWICE: redoing the step (when its NPC is still marked) pays or
+///   takes more than the step does once;
+/// * LOST: the quest completed before the scene ended and something the
+///   step does after it (a payment, a hand-over) is gone.
+pub fn explore(
+    script_root: &Path,
+    rel: &str,
+    quest_id: u32,
+    min_level: u16,
+) -> Result<Vec<Finding>, String> {
+    let path = script_root.join("quests").join(rel);
+    let src = std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}"))?;
+    let all_src = with_libraries(script_root, &src);
+    let mut items: Vec<u32> = Vec::new();
+    for n in lua_integers(&all_src) {
+        if let Ok(n) = u32::try_from(n)
+            && (2_000_000..20_000_000).contains(&n)
+            && !items.contains(&n)
+        {
+            items.push(n);
+        }
+    }
+    let hooks: Vec<String> = ["onTalk", "onPush", "onEmote"]
+        .into_iter()
+        .filter(|h| all_src.contains(&format!("function {h}")))
+        .map(str::to_string)
+        .collect();
+    let mut wins: Vec<String> = all_src
+        .lines()
+        .filter_map(|l| l.trim_start().strip_prefix("function win"))
+        .filter_map(|rest| rest.split('(').next())
+        .map(|name| format!("win{name}"))
+        .collect();
+    wins.dedup();
+    let mut script = path.clone();
+    if src.contains("jobQuest.registerFight") {
+        script = job_shim(&path, quest_id)?;
+        wins.push(JOB_WIN.to_string());
+    }
+    let name = rel.trim_end_matches(".lua").to_string();
+    let mut ex = Explorer {
+        script_root,
+        script,
+        quest_id,
+        min_level,
+        hooks,
+        wins,
+        uniques: items
+            .iter()
+            .copied()
+            .filter(|id| unique_items(script_root).contains(id))
+            .collect(),
+        finishable: HashMap::new(),
+    };
+
+    let blank = Outcome {
+        completed: Vec::new(),
+        added: Vec::new(),
+        inventory: Vec::new(),
+        exp: 0,
+        gil: 0,
+        sequence: 0,
+        flags: 0,
+        counters: [0; 4],
+    };
+    let mut queue: VecDeque<Outcome> = VecDeque::new();
+    let mut seqs = lua_sequences(&all_src);
+    if all_src.contains("SEQ_ACCEPT") {
+        seqs.insert(0, crate::walkthrough::SEQ_ACCEPT);
+    }
+    for seq in seqs {
+        let mut state = Outcome {
+            sequence: seq,
+            ..blank.clone()
+        };
+        queue.push_back(state.clone());
+        state.inventory = items.iter().map(|&id| (id, 99)).collect();
+        state.inventory.sort();
+        queue.push_back(state);
+    }
+
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut findings = Vec::new();
+    let mut reported: HashSet<String> = HashSet::new();
+    while let Some(start) = queue.pop_front() {
+        if !seen.insert(format!("{start:?}")) {
+            continue;
+        }
+        if seen.len() > MAX_STATES {
+            break;
+        }
+        for (hook, class) in ex.steps(&start) {
+            let hook = hook.as_str();
+            let Some(clean) = ex.step(&start, hook, class) else {
+                continue;
+            };
+            let done = clean.outcome;
+            let completes = done.completed.contains(&quest_id);
+            if !completes && start_of(&done) != start {
+                queue.push_back(start_of(&done));
+            }
+            for cut in 0..clean.calls {
+                let mut w = ex.at(&start);
+                let _ = fire_step(&mut w, hook, class);
+                for _ in 0..cut {
+                    let _ = answer(&mut w);
+                }
+                if !w.waiting_on_client() {
+                    break;
+                }
+                w.disconnect();
+                let saved = w.outcome();
+                // Nothing saved yet: a redo is the same step.
+                if saved == start {
+                    continue;
+                }
+                // Everything already saved: nothing is lost.
+                if compare(quest_id, &done, &saved).is_empty() && saved.flags == done.flags {
+                    continue;
+                }
+                let mut problems = Vec::new();
+                if saved.completed.contains(&quest_id) {
+                    for p in compare(quest_id, &done, &saved) {
+                        problems.push(format!("LOST: completed before the scene ended; {p}"));
+                    }
+                } else {
+                    let after = start_of(&saved);
+                    let redo = if ex.steps(&after).contains(&(hook.to_string(), class)) {
+                        let mut r = ex.at(&after);
+                        ex.play(&mut r, hook, class).map(|_| {
+                            let mut o = r.outcome();
+                            o.exp += saved.exp;
+                            o.gil += saved.gil;
+                            o.completed.extend(saved.completed.iter().copied());
+                            o
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(redo) = &redo {
+                        for p in paid_twice(&done, redo) {
+                            let kind = if p.contains("taken again") {
+                                "TAKEN TWICE"
+                            } else {
+                                "PAID TWICE"
+                            };
+                            problems.push(format!("{kind}: {p}"));
+                        }
+                    }
+                    let finishable_clean = completes || ex.can_finish(&start_of(&done));
+                    let finishable_cut = match &redo {
+                        Some(r) if r.completed.contains(&quest_id) => true,
+                        Some(r) => ex.can_finish(&start_of(r)) || ex.can_finish(&after),
+                        None => ex.can_finish(&after),
+                    };
+                    if finishable_clean && !finishable_cut {
+                        let taken: Vec<u32> = start
+                            .inventory
+                            .iter()
+                            .filter(|(id, q)| {
+                                saved
+                                    .inventory
+                                    .iter()
+                                    .find(|(i, _)| i == id)
+                                    .map_or(0, |(_, sq)| *sq)
+                                    < *q
+                            })
+                            .map(|(id, _)| *id)
+                            .collect();
+                        problems.push(format!(
+                            "STUCK: saved at sequence {} counters {:?}{}; {}",
+                            saved.sequence,
+                            saved.counters,
+                            if taken.is_empty() {
+                                String::new()
+                            } else {
+                                format!(", items {taken:?} already taken")
+                            },
+                            if redo.is_some() {
+                                "the redo doesn't lead to completion".to_string()
+                            } else if is_win(hook) {
+                                "the fight can't be started again".to_string()
+                            } else {
+                                format!("NPC {class} has no {} marker after a relog", marker_kind(hook))
+                            }
+                        ));
+                    }
+                }
+                if problems.is_empty() {
+                    continue;
+                }
+                let key = format!("{hook}{class}{}", problems.join(";"));
+                if !reported.insert(key) {
+                    continue;
+                }
+                findings.push(Finding {
+                    quest: name.clone(),
+                    cut: cut + 1,
+                    step: format!(
+                        "{hook}({class}) at sequence {} flags {:#x} counters {:?}{}",
+                        start.sequence,
+                        start.flags,
+                        start.counters,
+                        if start.inventory.is_empty() {
+                            ""
+                        } else {
+                            " holding items"
+                        }
+                    ),
+                    problems,
+                });
+            }
+        }
+    }
+    Ok(findings)
+}

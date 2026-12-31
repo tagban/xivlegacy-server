@@ -182,8 +182,6 @@ function onTalk(player, quest, npc)
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_005_2");    
         elseif (classId == ALRET) then  -- Finish the quest
                 callClientFunction(player, "delegateEvent", player, quest, "processEvent_020");
-                --TO-DO: Get the scaled EXP for this sqrwa figured out
-                --TO-DO: Also confirm reward was issued before flagging quest as complete
                 callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 9);
                 player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
                 GetWorldManager():WarpToPublicArea(player);

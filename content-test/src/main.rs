@@ -41,6 +41,7 @@ use clap::Parser;
 use mlua::{Function, Lua, Table};
 
 mod combat;
+mod disconnect;
 mod walkthrough;
 use combat::CombatWalkthrough;
 use walkthrough::Walkthrough;
@@ -60,6 +61,13 @@ struct Args {
     /// Only run tests whose full name contains this substring.
     #[arg(long)]
     filter: Option<String>,
+
+    /// Also cut each passing walkthrough at every client call, as a
+    /// disconnect does, and report where the quest can't be finished or
+    /// pays differently (see `disconnect.rs`). Report only: the exit code
+    /// stays that of the specs.
+    #[arg(long)]
+    disconnect: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -107,16 +115,37 @@ fn main() -> anyhow::Result<()> {
 
     let mut passed = 0usize;
     let mut failed = 0usize;
+    let mut disconnect_findings = 0usize;
     for (name, body) in &cases {
         if let Some(filter) = &args.filter
             && !name.contains(filter.as_str())
         {
             continue;
         }
+        let _ = walkthrough::take_recordings();
         match body.call::<()>(()) {
             Ok(()) => {
                 passed += 1;
                 println!("  ok    {name}");
+                if args.disconnect {
+                    for rec in walkthrough::take_recordings() {
+                        match disconnect::sweep(&rec) {
+                            Ok(found) => {
+                                for f in found {
+                                    disconnect_findings += 1;
+                                    println!(
+                                        "  DROP  {} cut {} in {}: {}",
+                                        f.quest,
+                                        f.cut,
+                                        f.step,
+                                        f.problems.join("; ")
+                                    );
+                                }
+                            }
+                            Err(e) => println!("  DROP  {}: sweep failed: {e}", rec.code),
+                        }
+                    }
+                }
             }
             Err(e) => {
                 failed += 1;
@@ -132,6 +161,44 @@ fn main() -> anyhow::Result<()> {
         "\n{passed} passed, {failed} failed, {} total",
         passed + failed
     );
+    if args.disconnect {
+        println!("{disconnect_findings} disconnect finding(s) in the walkthroughs\n");
+        let rows = walkthrough::quest_rows(&script_root);
+        let mut scanned = 0usize;
+        let mut found = 0usize;
+        for rel in walkthrough::quest_files(&script_root) {
+            if let Some(filter) = &args.filter
+                && !rel.contains(filter.as_str())
+            {
+                continue;
+            }
+            let stem = rel.rsplit('/').next().unwrap_or(&rel).trim_end_matches(".lua");
+            let Some((quest_id, _, level)) = rows
+                .iter()
+                .find(|(_, class, _)| class.eq_ignore_ascii_case(stem))
+            else {
+                println!("  SKIP  {rel}: not in gamedata_quests");
+                continue;
+            };
+            scanned += 1;
+            match disconnect::explore(&script_root, &rel, *quest_id, *level) {
+                Ok(findings) => {
+                    for f in findings {
+                        found += 1;
+                        println!(
+                            "  SCAN  {} cut {} in {}: {}",
+                            f.quest,
+                            f.cut,
+                            f.step,
+                            f.problems.join("; ")
+                        );
+                    }
+                }
+                Err(e) => println!("  SCAN  {rel}: explore failed: {e}"),
+            }
+        }
+        println!("{found} disconnect finding(s) over {scanned} quest script(s)");
+    }
     if failed > 0 {
         std::process::exit(1);
     }
