@@ -3655,3 +3655,140 @@ async fn blm_freeze_flare_burst() {
         "burst low-HP ratio x{r:.2}, want about x1.375"
     );
 }
+
+/// Dragoon Jump and Elusive Jump: "Evades physical attacks" (client text)
+/// while the dragoon is in the air. Physical attacks miss, magic lands,
+/// a hit after landing can land, and the monster move named "jump" gives
+/// no evasion.
+#[tokio::test]
+async fn drg_jump_evades_physical_attacks_in_the_air() {
+    let env = env().await;
+    let now = crate::runtime::clock::server_now_ms;
+    let air = |sc: &Scene, id: u32| {
+        let reg = sc.registry.clone();
+        async move {
+            let h = reg.get(id).await.unwrap();
+            h.character.read().await.jump_air_until_ms
+        }
+    };
+    async fn set_air(sc: &Scene, until: u64) {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        h.character.write().await.jump_air_until_ms = until;
+    }
+    async fn full(sc: &Scene, id: u32) {
+        let h = sc.registry.get(id).await.unwrap();
+        let mut c = h.character.write().await;
+        c.chara.hp = c.chara.max_hp;
+    }
+    async fn enemy_uses(sc: &Scene, env: &Env, cmd: &BattleCommand) -> i32 {
+        full(sc, PLAYER).await;
+        let before = hp(&sc.registry, PLAYER).await;
+        crate::runtime::dispatcher::test_resolve(
+            &sc.registry,
+            &sc.processor.world,
+            Some(&env.lua),
+            Some(&env.db),
+            super::battle_audit_tests::ZONE,
+            ENEMY,
+            PLAYER,
+            &cmd.to_battle_command(),
+        )
+        .await;
+        before - hp(&sc.registry, PLAYER).await
+    }
+    async fn enemy_swings(sc: &Scene, env: &Env) -> i32 {
+        full(sc, PLAYER).await;
+        let before = hp(&sc.registry, PLAYER).await;
+        crate::runtime::dispatcher::test_auto_attack(
+            &sc.registry,
+            &sc.processor.world,
+            Some(&env.lua),
+            Some(&env.db),
+            super::battle_audit_tests::ZONE,
+            ENEMY,
+            PLAYER,
+        )
+        .await;
+        before - hp(&sc.registry, PLAYER).await
+    }
+
+    // Jump 2.1 s (timed in the client), Elusive Jump 1.5 s.
+    for (id, air_ms) in [(27266u16, 2100u64), (27267, 1500)] {
+        let jump = env.catalog.get(&id).expect("jump").clone();
+        let mut sc = real_scene(&env, &jump, recipient(&jump)).await;
+        {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.class = 8;
+            c.chara.current_job = 19;
+        }
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.mods.set(Modifier::RawHitRate, 100.0);
+            c.chara.mods.set(Modifier::RawCritRate, -100.0);
+        }
+        let before = now();
+        let o = press(&mut sc, &jump).await;
+        assert!(o.errors.is_empty(), "{} refused: {:?}", jump.name, o.errors);
+        let until = air(&sc, PLAYER).await;
+        assert!(
+            until >= before + air_ms && until <= now() + air_ms,
+            "{}: in the air until {until}, pressed at {before}",
+            jump.name
+        );
+
+        // Held in the air for the checks, so a slow run can't land early.
+        set_air(&sc, now() + 60_000).await;
+        for _ in 0..10 {
+            assert_eq!(
+                enemy_swings(&sc, &env).await,
+                0,
+                "swing hit a dragoon in the air"
+            );
+        }
+        let thrust = env.catalog.get(&27269).expect("true_thrust").clone();
+        for _ in 0..5 {
+            assert_eq!(
+                enemy_uses(&sc, &env, &thrust).await,
+                0,
+                "physical weaponskill hit a dragoon in the air"
+            );
+        }
+        let fire = env.catalog.get(&27310).expect("fire").clone();
+        let mut magic = 0;
+        for _ in 0..5 {
+            magic += enemy_uses(&sc, &env, &fire).await;
+        }
+        assert!(magic > 0, "magic never hit a dragoon in the air");
+
+        // Landed: swings land again.
+        set_air(&sc, now().saturating_sub(1)).await;
+        let mut landed = 0;
+        for _ in 0..10 {
+            landed += enemy_swings(&sc, &env).await;
+        }
+        assert!(landed > 0, "no swing hit the dragoon after landing");
+    }
+
+    // The monster move also named "jump" gives the monster no evasion.
+    let monster_jump = env.catalog.get(&23493).expect("monster jump").clone();
+    assert_eq!(monster_jump.name, "jump");
+    let sc = real_scene(&env, &monster_jump, recipient(&monster_jump)).await;
+    crate::runtime::dispatcher::test_resolve(
+        &sc.registry,
+        &sc.processor.world,
+        Some(&env.lua),
+        Some(&env.db),
+        super::battle_audit_tests::ZONE,
+        ENEMY,
+        PLAYER,
+        &monster_jump.to_battle_command(),
+    )
+    .await;
+    assert_eq!(
+        air(&sc, ENEMY).await,
+        0,
+        "the monster's jump gave it air time"
+    );
+}
