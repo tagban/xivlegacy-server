@@ -6035,10 +6035,6 @@ pub(crate) fn bag_has_room(
     place(&mut stacks, catalog_id, quality, qty, max_stack)
 }
 
-/// This package's slots as they are now: the bag the resume read fresh
-/// (#678) when there is one, else the package's own copy. A script that
-/// keeps a package across a scene would otherwise count the bag as it was
-/// before the scene, so a stack it removed then still fills its slot.
 /// Whether `pkg`'s slots are unknown: the read failed and no fresh bag was
 /// read since (a resumed event re-reads it).
 fn slots_unknown(lua: &mlua::Lua, pkg: &LuaItemPackage) -> bool {
@@ -6048,6 +6044,10 @@ fn slots_unknown(lua: &mlua::Lua, pkg: &LuaItemPackage) -> bool {
             .is_some_and(|b| b.0.contains_key(&pkg.owner_actor_id))
 }
 
+/// This package's slots as they are now: the bag the resume read fresh
+/// (#678) when there is one, else the package's own copy. A script that
+/// keeps a package across a scene would otherwise count the bag as it was
+/// before the scene, so a stack it removed then still fills its slot.
 fn current_slots(lua: &mlua::Lua, pkg: &LuaItemPackage) -> Vec<(u16, u32, i32, u8)> {
     lua.app_data_ref::<FreshBags>()
         .and_then(|b| {
