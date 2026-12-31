@@ -1,0 +1,768 @@
+//! Player bazaars (#914, stage 1: gil-price listings): the client-facing
+//! side. The rules and the transaction are in [`crate::bazaar_plan`] and
+//! `Database::bazaar_*`.
+//!
+//! A listing is a row in the seller's bag 7 (`PKG_BAZAAR`, 10 slots) with
+//! a `server_items_dealing` row holding its kind and price. The client
+//! commands: `BazaarDealCommand` lists (or re-prices), `BazaarUndealCommand`
+//! takes down, `BazaarTradeCommand` buys, `BazaarCheckCommand` opens the
+//! browse window (`processChackBazaar`), which then asks for the seller's
+//! bag 7 itself (0x0131, answered by [`show`]).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+use crate::bazaar_plan::{
+    BazaarRefusal, BuyRequest, ListRequest, MODE_SET, MODE_SINGLE, MODE_UNIT,
+};
+use crate::data::InventoryItem;
+use crate::database::{BazaarDone, Database};
+use crate::inventory::{CAP_BAZAAR, PKG_BAZAAR, PKG_CURRENCY_CRYSTALS, PKG_NORMAL};
+use crate::runtime::actor_registry::ActorRegistry;
+use crate::runtime::quest_apply::{apply_send_game_message, apply_send_message};
+use crate::world_manager::WorldManager;
+
+/// "Your bazaar is either full or already contains that unique item."
+const MSG_BAZAAR_FULL: u32 = 25107;
+/// "Unable to complete transaction."
+const MSG_UNABLE: u32 = 25111;
+/// "You are unable to remove the item from your bazaar. You cannot hold
+/// any more items."
+const MSG_CANT_TAKE_DOWN: u32 = 25112;
+/// Not enough gil (Meteor's BazaarTradeCommand).
+const MSG_NOT_ENOUGH_GIL: u32 = 40252;
+const LOG_SYSTEM: u8 = 0x20;
+/// The line every bazaar command gives while bazaars are off, and for the
+/// seek kinds (stage 2). The same text as `BAZAAR_NOT_AVAILABLE` in
+/// scripts/lua/global.lua.
+pub const NOT_YET: &str = "The bazaar isn't available yet.";
+
+/// Players whose bazaar has listings (the seller flag), kept as they log
+/// in, list, take down and sell.
+static SELLERS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
+
+/// Per viewer: the seller whose bazaar they were last sent, and each
+/// listing's (kind, price) as sent. A buy is checked against what the
+/// buyer was shown: the client's buy names the price but not the kind.
+type Seen = HashMap<u32, (u32, HashMap<u64, (u8, u32)>)>;
+static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
+
+pub fn set_selling(player: u32, on: bool) {
+    let mut g = SELLERS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = g.get_or_insert_with(HashSet::new);
+    if on {
+        set.insert(player);
+    } else {
+        set.remove(&player);
+    }
+}
+
+pub fn is_selling(player: u32) -> bool {
+    SELLERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|s| s.contains(&player))
+}
+
+fn remember_seen(viewer: u32, seller: u32, rows: &[InventoryItem]) {
+    let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashMap::new).insert(
+        viewer,
+        (
+            seller,
+            rows.iter()
+                .map(|r| (r.unique_id, (r.tag.bazaar_mode, r.tag.bazaar_price)))
+                .collect(),
+        ),
+    );
+}
+
+/// The (kind, price) `viewer` was last shown for `server_item_id` in
+/// `seller`'s bazaar.
+fn seen(viewer: u32, seller: u32, server_item_id: u64) -> Option<(u8, u32)> {
+    let g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let (s, rows) = g.as_ref()?.get(&viewer)?;
+    if *s != seller {
+        return None;
+    }
+    rows.get(&server_item_id).copied()
+}
+
+/// The seller flag property (`charaWork.eventTemp.bazaarRetail`, as
+/// Meteor's `CheckBazaarFlags`): the money-bag mark on the nameplate.
+/// None while bazaars are switched off.
+pub fn flag_packets(seller: u32, on: bool) -> Vec<common::subpacket::SubPacket> {
+    if !crate::gameplay::current().player_bazaar {
+        return Vec::new();
+    }
+    let mut b =
+        crate::packets::send::actor::ActorPropertyPacketBuilder::new(seller, "charaWork/bazaar");
+    b.add_byte("charaWork.eventTemp.bazaarRetail", u8::from(on));
+    b.done()
+}
+
+/// How far apart a buyer and a seller can be to browse and buy, in
+/// yalms (3D). Our choice: no 1.0 source gives one. It is well inside the
+/// distance at which players are spawned for each other
+/// ([`crate::zone::area::BROADCAST_RADIUS`]), so a seller in range is
+/// always an actor the buyer's client has.
+pub const BAZAAR_RANGE: f32 = 15.0;
+const _: () = assert!(BAZAAR_RANGE <= crate::zone::area::BROADCAST_RADIUS);
+
+/// Why a seller's bazaar can't be browsed or bought from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unavailable {
+    Offline,
+    /// Another zone, private area or copy.
+    Apart,
+    TooFar,
+    Yourself,
+}
+
+/// The rules for browsing and buying: the seller online, in the viewer's
+/// zone, private area and copy, and within [`BAZAAR_RANGE`]. A seller busy
+/// in a menu or a cutscene is not refused.
+pub(crate) fn browse_ok(
+    viewer: &crate::runtime::trade_apply::Spot,
+    seller: &crate::runtime::trade_apply::Spot,
+) -> Result<(), Unavailable> {
+    if viewer.actor == seller.actor {
+        return Err(Unavailable::Yourself);
+    }
+    if !seller.online || !viewer.online {
+        return Err(Unavailable::Offline);
+    }
+    if viewer.zone != seller.zone
+        || viewer.area != seller.area
+        || viewer.instance != seller.instance
+    {
+        return Err(Unavailable::Apart);
+    }
+    let (a, b) = (viewer.pos, seller.pos);
+    let d = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt();
+    if d > BAZAAR_RANGE {
+        return Err(Unavailable::TooFar);
+    }
+    Ok(())
+}
+
+async fn reachable(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    viewer: u32,
+    seller: u32,
+) -> Result<(), Unavailable> {
+    use crate::runtime::trade_apply::spot;
+    let v = spot(registry, world, None, viewer).await;
+    let s = spot(registry, world, None, seller).await;
+    browse_ok(&v, &s)
+}
+
+/// Whether `seller` is still spawned in `viewer`'s client.
+async fn spawned_for(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    viewer: u32,
+    seller: u32,
+) -> bool {
+    let Some(h) = registry.get(viewer).await else {
+        return false;
+    };
+    world
+        .session(h.session_id)
+        .await
+        .is_some_and(|s| s.known_players.contains(&seller))
+}
+
+/// `BazaarCheckCommand`, before its script opens the browse window: the
+/// target must be a seller who can be browsed now. If not, 25111 and no
+/// window, so the client never waits on listings that won't come.
+/// Returns whether the script should go on.
+pub async fn check(registry: &ActorRegistry, world: &WorldManager, viewer: u32) -> bool {
+    if !crate::gameplay::current().player_bazaar {
+        // The script gives the "not yet" line.
+        return true;
+    }
+    let target = match registry.get(viewer).await {
+        Some(h) => h.character.read().await.chara.current_target,
+        None => return false,
+    };
+    match reachable(registry, world, viewer, target).await {
+        Ok(()) => true,
+        Err(why) => {
+            tracing::info!(viewer, target, ?why, "bazaar: browse refused");
+            tell(registry, world, viewer, MSG_UNABLE).await;
+            false
+        }
+    }
+}
+
+/// Send `seller`'s bazaar (bag 7) to `viewer`'s client, as the seller's
+/// package, so the client's bazaar window has the listings to draw
+/// (the answer to 0x0131). A seller who can't be browsed now (offline,
+/// elsewhere, out of range), or whose listings can't be read, is sent as
+/// an empty bazaar, which ends the window's "Loading...": but only while
+/// the seller is still spawned in the viewer's client, never as a package
+/// for an actor the client doesn't have.
+pub async fn show(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    viewer: u32,
+    seller: u32,
+) {
+    use crate::packets::send::actor_inventory as inv;
+    if !crate::gameplay::current().player_bazaar {
+        return;
+    }
+    let rows: Vec<InventoryItem> = match reachable(registry, world, viewer, seller).await {
+        Ok(()) => match db.get_item_package(seller, u32::from(PKG_BAZAAR)).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(viewer, seller, error = %e, "bazaar: couldn't read the listings");
+                Vec::new()
+            }
+        },
+        Err(why) => {
+            tracing::info!(
+                viewer,
+                seller,
+                ?why,
+                "bazaar: seller can't be browsed; sent empty"
+            );
+            Vec::new()
+        }
+    };
+    remember_seen(viewer, seller, &rows);
+    if !spawned_for(registry, world, viewer, seller).await {
+        tracing::info!(
+            viewer,
+            seller,
+            "bazaar: seller not spawned for the viewer; nothing sent"
+        );
+        return;
+    }
+    let mut subs = vec![
+        inv::build_inventory_begin_change(seller, true),
+        inv::build_inventory_set_begin(seller, CAP_BAZAAR, PKG_BAZAAR),
+    ];
+    subs.extend(
+        rows.iter()
+            .map(|r| inv::build_inventory_list_x01(seller, r)),
+    );
+    // The viewer's window keeps rows it was sent before: after a sale or a
+    // take-down the list is shorter, so clear every slot past it.
+    for slot in rows.len()..usize::from(CAP_BAZAAR) {
+        subs.push(inv::build_inventory_remove_x01(seller, slot as u16));
+    }
+    subs.push(inv::build_inventory_set_end(seller));
+    subs.push(inv::build_inventory_end_change(seller));
+    tracing::info!(
+        viewer,
+        seller,
+        listings = rows.len(),
+        "bazaar: listings sent"
+    );
+    send_to(registry, world, viewer, subs).await;
+}
+
+/// Re-read whether `seller` has listings, and send the flag to them and
+/// everyone near when it changed.
+async fn update_flag(registry: &ActorRegistry, world: &WorldManager, db: &Database, seller: u32) {
+    if !crate::gameplay::current().player_bazaar {
+        return;
+    }
+    let on = match db.bazaar_is_selling(seller).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(seller, error = %e, "bazaar: couldn't read the listings for the flag");
+            return;
+        }
+    };
+    if on == is_selling(seller) {
+        return;
+    }
+    set_selling(seller, on);
+    for sub in flag_packets(seller, on) {
+        let bytes = sub.to_bytes();
+        crate::runtime::dispatcher::send_to_self_if_player(registry, world, seller, bytes.clone())
+            .await;
+        crate::runtime::dispatcher::broadcast_to_neighbours(world, registry, seller, bytes).await;
+    }
+    tracing::info!(seller, on, "bazaar: flag sent");
+}
+
+/// What `BazaarDealCommand` passed, unchecked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DealArgs {
+    pub server_item_id: Option<i64>,
+    pub item_package: Option<i64>,
+    pub slot: Option<i64>,
+    pub mode: Option<i64>,
+    pub quantity: Option<i64>,
+    pub price: Option<i64>,
+}
+
+/// What `BazaarTradeCommand` passed, unchecked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BuyArgs {
+    pub seller: Option<i64>,
+    pub server_item_id: Option<i64>,
+    pub slot: Option<i64>,
+    pub price: Option<i64>,
+    pub quantity: Option<i64>,
+}
+
+/// The list request from the client's values, or None for anything that
+/// isn't a stage 1 gil listing from the bag or the bazaar.
+pub fn list_request(a: &DealArgs) -> Option<ListRequest> {
+    let mode = u8::try_from(a.mode?).ok()?;
+    if !matches!(mode, MODE_SINGLE | MODE_UNIT | MODE_SET) {
+        return None;
+    }
+    let pkg = a.item_package?;
+    if pkg != i64::from(PKG_NORMAL) && pkg != i64::from(PKG_BAZAAR) {
+        return None;
+    }
+    Some(ListRequest {
+        server_item_id: u64::try_from(a.server_item_id?).ok()?,
+        slot: u16::try_from(a.slot?).ok()?,
+        mode,
+        quantity: i32::try_from(a.quantity?).ok()?,
+        price: a.price?,
+    })
+}
+
+/// List, or re-price a listing.
+pub async fn deal(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    player: u32,
+    a: DealArgs,
+) {
+    if !crate::gameplay::current().player_bazaar {
+        say(registry, world, player, NOT_YET).await;
+        return;
+    }
+    let Some(req) = list_request(&a) else {
+        // A seek kind (20/30/40) or something else: not in stage 1.
+        tracing::info!(player, ?a, "bazaar: listing kind not supported yet");
+        say(registry, world, player, NOT_YET).await;
+        return;
+    };
+    match db.bazaar_list(player, req).await {
+        Ok(Ok(done)) => {
+            tracing::info!(player, ?req, "bazaar: listed");
+            resend(registry, world, db, &done, true, false).await;
+            update_flag(registry, world, db, player).await;
+        }
+        Ok(Err(why)) => {
+            tracing::info!(player, ?req, ?why, "bazaar: listing refused");
+            let text = match why {
+                BazaarRefusal::BazaarFull => MSG_BAZAAR_FULL,
+                BazaarRefusal::Equipped(classes) => {
+                    let line = crate::runtime::quest_apply::equipped_by_message(&classes, "sold");
+                    say(registry, world, player, &line).await;
+                    return;
+                }
+                _ => MSG_UNABLE,
+            };
+            tell(registry, world, player, text).await;
+        }
+        Err(e) => {
+            tracing::error!(player, ?req, error = %e, "bazaar: listing failed");
+            tell(registry, world, player, MSG_UNABLE).await;
+            resend_owner(registry, world, db, player, true, false).await;
+        }
+    }
+}
+
+/// Take a listing down. Works while bazaars are off, so nothing stays
+/// stuck in bag 7.
+pub async fn undeal(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    player: u32,
+    server_item_id: Option<i64>,
+    slot: Option<i64>,
+) {
+    let (Some(sid), Some(slot)) = (
+        server_item_id.and_then(|v| u64::try_from(v).ok()),
+        slot.and_then(|v| u16::try_from(v).ok()),
+    ) else {
+        tell(registry, world, player, MSG_UNABLE).await;
+        return;
+    };
+    match db.bazaar_unlist(player, sid, slot).await {
+        Ok(Ok(done)) => {
+            tracing::info!(player, sid, "bazaar: taken down");
+            resend(registry, world, db, &done, true, false).await;
+            update_flag(registry, world, db, player).await;
+        }
+        Ok(Err(why)) => {
+            tracing::info!(player, sid, ?why, "bazaar: take-down refused");
+            let text = if why == BazaarRefusal::BagFull {
+                MSG_CANT_TAKE_DOWN
+            } else {
+                MSG_UNABLE
+            };
+            tell(registry, world, player, text).await;
+        }
+        Err(e) => {
+            tracing::error!(player, sid, error = %e, "bazaar: take-down failed");
+            tell(registry, world, player, MSG_UNABLE).await;
+            resend_owner(registry, world, db, player, true, false).await;
+        }
+    }
+}
+
+/// Buy from a bazaar: the listing by server item id, at the kind and price
+/// the buyer was shown and the quantity they picked.
+pub async fn buy(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    player: u32,
+    a: BuyArgs,
+) {
+    if !crate::gameplay::current().player_bazaar {
+        say(registry, world, player, NOT_YET).await;
+        return;
+    }
+    let parsed = (|| {
+        Some((
+            u32::try_from(a.seller?).ok()?,
+            u64::try_from(a.server_item_id?).ok()?,
+            u16::try_from(a.slot?).ok()?,
+            a.price?,
+            i32::try_from(a.quantity?).ok()?,
+        ))
+    })();
+    let Some((seller, sid, slot, price, quantity)) = parsed else {
+        tracing::info!(player, ?a, "bazaar: buy with missing values");
+        tell(registry, world, player, MSG_UNABLE).await;
+        return;
+    };
+    // The kind the buyer was shown; the price must be the one shown too.
+    let Some((mode, shown_price)) = seen(player, seller, sid) else {
+        tracing::info!(player, seller, sid, "bazaar: buy of a listing never shown");
+        tell(registry, world, player, MSG_UNABLE).await;
+        return;
+    };
+    if i64::from(shown_price) != price {
+        tracing::info!(
+            player,
+            seller,
+            sid,
+            price,
+            shown_price,
+            "bazaar: buy at another price"
+        );
+        tell(registry, world, player, MSG_UNABLE).await;
+        show(registry, world, db, player, seller).await;
+        return;
+    }
+    if let Err(why) = reachable(registry, world, player, seller).await {
+        tracing::info!(
+            player,
+            seller,
+            ?why,
+            "bazaar: buy from a seller who can't be browsed"
+        );
+        tell(registry, world, player, MSG_UNABLE).await;
+        show(registry, world, db, player, seller).await;
+        return;
+    }
+    let req = BuyRequest {
+        server_item_id: sid,
+        slot,
+        mode,
+        price,
+        quantity,
+    };
+    match db.bazaar_buy(player, seller, req).await {
+        Ok(Ok(done)) => {
+            if let Some(p) = &done.buy {
+                tracing::info!(
+                    buyer = player,
+                    seller,
+                    sid,
+                    item = p.item_id,
+                    quantity = p.quantity,
+                    total = p.total,
+                    tax = p.tax,
+                    "bazaar: sold"
+                );
+            }
+            resend(registry, world, db, &done, true, true).await;
+            show(registry, world, db, player, seller).await;
+            update_flag(registry, world, db, seller).await;
+        }
+        Ok(Err(why)) => {
+            tracing::info!(buyer = player, seller, ?req, ?why, "bazaar: buy refused");
+            let text = match why {
+                BazaarRefusal::NotEnoughGil => MSG_NOT_ENOUGH_GIL,
+                _ => MSG_UNABLE,
+            };
+            tell(registry, world, player, text).await;
+            show(registry, world, db, player, seller).await;
+        }
+        Err(e) => {
+            tracing::error!(buyer = player, seller, ?req, error = %e, "bazaar: buy failed");
+            tell(registry, world, player, MSG_UNABLE).await;
+            resend_owner(registry, world, db, player, true, true).await;
+            resend_owner(registry, world, db, seller, true, true).await;
+            show(registry, world, db, player, seller).await;
+        }
+    }
+}
+
+async fn online(registry: &ActorRegistry, id: u32) -> bool {
+    registry.get(id).await.is_some_and(|h| h.session_id != 0)
+}
+
+/// Send each touched player their packages again, every row, with the
+/// slots past the new ends cleared.
+async fn resend(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    done: &BazaarDone,
+    bazaar: bool,
+    currency: bool,
+) {
+    for &(owner, bag_len, bazaar_len) in &done.before {
+        send_packages(
+            registry,
+            world,
+            db,
+            owner,
+            bag_len,
+            bazaar.then_some(bazaar_len),
+            currency,
+        )
+        .await;
+    }
+}
+
+async fn resend_owner(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    owner: u32,
+    bazaar: bool,
+    currency: bool,
+) {
+    send_packages(
+        registry,
+        world,
+        db,
+        owner,
+        usize::from(crate::inventory::CAP_NORMAL),
+        bazaar.then_some(usize::from(CAP_BAZAAR)),
+        currency,
+    )
+    .await;
+}
+
+async fn send_packages(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    owner: u32,
+    bag_len: usize,
+    bazaar_len: Option<usize>,
+    currency: bool,
+) {
+    use crate::packets::send::actor_inventory as inv;
+    if !online(registry, owner).await {
+        return;
+    }
+    let mut wanted = vec![(PKG_NORMAL, bag_len)];
+    if let Some(n) = bazaar_len {
+        wanted.push((PKG_BAZAAR, n));
+    }
+    if currency {
+        wanted.push((PKG_CURRENCY_CRYSTALS, 0));
+    }
+    let mut subs = Vec::new();
+    for (pkg, old_len) in wanted {
+        let rows = match db.get_item_package(owner, u32::from(pkg)).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(owner, pkg, error = %e, "bazaar: couldn't re-read a package; not sent");
+                continue;
+            }
+        };
+        subs.push(inv::build_inventory_begin_change(owner, false));
+        subs.push(inv::build_inventory_set_begin(
+            owner,
+            crate::inventory::default_capacity(pkg),
+            pkg,
+        ));
+        subs.extend(rows.iter().map(|r| inv::build_inventory_list_x01(owner, r)));
+        for slot in rows.len()..old_len {
+            subs.push(inv::build_inventory_remove_x01(owner, slot as u16));
+        }
+        subs.push(inv::build_inventory_set_end(owner));
+        subs.push(inv::build_inventory_end_change(owner));
+    }
+    send_to(registry, world, owner, subs).await;
+}
+
+async fn tell(registry: &ActorRegistry, world: &WorldManager, to: u32, text: u32) {
+    apply_send_game_message(
+        to,
+        crate::packets::send::WORLD_MASTER_ACTOR_ID,
+        text,
+        LOG_SYSTEM,
+        &[],
+        registry,
+        world,
+    )
+    .await;
+}
+
+async fn say(registry: &ActorRegistry, world: &WorldManager, to: u32, text: &str) {
+    apply_send_message(to, LOG_SYSTEM, "", text, registry, world).await;
+}
+
+/// Send subpackets to `to`'s client, target-stamped.
+async fn send_to(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    to: u32,
+    subs: Vec<common::subpacket::SubPacket>,
+) {
+    let Some(h) = registry.get(to).await else {
+        return;
+    };
+    if h.session_id == 0 {
+        return;
+    }
+    let Some(client) = world.client(h.session_id).await else {
+        return;
+    };
+    for mut sub in subs {
+        sub.set_target_id(h.session_id);
+        client.send_bytes(sub.to_bytes()).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(actor: u32, x: f32) -> crate::runtime::trade_apply::Spot {
+        crate::runtime::trade_apply::Spot {
+            actor,
+            online: true,
+            zone: 230,
+            area: None,
+            instance: 0,
+            pos: (x, 0.0, 0.0),
+            dead: false,
+            event_owner: 0,
+        }
+    }
+
+    /// Browse and buy only from a seller online, in the same zone, private
+    /// area and copy, and within range; a seller in a menu is fine.
+    #[test]
+    fn a_seller_is_browsed_only_together_and_in_range() {
+        let me = at(1, 0.0);
+        assert_eq!(browse_ok(&me, &at(2, BAZAAR_RANGE)), Ok(()));
+        let busy = crate::runtime::trade_apply::Spot {
+            event_owner: 0xA0F0_0001,
+            ..at(2, 1.0)
+        };
+        assert_eq!(browse_ok(&me, &busy), Ok(()));
+        assert_eq!(
+            browse_ok(&me, &at(2, BAZAAR_RANGE + 0.5)),
+            Err(Unavailable::TooFar)
+        );
+        let offline = crate::runtime::trade_apply::Spot {
+            online: false,
+            ..at(2, 1.0)
+        };
+        assert_eq!(browse_ok(&me, &offline), Err(Unavailable::Offline));
+        for apart in [
+            crate::runtime::trade_apply::Spot {
+                zone: 133,
+                ..at(2, 1.0)
+            },
+            crate::runtime::trade_apply::Spot {
+                area: Some(("PrivateAreaMasterPast".into(), 1)),
+                ..at(2, 1.0)
+            },
+            crate::runtime::trade_apply::Spot {
+                instance: 4,
+                ..at(2, 1.0)
+            },
+        ] {
+            assert_eq!(browse_ok(&me, &apart), Err(Unavailable::Apart));
+        }
+        assert_eq!(browse_ok(&me, &at(1, 0.0)), Err(Unavailable::Yourself));
+    }
+
+    fn deal(mode: i64, pkg: i64) -> DealArgs {
+        DealArgs {
+            server_item_id: Some(284),
+            item_package: Some(pkg),
+            slot: Some(7),
+            mode: Some(mode),
+            quantity: Some(1),
+            price: Some(1234),
+        }
+    }
+
+    #[test]
+    fn only_gil_listings_from_the_bag_or_bazaar_are_stage_one() {
+        assert!(list_request(&deal(11, 0)).is_some());
+        assert!(list_request(&deal(12, 0)).is_some());
+        assert!(list_request(&deal(13, 7)).is_some());
+        // seek kinds
+        for m in [20, 30, 40, 0, 255, -1] {
+            assert!(list_request(&deal(m, 0)).is_none(), "{m}");
+        }
+        // other packages: key items, currency, loot...
+        for p in [99, 100, 4, 5, -1] {
+            assert!(list_request(&deal(11, p)).is_none(), "{p}");
+        }
+        let mut nil = deal(11, 0);
+        nil.server_item_id = None;
+        assert!(list_request(&nil).is_none());
+        nil = deal(11, 0);
+        nil.server_item_id = Some(-3);
+        assert!(list_request(&nil).is_none());
+    }
+
+    #[test]
+    fn a_buy_uses_the_kind_and_price_last_shown_to_that_buyer() {
+        let mut row = InventoryItem {
+            unique_id: 486,
+            ..Default::default()
+        };
+        row.tag.bazaar_mode = MODE_SET;
+        row.tag.bazaar_price = 300;
+        remember_seen(9_001, 2, std::slice::from_ref(&row));
+        assert_eq!(seen(9_001, 2, 486), Some((MODE_SET, 300)));
+        assert_eq!(seen(9_001, 3, 486), None, "another seller");
+        assert_eq!(seen(9_002, 2, 486), None, "another viewer");
+        // a later look replaces it
+        row.tag.bazaar_mode = MODE_UNIT;
+        remember_seen(9_001, 2, &[row]);
+        assert_eq!(seen(9_001, 2, 486), Some((MODE_UNIT, 300)));
+    }
+
+    #[test]
+    fn the_seller_set_follows_set_selling() {
+        set_selling(9_101, true);
+        assert!(is_selling(9_101));
+        set_selling(9_101, false);
+        assert!(!is_selling(9_101));
+    }
+}

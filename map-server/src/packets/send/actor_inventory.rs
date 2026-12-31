@@ -603,6 +603,10 @@ fn wire_tag(item: &InventoryItem) -> Option<crate::data::ItemTag> {
 
 /// TAG_EXCLUSIVE, the client's "Untradable" mark.
 const TAG_EXCLUSIVE: u8 = 0x03;
+/// Meteor's TAG_DEALING: the item is up for sale in a bazaar.
+const TAG_DEALING: u8 = 0xC9;
+/// Meteor's DEALINGMODE_PRICED.
+const DEALINGMODE_PRICED: u8 = 2;
 
 fn encode_item(item: &InventoryItem) -> Vec<u8> {
     let mut out = vec![0u8; 0x70];
@@ -621,10 +625,16 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     // landing at offset 0x20.)
     // A trade offer carries its quantity in dealingAttached3 (Meteor's
     // `SetTradeQuantity`); everything else is zero (#914).
+    // A bazaar listing goes out as Meteor's `SetSelling`: dealing mode 2
+    // (priced), the price in dealingAttached2, tag 0xC9 with the bazaar
+    // kind as its value.
+    let listed = item.tag.bazaar_mode != 0;
     c.write_u8(0).unwrap(); // dealingVal
-    c.write_u8(0).unwrap(); // dealingMode
+    c.write_u8(if listed { DEALINGMODE_PRICED } else { 0 })
+        .unwrap(); // dealingMode
     c.write_u32::<LittleEndian>(0).unwrap(); // dealingAttached1
-    c.write_u32::<LittleEndian>(0).unwrap(); // dealingAttached2
+    c.write_u32::<LittleEndian>(if listed { item.tag.bazaar_price } else { 0 })
+        .unwrap(); // dealingAttached2
     c.write_i32::<LittleEndian>(item.tag.trade_quantity)
         .unwrap(); // dealingAttached3
     // tags[4] + tagValues[4] — 8 bytes total. NOTE: pmeteor's
@@ -640,7 +650,7 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     //   Untradable (#915).
     // tags[2..3] = 0 (reserved per pmeteor's only-tags[0]/[1]-set
     //   convention).
-    c.write_u8(0).unwrap(); // tags[0]
+    c.write_u8(if listed { TAG_DEALING } else { 0 }).unwrap(); // tags[0]
     let exclusive = if is_exclusive_item(item.item_id) {
         TAG_EXCLUSIVE
     } else {
@@ -649,8 +659,10 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     c.write_u8(exclusive).unwrap(); // tags[1]
     c.write_u8(0).unwrap(); // tags[2]
     c.write_u8(0).unwrap(); // tags[3]
-    for _ in 0..4 {
-        c.write_u8(0).unwrap(); // tagValues[0..3]
+    c.write_u8(if listed { item.tag.bazaar_mode } else { 0 })
+        .unwrap(); // tagValues[0]
+    for _ in 1..4 {
+        c.write_u8(0).unwrap(); // tagValues[1..3]
     }
     c.write_u8(item.quality).unwrap();
     // Meteor's `InventoryItem.ToPacketBytes`: a 0x01 flag and the 46-byte
@@ -765,6 +777,8 @@ mod tests {
                 materia_type: [0; 5],
                 materia_grade: [0; 5],
                 trade_quantity: 0,
+                bazaar_mode: 0,
+                bazaar_price: 0,
             },
             ..InventoryItem::default()
         };

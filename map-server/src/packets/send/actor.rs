@@ -882,11 +882,14 @@ pub fn build_player_property_init(
 ) -> Vec<SubPacket> {
     let mut b = ActorPropertyPacketBuilder::new(actor_id, "/_init");
 
-    // Base charaWork state. Values match Project Meteor's Player ctor:
-    // `bazaarTax = 5` (byte, not 0), `potencial = 6.6f`. The default 0 we
-    // were sending for bazaarTax is what the client sees as "tax rate
-    // unknown"; bits of nameplate logic can read this.
-    b.add_byte("charaWork.eventSave.bazaarTax", 5);
+    // Base charaWork state. `bazaarTax` is the seller's tax percent the
+    // bazaar edit window shows (`floor(gil * tax / 100)`); it comes from
+    // `[economy] bazaar_tax_percent` so the window and the server's sale
+    // always agree (#914). `potencial = 6.6f` matches Project Meteor.
+    b.add_byte(
+        "charaWork.eventSave.bazaarTax",
+        crate::gameplay::current().bazaar_tax_percent,
+    );
     b.add_float("charaWork.battleSave.potencial", 6.6);
 
     // Nameplate-visibility flags. Project Meteor's Player ctor sets

@@ -665,8 +665,10 @@ pub struct PlayerSnapshot {
     pub unlocked_aetherytes: Vec<u32>,
     /// Trait ids the player has learned.
     pub traits: Vec<u16>,
-    /// (item_id, quantity) tuples in inventory.
+    /// (item_id, quantity) tuples in inventory (not the bazaar: #914).
     pub inventory: Vec<(u32, i32)>,
+    /// Catalog ids in the player's bazaar (bag 7): held for a Unique check.
+    pub listed: Vec<u32>,
     /// (package, slot, item_id, quantity, quality) per occupied bag slot.
     /// Filled from the DB only where a script needs it (quest hooks,
     /// CraftCommand, NPC events) so `package:GetItemAtSlot(slot)` can
@@ -859,6 +861,7 @@ impl From<&crate::actor::Player> for PlayerSnapshot {
             unlocked_aetherytes,
             traits,
             inventory,
+            listed: Vec::new(),
             inventory_slots: Vec::new(),
             slots_unread: false,
             fishing_tackle: None,
@@ -900,6 +903,25 @@ impl PlayerSnapshot {
         self.is_sleeping = is_sleeping;
     }
 }
+
+/// `player:BazaarDeal(serverItemId, itemPackage, slot, mode, quantity,
+/// price)`, as the client sent them (#914).
+type BazaarDealLuaArgs = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+/// `player:BazaarBuy(seller, serverItemId, slot, price, quantity)`.
+type BazaarBuyLuaArgs = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
 
 #[derive(Debug, Clone)]
 /// The player's bag as the database has it when the client's reply resumes
@@ -2358,6 +2380,59 @@ impl UserData for LuaPlayer {
                 Ok(())
             },
         );
+        // Bazaars (#914): the client's values go to Rust unchecked; the
+        // runtime checks them under lock.
+        methods.add_method(
+            "BazaarDeal",
+            |_,
+             this,
+             (server_item_id, item_package, slot, mode, quantity, price): BazaarDealLuaArgs| {
+                push(
+                    &this.queue,
+                    LuaCommand::BazaarDeal {
+                        player_id: this.snapshot.actor_id,
+                        server_item_id,
+                        item_package,
+                        slot,
+                        mode,
+                        quantity,
+                        price,
+                    },
+                );
+                Ok(())
+            },
+        );
+        methods.add_method(
+            "BazaarUndeal",
+            |_, this, (server_item_id, slot): (Option<i64>, Option<i64>)| {
+                push(
+                    &this.queue,
+                    LuaCommand::BazaarUndeal {
+                        player_id: this.snapshot.actor_id,
+                        server_item_id,
+                        slot,
+                    },
+                );
+                Ok(())
+            },
+        );
+        methods.add_method(
+            "BazaarBuy",
+            |_, this, (seller, server_item_id, slot, price, quantity): BazaarBuyLuaArgs| {
+                push(
+                    &this.queue,
+                    LuaCommand::BazaarBuy {
+                        player_id: this.snapshot.actor_id,
+                        seller,
+                        server_item_id,
+                        slot,
+                        price,
+                        quantity,
+                    },
+                );
+                Ok(())
+            },
+        );
         methods.add_method("TradeClear", |_, this, trade_slot: Option<i64>| {
             push(
                 &this.queue,
@@ -3199,6 +3274,7 @@ impl UserData for LuaPlayer {
                     owner_actor_id: this.snapshot.actor_id,
                     package_code: pkg_code,
                     queue: this.queue.clone(),
+                    listed: this.snapshot.listed.clone(),
                     inventory_snapshot: inventory,
                     slot_snapshot: slots
                         .iter()
@@ -5814,6 +5890,7 @@ impl UserData for LuaRetainer {
                 // bazaar-side scripts safe until the live pipeline
                 // lands.
                 inventory_snapshot: Vec::new(),
+                listed: Vec::new(),
                 slot_snapshot: Vec::new(),
                 slots_unread: false,
                 is_retainer: true,
@@ -5902,6 +5979,9 @@ pub struct LuaItemPackage {
     /// `HasItem == false` (matches the conservative C# default of
     /// "missing item").
     pub inventory_snapshot: Vec<(u32, i32)>,
+    /// Catalog ids the owner has in their bazaar: held for a Unique check
+    /// (#914), not counted in `inventory_snapshot`.
+    pub listed: Vec<u32>,
     /// `(slot, item_id, quantity, quality)` for this package's occupied
     /// slots, when the owning snapshot carries slot data (see
     /// `PlayerSnapshot::inventory_slots`).
@@ -5941,8 +6021,12 @@ fn item_is_unique(lua: &mlua::Lua, catalog_id: u32) -> bool {
 
 /// Whether the player already has `catalog_id` anywhere: any package
 /// (bag, equipped gear, key items, currency) in the freshest totals, plus
-/// adds of it queued this turn, less removals queued this turn (#931).
+/// adds of it queued this turn, less removals queued this turn (#931); or
+/// up for sale in their bazaar (#914).
 fn already_holds(lua: &mlua::Lua, pkg: &LuaItemPackage, catalog_id: u32) -> bool {
+    if pkg.listed.contains(&catalog_id) {
+        return true;
+    }
     let held: i64 = lua
         .app_data_ref::<FreshBags>()
         .and_then(|b| {
@@ -6465,6 +6549,16 @@ impl UserData for LuaItemPackage {
                     return Err(mlua::Error::runtime(
                         "RemoveItemAtSlot isn't supported on a retainer's package",
                     ));
+                }
+                // A bazaar listing is taken down first (#914): discarding
+                // it from bag 7 would leave its price behind.
+                if this.package_code == crate::inventory::PKG_BAZAAR {
+                    tracing::info!(
+                        owner = this.owner_actor_id,
+                        slot,
+                        "RemoveItemAtSlot on a bazaar listing refused"
+                    );
+                    return Ok(());
                 }
                 push(
                     &this.queue,

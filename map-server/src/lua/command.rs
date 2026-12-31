@@ -932,6 +932,33 @@ pub enum LuaCommand {
         item_slot: Option<u16>,
         quantity: i32,
     },
+    /// List part or all of a bag row in `player`'s bazaar, or change a
+    /// listing's kind and price (crate::runtime::bazaar_apply::deal). The
+    /// values are the client's, unchecked (None where it sent nil).
+    BazaarDeal {
+        player_id: u32,
+        server_item_id: Option<i64>,
+        item_package: Option<i64>,
+        slot: Option<i64>,
+        mode: Option<i64>,
+        quantity: Option<i64>,
+        price: Option<i64>,
+    },
+    /// Take a listing down (crate::runtime::bazaar_apply::undeal).
+    BazaarUndeal {
+        player_id: u32,
+        server_item_id: Option<i64>,
+        slot: Option<i64>,
+    },
+    /// Buy from `seller`'s bazaar (crate::runtime::bazaar_apply::buy).
+    BazaarBuy {
+        player_id: u32,
+        seller: Option<i64>,
+        server_item_id: Option<i64>,
+        slot: Option<i64>,
+        price: Option<i64>,
+        quantity: Option<i64>,
+    },
     /// Clear one trade slot, or all with `None`.
     TradeClear {
         player_id: u32,
