@@ -24,8 +24,7 @@ const DUNGEONS: &[(&str, &str)] = &[
     ("dzemael", "enterDzemael"),
     ("aurum", "enterAurum"),
     ("cutters", "enterCutters"),
-    // The primal and raid battles, for testing their bosses: a "_hard" name
-    // first, so its prefix doesn't pick the plain battle.
+    // The primal and raid battles, for testing their bosses.
     ("embers_hard", "enterEmbersHard"),
     ("embers", "enterEmbers"),
     ("howling_hard", "enterHowlingHard"),
@@ -35,6 +34,23 @@ const DUNGEONS: &[(&str, &str)] = &[
     ("rivenroad_hard", "enterRivenroadHard"),
     ("rivenroad", "enterRivenroad"),
 ];
+
+/// The Lua function for a `!dungeon` name: the exact name, else the
+/// shortest name that starts with what was typed. So `rivenroad` is the
+/// normal copy, `rivenroad_hard` (or `rivenroad_h`) the hard one, and `riv`
+/// the normal one (#726).
+fn dungeon_function(arg: &str) -> Option<&'static str> {
+    DUNGEONS
+        .iter()
+        .find(|(n, _)| *n == arg)
+        .or_else(|| {
+            DUNGEONS
+                .iter()
+                .filter(|(n, _)| n.starts_with(arg))
+                .min_by_key(|(n, _)| n.len())
+        })
+        .map(|(_, f)| *f)
+}
 
 impl PacketProcessor {
     pub(super) async fn dungeon_command(
@@ -67,11 +83,8 @@ impl PacketProcessor {
         let function = if arg == "leave" {
             "leave"
         } else {
-            match DUNGEONS
-                .iter()
-                .find(|(n, _)| arg.starts_with(n) || n.starts_with(arg.as_str()))
-            {
-                Some((_, f)) => *f,
+            match dungeon_function(&arg) {
+                Some(f) => f,
                 None => return Some(Err(usage())),
             }
         };
@@ -148,5 +161,31 @@ impl PacketProcessor {
             if open { "opened" } else { "closed" },
             targets.join(", ")
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dungeon_function;
+
+    #[test]
+    fn a_plain_name_opens_the_normal_copy_not_the_hard_one() {
+        assert_eq!(dungeon_function("rivenroad"), Some("enterRivenroad"));
+        assert_eq!(dungeon_function("embers"), Some("enterEmbers"));
+        assert_eq!(dungeon_function("howling"), Some("enterHowling"));
+        assert_eq!(
+            dungeon_function("rivenroad_hard"),
+            Some("enterRivenroadHard")
+        );
+        assert_eq!(dungeon_function("embers_hard"), Some("enterEmbersHard"));
+        assert_eq!(dungeon_function("howling_hard"), Some("enterHowlingHard"));
+    }
+
+    #[test]
+    fn a_short_prefix_picks_the_shortest_match() {
+        assert_eq!(dungeon_function("riv"), Some("enterRivenroad"));
+        assert_eq!(dungeon_function("rivenroad_h"), Some("enterRivenroadHard"));
+        assert_eq!(dungeon_function("toto"), Some("enterTotorak"));
+        assert_eq!(dungeon_function("nowhere"), None);
     }
 }
