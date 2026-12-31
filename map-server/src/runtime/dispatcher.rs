@@ -784,6 +784,7 @@ async fn resolve_auto_attack(
     let hook_now_ms = (common::utils::unix_timestamp() as u64).saturating_mul(1000);
     let mut hook_outbox = crate::status::StatusOutbox::new();
     let mut hook_rows: Vec<crate::status::script::HookRow> = Vec::new();
+    let mut counters: Vec<(u32, CommandResult)> = Vec::new();
     let mut hook_queue = AttackerHookQueue::default();
 
     let mut rng = ThreadRng;
@@ -805,10 +806,21 @@ async fn resolve_auto_attack(
     let base = battle_utils::attack_calculate_base_damage(&atk_view_for_base, &mut rng);
     // Extra hits from statuses (Spinning Heel) grow the swing; the
     // weapon's own hit count is what the swing is balanced for.
-    let hit_mult = battle_utils::auto_attack_hit_multiplier(
+    let mut hit_mult = battle_utils::auto_attack_hit_multiplier(
         atk_mods.get(crate::actor::modifier::Modifier::HitCount),
         atk_status.get(crate::actor::modifier::Modifier::HitCount),
     );
+    // Spinning Heel: "Damage of auto-attacks is reduced" (client text), so
+    // each hit of the longer swing is lighter.
+    if attacker_handle
+        .character
+        .read()
+        .await
+        .status_effects
+        .has(STATUS_SPINNING_HEEL)
+    {
+        hit_mult *= SPINNING_HEEL_HIT_SHARE;
+    }
     let base = (f64::from(base) * hit_mult).round() as i32;
 
     let mut result = CommandResult::for_target(defender_actor_id, 0, 0);
@@ -922,6 +934,7 @@ async fn resolve_auto_attack(
 
         if let (Some(root), Some(atk)) = (&root, &attacker_side) {
             let (amount, enmity) = dmg_request.map_or((0, 0), |dr| (dr.amount, dr.enmity));
+            let rows_before = hook_rows.len();
             let (new_amount, new_enmity) = run_after_roll_hooks(
                 root,
                 atk,
@@ -936,6 +949,12 @@ async fn resolve_auto_attack(
                 lua,
                 hook_now_ms,
                 &mut hook_outbox,
+            );
+            take_counters(
+                &mut hook_rows,
+                rows_before,
+                defender_actor_id,
+                &mut counters,
             );
             if let Some(dr) = dmg_request.as_mut()
                 && (dr.amount, dr.enmity) != (new_amount, new_enmity)
@@ -1064,6 +1083,7 @@ async fn resolve_auto_attack(
         zone,
     )
     .await;
+    broadcast_counters(counters, registry, world, zone).await;
 
     // #28 S3.3 — HP/TP wire sync: the defender's nameplate/roster HP bar
     // and the attacker's TP gauge only move when a fresh
@@ -1402,6 +1422,31 @@ const STATUS_BLISSFUL_MIND: u32 = 223228;
 const STATUS_BERSERK2: u32 = 223207;
 /// Rampage (WAR): its stacks of Parry and attack speed live with the effect.
 const STATUS_RAMPAGE2: u32 = 223208;
+const STATUS_FISTS_OF_WIND: u32 = 223211;
+const STATUS_SPINNING_HEEL: u32 = 223245;
+/// Each auto-attack hit's share under Spinning Heel: fists 2 -> 3 hits at
+/// 0.8 each make the swing 1.2x. 0.8 is ours (unsourced).
+const SPINNING_HEEL_HIT_SHARE: f64 = 0.8;
+/// Hundred Fists and Spinning Heel: "Cannot be used simultaneously"
+/// (client text): using one ends the other.
+const MONK_STANCES: [u32; 2] = [223244, STATUS_SPINNING_HEEL];
+/// Fists of Wind's "bonus to ... weaponskill recast times" (client text):
+/// the share of the recast left. 0.9 is ours (unsourced).
+const FISTS_OF_WIND_RECAST: f64 = 0.9;
+
+/// The command's recast in seconds for a caster holding `held`.
+fn recast_seconds(command: &BattleCommand, held: &[u32]) -> u32 {
+    let s = command.max_recast_time_seconds;
+    if command.command_type == CommandType::WEAPON_SKILL && held.contains(&STATUS_FISTS_OF_WIND) {
+        (f64::from(s) * FISTS_OF_WIND_RECAST).round() as u32
+    } else {
+        s
+    }
+}
+/// Gallant Gauntlets (PLD AF hands).
+const GALLANT_GAUNTLETS: u32 = 8_071_401;
+/// War Drum's enmity on top of its damage (pmeteor `war_drum.lua`).
+const WAR_DRUM_EXTRA_ENMITY: i32 = 400;
 /// "You recover [amount] HP." (pmeteor `holy_succor.lua`).
 const HOLY_SUCCOR_RECOVER_TEXT: u16 = 33012;
 /// The Combo status (pmeteor `StatusEffectId.Combo`): up for 13 s while a
@@ -1885,6 +1930,9 @@ pub(crate) fn apply_combo_cast_time(
 /// songs on one target replace each other (pmeteor's song scripts take
 /// the caster's old song off the target before the new one lands).
 const BARD_SONGS: [u32; 4] = [223224, 223254, 223255, 223256];
+/// Battle Voice's song-doubling marker on the bard, and how long it lasts.
+const STATUS_BATTLE_VOICE: u32 = 223253;
+const BATTLE_VOICE_SONG_SECONDS: u32 = 30;
 
 /// Take `bard`'s other songs off `target` before `song` lands. Another
 /// bard's songs stay.
@@ -2415,6 +2463,11 @@ fn run_after_roll_hooks(
     )
 }
 
+/// Spirits Within's damage scale at `hpp` percent HP (see its use).
+fn spirits_within_scale(hpp: f64) -> f64 {
+    (hpp.clamp(0.0, 100.0) + 25.0) / 125.0
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn resolve_action(
     attacker_actor_id: u32,
@@ -2532,6 +2585,28 @@ async fn resolve_action(
         }
         comboed = c;
         &comboed
+    } else {
+        command
+    };
+    // Spirits Within: "Increased damage with greater current HP" (client
+    // text). pmeteor scales by current HP% + 25; here that is taken
+    // relative to full HP (x1.0 at full, x0.2 near 0: our normalisation),
+    // so the balance bands, run at full HP, stay where they are.
+    let within;
+    let command = if command.name == "spirits_within" {
+        let hpp = {
+            let a = attacker_handle.character.read().await;
+            f64::from(a.chara.hp.max(0)) / f64::from(a.chara.max_hp.max(1)) * 100.0
+        };
+        let mut c = command.clone();
+        let m = if c.damage_multiplier > 0.0 {
+            f64::from(c.damage_multiplier)
+        } else {
+            battle_utils::DEFAULT_PHYSICAL_SKILL_MULTIPLIER
+        };
+        c.damage_multiplier = (m * spirits_within_scale(hpp)) as f32;
+        within = c;
+        &within
     } else {
         command
     };
@@ -2688,6 +2763,7 @@ async fn resolve_action(
     let hook_now_ms = (common::utils::unix_timestamp() as u64).saturating_mul(1000);
     let mut hook_outbox = crate::status::StatusOutbox::new();
     let mut hook_rows: Vec<crate::status::script::HookRow> = Vec::new();
+    let mut counters: Vec<(u32, CommandResult)> = Vec::new();
     let mut hook_queue = AttackerHookQueue::default();
     let mut attacker_side = None;
     let hooked;
@@ -2868,6 +2944,15 @@ async fn resolve_action(
                 result.amount,
                 &atk_effects,
             );
+        }
+        // Gallant Gauntlets: "Increases HP recovered by Holy Succor"
+        // (the client's AF bonus text); +10% is pmeteor's number.
+        if command.name == "holy_succor"
+            && atk_equipped.get(&crate::actor::player::SLOT_HANDS) == Some(&GALLANT_GAUNTLETS)
+        {
+            result.amount = (f64::from(result.amount) * 1.10)
+                .round()
+                .min(f64::from(u16::MAX)) as u16;
         }
         result.enmity = result.amount;
 
@@ -3059,6 +3144,7 @@ async fn resolve_action(
             )
         {
             let (amount, enmity) = dmg_request.map_or((0, 0), |dr| (dr.amount, dr.enmity));
+            let rows_before = hook_rows.len();
             let (new_amount, new_enmity) = run_after_roll_hooks(
                 root,
                 atk,
@@ -3074,6 +3160,7 @@ async fn resolve_action(
                 hook_now_ms,
                 &mut hook_outbox,
             );
+            take_counters(&mut hook_rows, rows_before, target_id, &mut counters);
             if let Some(dr) = dmg_request.as_mut()
                 && (dr.amount, dr.enmity) != (new_amount, new_enmity)
             {
@@ -3147,14 +3234,21 @@ async fn resolve_action(
         if command.action_type == ActionType::Physical && target_id != attacker_actor_id {
             all_procs.extend(procs_for(result.hit_type, attacker_actor_id, target_id));
         }
-        // Steel Cyclone stuns only a target that is attacking you (the
-        // client's text; pmeteor checks `target.target == caster`).
-        let stun_ok = command.name != "steel_cyclone"
-            || d_write
-                .ai_container
-                .current_state()
-                .map(|s| s.target_actor_id)
-                == Some(attacker_actor_id);
+        // Steel Cyclone stuns only a target that is attacking you, and
+        // Shoulder Tackle only one that has no enmity toward you (the
+        // client's texts; pmeteor checks `target.target == caster` and
+        // `HasHateForTarget`). The hit's own enmity lands after this.
+        let stun_ok = match command.name.as_str() {
+            "steel_cyclone" => {
+                d_write
+                    .ai_container
+                    .current_state()
+                    .map(|s| s.target_actor_id)
+                    == Some(attacker_actor_id)
+            }
+            "shoulder_tackle" => !d_write.hate.has_hate_for(attacker_actor_id),
+            _ => true,
+        };
         if !is_status_row && command.status_id != 0 && stun_ok {
             hit.status_roll =
                 battle_utils::try_status(&atk_view, &def_view, &result, &skill, &mut rng);
@@ -3164,9 +3258,16 @@ async fn resolve_action(
             && dr.amount > 0
         {
             d_write.add_hp(-(dr.amount as i32));
+            // War Drum "generates massive enmity" (client text): pmeteor's
+            // +400 on each foe it hits.
+            let extra = if command.name == "war_drum" {
+                WAR_DRUM_EXTRA_ENMITY
+            } else {
+                0
+            };
             d_write
                 .hate
-                .update_hate(attacker_actor_id, dr.enmity as i32);
+                .update_hate(attacker_actor_id, dr.enmity as i32 + extra);
             wake_on_damage(&mut d_write, &mut wake_outbox);
             hit.damage = dr.amount;
             // #28 S3.3 — defender TP on damage taken, same formula as
@@ -3246,6 +3347,37 @@ async fn resolve_action(
                 hit.status_roll = false;
             }
         }
+    }
+
+    // Battle Voice: the bard's own marker that doubles the songs they sing
+    // while it lasts ("enhances effect of all songs sung while active",
+    // client text). pmeteor `battle_voice.lua` adds it in onSkillFinish,
+    // for 30 s; the songs' scripts read it when they start.
+    if command.name == "battle_voice" {
+        setup_added.push(crate::status::script::SetupAddedStatus {
+            status_id: STATUS_BATTLE_VOICE,
+            tier: 1,
+            magnitude: 0.0,
+            duration: BATTLE_VOICE_SONG_SECONDS,
+        });
+    }
+
+    if MONK_STANCES.contains(&command.status_id) {
+        let mut outbox = crate::status::StatusOutbox::new();
+        {
+            let mut a = attacker_handle.character.write().await;
+            for id in MONK_STANCES {
+                if id != command.status_id && a.status_effects.has(id) {
+                    a.status_effects.remove_status_effect(
+                        id,
+                        crate::status::DEFAULT_LOSS_TEXT_ID,
+                        true,
+                        &mut outbox,
+                    );
+                }
+            }
+        }
+        flush_wake_outbox(outbox, registry, world, lua, db).await;
     }
 
     // What the command's script put on the caster (Cover gives the
@@ -3528,7 +3660,8 @@ async fn resolve_action(
     let landed: u32 = hits.iter().map(|h| u32::from(h.damage)).sum();
     if attacker_handle.is_player() {
         let now_unix = common::utils::unix_timestamp() as u32;
-        let recast_end = now_unix.saturating_add(command.max_recast_time_seconds);
+        let recast_s = recast_seconds(command, &atk_status_ids);
+        let recast_end = now_unix.saturating_add(recast_s);
         let (class_id, slot0) = {
             let mut a = attacker_handle.character.write().await;
             let bonus = if combo.continues {
@@ -3591,7 +3724,7 @@ async fn resolve_action(
             for sub in tx::actor::build_hotbar_recast_update(
                 attacker_actor_id,
                 slot0,
-                command.max_recast_time_seconds as u16,
+                recast_s as u16,
                 recast_end,
             ) {
                 // Self-only; the helper stamps the session id (proxy rule).
@@ -3711,6 +3844,7 @@ async fn resolve_action(
         zone,
     )
     .await;
+    broadcast_counters(counters, registry, world, zone).await;
 
     // Knockback: push each target the hit knocked back, after the hit
     // shows (the server owns positions; a player's client is sent there).
@@ -3806,6 +3940,53 @@ pub(crate) fn self_destructs(command: &BattleCommand) -> bool {
 /// (`/Command/Game/AttackCommand`; byte-confirmed in
 /// `combat_skills.pcapng` record #3, cmd 0x5658).
 pub(crate) const AUTO_ATTACK_COMMAND_ID: u16 = 22104;
+
+/// Move the counter rows (`AddHitAction`: Vengeance, Shock Spikes,
+/// Stygian Spikes) a defender's hooks added since `from` out of the
+/// attacker's rows. Inside the attacker's packet the client names the
+/// attacker as the one countering ("The wild hog hits the wild hog", #937);
+/// they go out in their own packet from `owner` instead.
+fn take_counters(
+    rows: &mut Vec<crate::status::script::HookRow>,
+    from: usize,
+    owner: u32,
+    out: &mut Vec<(u32, CommandResult)>,
+) {
+    use crate::status::script::HookRowKind;
+    let mut i = from.min(rows.len());
+    while i < rows.len() {
+        if rows[i].kind == HookRowKind::Hit {
+            let row = rows.remove(i);
+            out.push((owner, row.to_result(owner)));
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Send each counter as its own result, with the status owner as actor.
+/// Animation and command 0, like the other rows that aren't an action of
+/// their own: a swing would play on the owner at every hit, over their own
+/// weapon skill or a Spikes caster's casting pose.
+async fn broadcast_counters(
+    counters: Vec<(u32, CommandResult)>,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    zone: &Arc<RwLock<Zone>>,
+) {
+    for (owner, row) in counters {
+        broadcast_results(
+            owner,
+            0,
+            0,
+            std::slice::from_ref(&row),
+            registry,
+            world,
+            zone,
+        )
+        .await;
+    }
+}
 
 async fn broadcast_results(
     source_actor_id: u32,

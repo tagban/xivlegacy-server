@@ -9,8 +9,9 @@ function onSkillStart(caster, target, skill)
     return 0;
 end;
 
---Chance to render target unable to use weaponskills (pacification)
-function onPositional(caster, target, skill)
+--Combo bonus (client text "Combo Action: Sucker Punch"): chance to render
+--the target unable to use weaponskills (pacification)
+function onCombo(caster, target, skill)
     skill.statusChance = 0.50;
 end;
 
