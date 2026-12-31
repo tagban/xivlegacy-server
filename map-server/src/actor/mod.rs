@@ -662,6 +662,9 @@ pub struct Character {
     /// What the player's gear added to their modifiers at the last
     /// recalc (the stat rebuild clears the mods themselves).
     pub gear_mods: Vec<(u32, f64)>,
+    /// Equip slot → catalog id of what the player wears, as of the last
+    /// gear stat pass (command scripts' `HasItemEquippedInSlot`).
+    pub equipped_by_slot: std::collections::HashMap<u16, u32>,
     /// What food and medicine added at the last recalc, taken off before
     /// the next one (EXP, Evasion and the like aren't zeroed by the rebuild).
     pub food_mods: Vec<(u32, f64)>,
@@ -737,6 +740,7 @@ impl Character {
             traits: Vec::new(),
             trait_mods: Vec::new(),
             gear_mods: Vec::new(),
+            equipped_by_slot: std::collections::HashMap::new(),
             food_mods: Vec::new(),
         }
     }

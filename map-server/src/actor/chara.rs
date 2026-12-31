@@ -540,6 +540,7 @@ impl Character {
         equipped_by_slot: &std::collections::HashMap<u16, u32>,
     ) {
         self.gear_mods.clear();
+        self.equipped_by_slot = equipped_by_slot.clone();
         for &catalog_id in equipped_by_slot.values() {
             let Some(item) = items.get(&catalog_id) else {
                 continue;

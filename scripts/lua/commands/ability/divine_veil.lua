@@ -12,7 +12,7 @@ end;
 function onSkillFinish(caster, target, skill, action, actionContainer)
     --8051401: Gallant Cuisses
     if caster.HasItemEquippedInSlot(8051401, 12) then
-        ability.statusTier = 2;
+        skill.statusTier = 2;
     end
 
     --DoAction handles rates, buffs, dealing damage

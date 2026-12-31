@@ -958,4 +958,57 @@ mod tests {
             assert!(JOB_FIRST_QUEST.iter().any(|(j, _)| j == job));
         }
     }
+
+    /// Every `HasItemEquippedInSlot(id, slot)` in the scripts names an
+    /// item that goes in that slot: Collusion asked for a body piece on
+    /// the hands and Regen for leg gear on the feet, so their bonuses
+    /// could never apply.
+    #[tokio::test]
+    async fn script_gear_checks_name_a_slot_the_item_fits() {
+        let db = crate::database::Database::open(common::test_db::fresh().await.unwrap())
+            .await
+            .unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
+        let mut seen = 0;
+        let mut wrong = Vec::new();
+        let mut dirs = vec![root];
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|x| x != "lua") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                for part in text.split("HasItemEquippedInSlot(").skip(1) {
+                    let args: Vec<&str> = part.split(')').next().unwrap().split(',').collect();
+                    let (Some(Ok(id)), Some(Ok(slot))) = (
+                        args.first().map(|a| a.trim().parse::<u32>()),
+                        args.get(1).map(|a| a.trim().parse::<u16>()),
+                    ) else {
+                        continue;
+                    };
+                    seen += 1;
+                    let fits = db
+                        .item_equip_point(id)
+                        .await
+                        .unwrap()
+                        .and_then(slot_for_point);
+                    let fits = fits == Some(slot)
+                        || (slot == SLOT_FINGER_LEFT && fits == Some(SLOT_FINGER_RIGHT));
+                    if !fits {
+                        wrong.push(format!("{}: item {id} in slot {slot}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(seen >= 10, "found only {seen} gear checks");
+        assert!(
+            wrong.is_empty(),
+            "gear checks on a slot the item can't go in: {wrong:#?}"
+        );
+    }
 }
