@@ -2,25 +2,30 @@
 
 BazaarUndealCommand Script
 
-Handles canceling bazaar items
+Takes a listing out of the player's bazaar and back into the bag (#914).
+Works while bazaars are switched off, so nothing stays stuck in bag 7.
 
+rewardItem: the listing's item reference {itemPackage = 7, slot, ...}.
+type9ItemIds: {item1 = server item id}.
+
+Lines the server uses (client text ids):
 25107 - Your bazaar is either full or already contains that unique item.
 25111 - Unable to complete transaction.
 25112 - You are unable to remove the item from your bazaar. You cannot hold any more items.
-25113 - Offered and sought items cannot be identical.
-25114 - Items in less than mint condition cannot be offered.
-25115 - Items in less than mint condition cannot be placed in your bazaar.
 
 --]]
 
 require ("global")
 
-function onEventStarted(player, actor, triggerName, rewardItem, seekItem, bazaarType, narg, bazaarActor, rewardAmount, seekAmount, narg, narg, type9ItemIds)
-	-- Not built yet (#914): tell the player and stop here.
-	do notYetAvailable(player, BAZAAR_NOT_AVAILABLE); return; end
-	
-	GetWorldManager():RemoveFromBazaar(player, player:GetItem(rewardItem));
-		
+function onEventStarted(player, actor, triggerName, rewardItem, seekItem, bazaarType, narg, bazaarActor, rewardAmount, seekAmount, narg2, narg3, type9ItemIds)
+	local serverItemId = nil;
+	local slot = nil;
+	if (type(type9ItemIds) == "table") then
+		serverItemId = type9ItemIds.item1;
+	end
+	if (type(rewardItem) == "table") then
+		slot = rewardItem.slot;
+	end
+	player:BazaarUndeal(serverItemId, slot);
 	player:EndEvent();
-	
 end

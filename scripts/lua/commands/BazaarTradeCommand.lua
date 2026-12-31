@@ -2,58 +2,37 @@
 
 BazaarTradeCommand Script
 
-Handles bazaar trade
+Buys from another player's bazaar (#914, stage 1: gil listings).
 
-All bazaar args have a Reward (The item the person who fufills the request gets) and a Seek (The item the player wants, either gil or an item).
+Args, as the client sends them:
+rewardItem: the listing's item reference {actorId = seller, itemPackage = 7, slot}.
+seekItemOrCost: the price the buyer was shown (unit price for kind 12).
+bazaarActorId: the seller's actor id.
+rewardAmount: how many the buyer picked.
+rewardItemId: the catalog id.
+type9ItemIds: {item1 = server item id}.
+
+Selling an item to a seek listing (seekItemOrCost an item reference) is
+stage 2: "not yet". The server checks the listing against what this buyer
+was shown, under lock (runtime/bazaar_apply.rs).
 
 --]]
-
---TODO REFACTOR
 
 require ("global")
 
 function onEventStarted(player, actor, triggerName, rewardItem, seekItemOrCost, seekAmount, arg1, bazaarActorId, rewardAmount, rewardItemId, nameIndex, arg2, type9ItemIds)
-	-- Not built yet (#914): tell the player and stop here.
-	do notYetAvailable(player, BAZAAR_NOT_AVAILABLE); return; end
-
-	local originalReward = nil;
-	local originalSeek = nil;
-	local bazaarActor = nil;
-	
-	--Get the bazaar actor
-	if (bazaarActorId ~= nil) then
-		bazaarActor = player:GetZone():FindActorInArea(bazaarActorId);		
-	end
-	
-	--Abort if no actor
-	if (bazaarActor == nil) then
-		player:SendGameMessage(player, worldMaster, 25111, 0x20);
-		player:EndEvent();
+	if (not BazaarEnabled() or type(seekItemOrCost) ~= "number") then
+		notYetAvailable(player, BAZAAR_NOT_AVAILABLE);
 		return;
 	end
-	
-	--If seekItem is a number, we are buying an item (ExecuteBazaarBuy)
-	if (type(seekItemOrCost) == "number") then
-		if (player:GetCurrentGil() >= seekItemOrCost) then
-			if (GetWorldManager():BazaarBuyOperation(bazaarActor, player, bazaarActor:GetItem(rewardItem), rewardAmount, seekItemOrCost)) then			
-			else
-				player:SendGameMessage(player, worldMaster, 25111, 0x20);
-			end
-		else
-			player:SendGameMessage(player, worldMaster, 40252, 0x20);
-		end	
-	else --Else we are fufilling a sought out item (ExecuteBazaarSell)
-		local rewardItem = bazaarActor:GetItem(rewardItem);
-		local seekItem = player:GetItem(seekItemOrCost);
-		if (rewardItem ~= nil and seekItem ~= nil) then
-			if (GetWorldManager():BazaarSellOperation(bazaarActor, player, rewardItem, rewardAmount, seekItem, seekAmount)) then			
-			else
-				player:SendGameMessage(player, worldMaster, 25111, 0x20);
-			end
-		else
-		end
+	local serverItemId = nil;
+	local slot = nil;
+	if (type(type9ItemIds) == "table") then
+		serverItemId = type9ItemIds.item1;
 	end
-	
+	if (type(rewardItem) == "table") then
+		slot = rewardItem.slot;
+	end
+	player:BazaarBuy(bazaarActorId, serverItemId, slot, seekItemOrCost, rewardAmount);
 	player:EndEvent();
-	
 end

@@ -31,6 +31,7 @@ pub mod actor_registry;
 pub mod anima;
 pub mod aurum_hazards;
 pub mod aurum_pools;
+pub mod bazaar_apply;
 pub mod bnpc_spawn;
 pub mod bonus_points;
 pub mod broadcast;

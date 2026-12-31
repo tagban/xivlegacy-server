@@ -395,6 +395,72 @@ pub async fn apply_runtime_lua_command(
                 .await;
             true
         }
+        LC::BazaarDeal {
+            player_id,
+            server_item_id,
+            item_package,
+            slot,
+            mode,
+            quantity,
+            price,
+        } => {
+            crate::runtime::bazaar_apply::deal(
+                registry,
+                world,
+                db,
+                player_id,
+                crate::runtime::bazaar_apply::DealArgs {
+                    server_item_id,
+                    item_package,
+                    slot,
+                    mode,
+                    quantity,
+                    price,
+                },
+            )
+            .await;
+            true
+        }
+        LC::BazaarUndeal {
+            player_id,
+            server_item_id,
+            slot,
+        } => {
+            crate::runtime::bazaar_apply::undeal(
+                registry,
+                world,
+                db,
+                player_id,
+                server_item_id,
+                slot,
+            )
+            .await;
+            true
+        }
+        LC::BazaarBuy {
+            player_id,
+            seller,
+            server_item_id,
+            slot,
+            price,
+            quantity,
+        } => {
+            crate::runtime::bazaar_apply::buy(
+                registry,
+                world,
+                db,
+                player_id,
+                crate::runtime::bazaar_apply::BuyArgs {
+                    seller,
+                    server_item_id,
+                    slot,
+                    price,
+                    quantity,
+                },
+            )
+            .await;
+            true
+        }
         LC::TradeInvite { player_id, target } => {
             crate::runtime::trade_apply::invite(registry, world, db, lua, player_id, &target).await;
             true
@@ -7223,6 +7289,11 @@ pub async fn apply_remove_item_at_slot(
             apply_send_message(actor_id, 0x20, "", &text, registry, w).await;
         }
     };
+    // A bazaar listing is taken down first (#914).
+    if item_package == crate::inventory::PKG_BAZAAR {
+        tracing::info!(actor_id, slot, "remove from a bazaar listing refused");
+        return 0;
+    }
     // One transaction reads, checks and writes (#946).
     let result = db
         .remove_items(

@@ -1336,6 +1336,17 @@ mod tests {
         );
     }
 
+    /// A bazaar listing (bag 7) can't be offered in a trade (#914): it is
+    /// taken down first.
+    #[test]
+    fn a_bazaar_listing_is_not_offered() {
+        let listed = vec![row(20, 3_020_001, 5, 7, 0)];
+        assert_eq!(
+            resolve_offer(ME, table(ME, 7, 0), 1, &listed),
+            Err(OfferProblem::NoSuchRow)
+        );
+    }
+
     #[test]
     fn another_players_item_table_is_refused() {
         let bag = vec![row(10, 4_020_001, 1, 0, 0)];

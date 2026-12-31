@@ -679,6 +679,10 @@ async fn dispatch_npc_event_started(
             snapshot.slots_unread = true;
         }
     }
+    snapshot.listed = db
+        .listed_item_ids(snapshot.actor_id)
+        .await
+        .unwrap_or_default();
     // Which item sits in which bag slot, for the shop sell windows: the
     // client returns the picked slot, and `package:GetItemAtSlot` answers
     // from this (shop salesmen, the guild counters' shard trade-in).

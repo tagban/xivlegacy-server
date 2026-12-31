@@ -487,6 +487,11 @@ pub struct ItemTag {
     /// the item's third dealing field (Meteor's `SetTradeQuantity`). 0
     /// everywhere but the trade package (#914).
     pub trade_quantity: i32,
+    /// A bazaar listing (bag 7): the client's bazaar kind (11 single,
+    /// 12 sold one by one at a unit price, 13 sold as a set at a total
+    /// price) and that price. 0 when the item isn't listed.
+    pub bazaar_mode: u8,
+    pub bazaar_price: u32,
 }
 
 /// Mainhand/offhand weapon stats ported from `gamedata_items_weapon`.

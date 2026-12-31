@@ -69,6 +69,12 @@ gil_drop_percent = 100
 # Players trading items and gil with each other. Retail true; false refuses
 # every trade request ("Your trade request fails.").
 player_trade = true
+# Player bazaars: listing items for sale and buying from other players.
+# Retail true; false refuses listing and buying.
+player_bazaar = true
+# The seller's tax on each bazaar sale, percent of the total, rounded down.
+# 5 is Project Meteor's rate (no 1.0 source gives one). 0-100.
+bazaar_tax_percent = 5
 
 [drops]
 # The chance of each monster item drop, percent; a chance never goes past

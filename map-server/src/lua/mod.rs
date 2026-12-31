@@ -1785,19 +1785,15 @@ mod tests {
         assert!(result.is_err());
     }
 
-    /// Until the bazaar exists (#914), every bazaar command says so and
-    /// ends the event, and does nothing else: no item or gil is touched.
-    /// (Trading works; its commands are tested in `runtime::trade_apply`.)
+    /// The bazaar commands (#914) pass the client's values to the server
+    /// unchanged, and end the event. Seek listings (stage 2) get the "not
+    /// yet" line and nothing else. (The server's checks are tested in
+    /// `bazaar_plan`, `database::bazaar` and `runtime::bazaar_apply`.)
     #[test]
-    fn bazaar_commands_say_not_yet_and_end() {
+    fn bazaar_commands_hand_the_client_values_to_the_server() {
         let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
         let engine = LuaEngine::new(root);
-        for (name, text) in [
-            ("BazaarCheckCommand", "The bazaar isn't available yet."),
-            ("BazaarDealCommand", "The bazaar isn't available yet."),
-            ("BazaarTradeCommand", "The bazaar isn't available yet."),
-            ("BazaarUndealCommand", "The bazaar isn't available yet."),
-        ] {
+        let run = |name: &str, args: &dyn Fn(&mlua::Lua) -> mlua::MultiValue| {
             let path = root.join(format!("commands/{name}.lua"));
             let (lua, queue) = engine.load_script(&path).unwrap();
             let player = userdata::LuaPlayer {
@@ -1808,19 +1804,272 @@ mod tests {
                 queue: queue.clone(),
             };
             let f: mlua::Function = lua.globals().get("onEventStarted").unwrap();
-            f.call::<()>((player, mlua::Value::Nil, "trigger"))
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
-            let cmds = CommandQueue::drain(&queue);
-            assert_eq!(cmds.len(), 2, "{name}: {cmds:?}");
+            let mut all = mlua::MultiValue::new();
+            all.push_back(mlua::Value::UserData(lua.create_userdata(player).unwrap()));
+            all.push_back(mlua::Value::Nil);
+            all.push_back(mlua::Value::String(
+                lua.create_string("commandRequest").unwrap(),
+            ));
+            all.extend(args(&lua));
+            f.call::<()>(all).unwrap_or_else(|e| panic!("{name}: {e}"));
+            CommandQueue::drain(&queue)
+        };
+        let item_ref = |lua: &mlua::Lua, pkg: i64, slot: i64| {
+            let t = lua.create_table().unwrap();
+            t.set("itemPackage", pkg).unwrap();
+            t.set("slot", slot).unwrap();
+            t.set("actorId", 2).unwrap();
+            mlua::Value::Table(t)
+        };
+        let ids = |lua: &mlua::Lua, sid: i64| {
+            let t = lua.create_table().unwrap();
+            t.set("item1", sid).unwrap();
+            t.set("item2", 0).unwrap();
+            mlua::Value::Table(t)
+        };
+        let int = mlua::Value::Integer;
+        let nil = mlua::Value::Nil;
+
+        // Deal: unit price, 5 of the stack at bag slot 48, 100 each.
+        let deal = |mode: i64| {
+            run("BazaarDealCommand", &|lua| {
+                mlua::MultiValue::from_vec(vec![
+                    item_ref(lua, 0, 48),
+                    int(1_000_001),
+                    int(mode),
+                    nil.clone(),
+                    int(7),
+                    int(5),
+                    int(100),
+                    nil.clone(),
+                    nil.clone(),
+                    ids(lua, 331),
+                ])
+            })
+        };
+        let cmds = deal(12);
+        assert!(
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::BazaarDeal {
+                        player_id: 7,
+                        server_item_id: Some(331),
+                        item_package: Some(0),
+                        slot: Some(48),
+                        mode: Some(12),
+                        quantity: Some(5),
+                        price: Some(100),
+                    },
+                    LuaCommand::EndEvent { .. }
+                ]
+            ),
+            "{cmds:?}"
+        );
+        for seek in [20, 30, 40] {
+            let cmds = deal(seek);
+            assert_eq!(cmds.len(), 2, "{seek}: {cmds:?}");
             assert!(
-                matches!(&cmds[0], LuaCommand::SendMessage { text: t, .. } if t == text),
-                "{name}: {cmds:?}"
+                matches!(&cmds[0], LuaCommand::SendMessage { text, .. } if text == "The bazaar isn't available yet."),
+                "{seek}: {cmds:?}"
             );
             assert!(
                 matches!(cmds[1], LuaCommand::EndEvent { .. }),
-                "{name}: {cmds:?}"
+                "{seek}: {cmds:?}"
             );
         }
+
+        // Buy: 1 of a unit listing at 50, seller 2.
+        let cmds = run("BazaarTradeCommand", &|lua| {
+            mlua::MultiValue::from_vec(vec![
+                item_ref(lua, 7, 1),
+                int(50),
+                nil.clone(),
+                nil.clone(),
+                int(2),
+                int(1),
+                int(10_005_204),
+                int(1),
+                nil.clone(),
+                ids(lua, 487),
+            ])
+        });
+        assert!(
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::BazaarBuy {
+                        player_id: 7,
+                        seller: Some(2),
+                        server_item_id: Some(487),
+                        slot: Some(1),
+                        price: Some(50),
+                        quantity: Some(1),
+                    },
+                    LuaCommand::EndEvent { .. }
+                ]
+            ),
+            "{cmds:?}"
+        );
+        // Selling an item to a seek listing: not yet.
+        let cmds = run("BazaarTradeCommand", &|lua| {
+            mlua::MultiValue::from_vec(vec![item_ref(lua, 7, 1), item_ref(lua, 0, 3)])
+        });
+        assert!(
+            matches!(&cmds[0], LuaCommand::SendMessage { text, .. } if text == "The bazaar isn't available yet."),
+            "{cmds:?}"
+        );
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, LuaCommand::BazaarBuy { .. }))
+        );
+
+        // Take down.
+        let cmds = run("BazaarUndealCommand", &|lua| {
+            mlua::MultiValue::from_vec(vec![
+                item_ref(lua, 7, 0),
+                nil.clone(),
+                nil.clone(),
+                nil.clone(),
+                nil.clone(),
+                nil.clone(),
+                nil.clone(),
+                nil.clone(),
+                nil.clone(),
+                ids(lua, 486),
+            ])
+        });
+        assert!(
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::BazaarUndeal {
+                        player_id: 7,
+                        server_item_id: Some(486),
+                        slot: Some(0),
+                    },
+                    LuaCommand::EndEvent { .. }
+                ]
+            ),
+            "{cmds:?}"
+        );
+    }
+
+    /// Item scripts that take a client's item reference leave a bazaar
+    /// listing (bag 7) alone (#914): discard removes nothing, an NPC sale
+    /// is refused, and a Unique item up for sale counts as held.
+    #[test]
+    fn bazaar_listings_are_out_of_reach_of_item_scripts() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        const ROD: u32 = 7_030_002; // Unique
+        let mut items = std::collections::HashMap::new();
+        items.insert(
+            ROD,
+            crate::data::ItemData {
+                id: ROD,
+                stack_size: 1,
+                is_rare: true,
+                ..Default::default()
+            },
+        );
+        engine.catalogs().install_items(items);
+        let player = |queue: &std::sync::Arc<std::sync::Mutex<CommandQueue>>, listed: Vec<u32>| {
+            userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: 7,
+                    listed,
+                    ..Default::default()
+                },
+                queue: queue.clone(),
+            }
+        };
+
+        // ItemWasteCommand with the client's reference to a listing.
+        let waste = |pkg: i64| {
+            let (lua, queue) = engine
+                .load_script(&root.join("commands/ItemWasteCommand.lua"))
+                .unwrap();
+            let r = lua.create_table().unwrap();
+            r.set("itemPackage", pkg).unwrap();
+            r.set("slot", 0).unwrap();
+            r.set("actorId", 7).unwrap();
+            let ids = lua.create_table().unwrap();
+            ids.set("item1", 486).unwrap();
+            let f: mlua::Function = lua.globals().get("onEventStarted").unwrap();
+            let mut args = mlua::MultiValue::new();
+            args.push_back(mlua::Value::UserData(
+                lua.create_userdata(player(&queue, vec![])).unwrap(),
+            ));
+            args.push_back(mlua::Value::Nil);
+            args.push_back(mlua::Value::String(
+                lua.create_string("commandRequest").unwrap(),
+            ));
+            args.push_back(mlua::Value::Table(r));
+            for _ in 0..8 {
+                args.push_back(mlua::Value::Nil);
+            }
+            args.push_back(mlua::Value::Table(ids));
+            f.call::<()>(args).unwrap();
+            CommandQueue::drain(&queue)
+        };
+        let removes = |cmds: &[LuaCommand]| {
+            cmds.iter()
+                .filter(|c| matches!(c, LuaCommand::RemoveItemAtSlot { .. }))
+                .count()
+        };
+        assert_eq!(removes(&waste(0)), 1, "a bag item is discarded");
+        let cmds = waste(7);
+        assert_eq!(removes(&cmds), 0, "{cmds:?}");
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, LuaCommand::EndEvent { .. }))
+        );
+
+        // An NPC sale from bag 7 is refused; a Unique rod up for sale is
+        // held, so another isn't added.
+        let (lua, queue) = engine.load_script(&root.join("shop.lua")).unwrap();
+        lua.load(r#"require ("global")"#).exec().unwrap();
+        lua.load(
+            r#"
+            function sellListed(player)
+                return pcall(function()
+                    player:GetItemPackage(INVENTORY_BAZAAR):SellItemAtSlot(0, 1, 7030002, 1, 10, 1000001)
+                end);
+            end
+            function addRod(player)
+                return player:GetItemPackage(INVENTORY_NORMAL):AddItem(7030002, 1, 1);
+            end
+            "#,
+        )
+        .exec()
+        .unwrap();
+        let sell: mlua::Function = lua.globals().get("sellListed").unwrap();
+        let (ok, _): (bool, mlua::Value) = sell.call(player(&queue, vec![])).unwrap();
+        assert!(!ok, "a sale from the bazaar package errors");
+        let add: mlua::Function = lua.globals().get("addRod").unwrap();
+        add.call::<mlua::Value>(player(&queue, vec![ROD])).unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, LuaCommand::AddItem { item_id, .. } if *item_id == ROD)),
+            "{cmds:?}"
+        );
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, LuaCommand::SellItemAtSlot { .. }))
+        );
+        // Not listed: the rod is added.
+        add.call::<mlua::Value>(player(&queue, vec![])).unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, LuaCommand::AddItem { item_id, .. } if *item_id == ROD)),
+            "{cmds:?}"
+        );
     }
 
     /// The party and dice commands' lines are World Master texts (#920):
