@@ -162,6 +162,11 @@ function onTalk(player, quest, npc)
 		elseif (seq == SEQ_010 or seq == SEQ_015) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010_2");
 		elseif (seq == SEQ_020) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{REWARD_RINGBANDS, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);

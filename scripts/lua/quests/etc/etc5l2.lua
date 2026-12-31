@@ -104,6 +104,12 @@ function onPush(player, quest, npc)
         end
     -- Quest Complete
     elseif (classId == CUTSCENE_PUSH_TRIGGER) then
+        -- Room first (#933): with no room, no scene, no EXP and no completion
+        -- (the push used to replay the scene and EXP on every walk-in).
+        if (not questBagHasRoom(player, {{ITEM_HIDLIBRAND_DOSSIER, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+            player:EndEvent();
+            return;
+        end
         callClientFunction(player, "delegateEvent", player, quest, "processEvent005_NQ"); 
         --TO-DO: Get the scaled EXP for this sqrwa figured out
         callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 1000, 1, 1, 9);

@@ -79,6 +79,11 @@ function onTalk(player, quest, npc)
 	elseif (seq == SEQ_000 and classId == ENPC_HILDIE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_000");
 	elseif (seq == SEQ_010 and classId == ENPC_HILDIE) then
+		-- Room first (#933): with no room, no scene, no reward and no completion.
+		if (not questBagHasRoom(player, {{REWARD_WRISTBANDS, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+			player:EndEvent();
+			return;
+		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_DODO_LEATHER, 1);

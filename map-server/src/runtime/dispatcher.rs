@@ -2859,12 +2859,16 @@ async fn resolve_action(
             result.amount = def_max_hp.max(0) as u16;
         }
         // Cleric Stance and other potency statuses scale spells and heals.
-        result.amount = battle_utils::apply_magic_potency(
-            &atk_view,
-            command.action_type,
-            result.amount,
-            &atk_effects,
-        );
+        // Not Benediction: it restores exactly the target's max HP, and a
+        // scaled number reads as more HP than the target has (#930).
+        if command.name != "benediction" {
+            result.amount = battle_utils::apply_magic_potency(
+                &atk_view,
+                command.action_type,
+                result.amount,
+                &atk_effects,
+            );
+        }
         result.enmity = result.amount;
 
         let mut skill = command.clone();
@@ -3533,7 +3537,12 @@ async fn resolve_action(
                 0.0
             };
             let mp_cost = command.calculate_mp_cost(a.chara.level, bonus);
-            if mp_cost != 0 {
+            if command.name == "holy" {
+                // "Consumes all MP to deal damage to enemies in range."
+                // (the client's tooltip; its MP cost is the minimum to
+                // cast, checked before the cast) (#928).
+                a.set_mp(0);
+            } else if mp_cost != 0 {
                 a.add_mp(-i32::from(mp_cost));
             }
             let tp_cost = command.calculate_tp_cost(bonus);

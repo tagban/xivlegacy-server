@@ -84,6 +84,11 @@ function onTalk(player, quest, npc, eventName)
 	--Quest Complete
 	elseif (seq == SEQ_002) then
 		if (npcClassId == ENPC_IMANIA) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{8031822, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventImania");
 			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);

@@ -75,6 +75,11 @@ function onTalk(player, quest, npc, eventName)
 		end
 	elseif (seq == SEQ_010) then
 		if (npcClassId == ENPC_WIDARGELT) then
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, {{TEMPLE_CYCLAS, 1}}, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			-- Ala Mhigo, and the Temple Cyclas.
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(TEMPLE_CYCLAS, 1, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020", TEMPLE_CYCLAS);

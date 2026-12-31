@@ -404,8 +404,12 @@ pub(super) fn event_start_body(owner: u32, target: u32) -> Vec<u8> {
     v
 }
 
-/// Error texts (32xxx) the hotbar gate sent back on the X01 error row.
-pub(super) fn error_texts(rx: &mut mpsc::Receiver<Vec<u8>>, own_text: u16) -> Vec<u16> {
+/// The command result rows sent to the client, as (animation, target,
+/// amount, text id), from X01 rows and X10 columns.
+pub(super) fn result_rows(rx: &mut mpsc::Receiver<Vec<u8>>) -> Vec<(u32, u32, u16, u16)> {
+    use crate::packets::opcodes::{OP_COMMAND_RESULT_X01, OP_COMMAND_RESULT_X10};
+    let u32_at = |d: &[u8], o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let u16_at = |d: &[u8], o: usize| u16::from_le_bytes(d[o..o + 2].try_into().unwrap());
     let mut out = Vec::new();
     while let Ok(bytes) = rx.try_recv() {
         let mut offset = 0;
@@ -413,18 +417,42 @@ pub(super) fn error_texts(rx: &mut mpsc::Receiver<Vec<u8>>, own_text: u16) -> Ve
             let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
                 break;
             };
-            if sub.game_message.opcode == crate::packets::opcodes::OP_COMMAND_RESULT_X01
-                && sub.data.len() >= 0x30
-            {
-                let anim = u32::from_le_bytes(sub.data[0x04..0x08].try_into().unwrap());
-                let text = u16::from_le_bytes(sub.data[0x2E..0x30].try_into().unwrap());
-                if anim == 0 && text != own_text && (32500..32700).contains(&text) {
-                    out.push(text);
+            let d = &sub.data;
+            let op = sub.game_message.opcode;
+            if op == OP_COMMAND_RESULT_X01 && d.len() >= 0x30 {
+                out.push((
+                    u32_at(d, 0x04),
+                    u32_at(d, 0x28),
+                    u16_at(d, 0x2C),
+                    u16_at(d, 0x2E),
+                ));
+            } else if op == OP_COMMAND_RESULT_X10 && d.len() >= 0x78 {
+                // Columns: targets at 0x28, amounts at 0x50, texts at 0x64.
+                for i in 0..10 {
+                    let target = u32_at(d, 0x28 + 4 * i);
+                    if target != 0 {
+                        out.push((
+                            u32_at(d, 0x04),
+                            target,
+                            u16_at(d, 0x50 + 2 * i),
+                            u16_at(d, 0x64 + 2 * i),
+                        ));
+                    }
                 }
             }
         }
     }
     out
+}
+
+/// Error texts (32xxx) the hotbar gate sent back on the X01 error row.
+pub(super) fn error_texts(rows: &[(u32, u32, u16, u16)], own_text: u16) -> Vec<u16> {
+    rows.iter()
+        .filter(|&&(anim, _, _, text)| {
+            anim == 0 && text != own_text && (32500..32700).contains(&text)
+        })
+        .map(|r| r.3)
+        .collect()
 }
 
 #[derive(Default, Debug)]
@@ -440,6 +468,8 @@ pub(super) struct Outcome {
     pub(super) mp_spent: i32,
     pub(super) tp_spent: i32,
     pub(super) recast_set: bool,
+    /// The result rows the client got: (animation, target, amount, text).
+    pub(super) rows: Vec<(u32, u32, u16, u16)>,
 }
 
 pub(super) async fn hp(reg: &ActorRegistry, id: u32) -> i32 {
@@ -513,7 +543,8 @@ pub(super) async fn press_once(sc: &mut Scene, cmd: &BattleCommand, rcpt: Recipi
     sc.ticker
         .tick_once(base + u64::from(cmd.cast_time_ms) + 600)
         .await;
-    o.errors = error_texts(&mut sc.rx, cmd.world_master_text_id);
+    o.rows = result_rows(&mut sc.rx);
+    o.errors = error_texts(&o.rows, cmd.world_master_text_id);
 
     let after_player = hp(&sc.registry, PLAYER).await;
     let after_enemy = hp(&sc.registry, ENEMY).await;
@@ -677,6 +708,23 @@ async fn audit_command(
                 .chara
                 .mods
                 .set(crate::actor::Modifier::CanBlock, 1.0);
+        }
+        // Esuna is refused with nothing to remove (#929): give it Heavy
+        // (Poison would tick on the friend and read as friendly fire).
+        if cmd.name == "esuna" {
+            let mut ailment = crate::battle::command::BattleCommand::new(0, "");
+            ailment.status_id = crate::status::ids::STATUS_HEAVY;
+            ailment.status_duration = 30;
+            ailment.status_magnitude = 1.0;
+            crate::runtime::dispatcher::test_add_status(
+                &sc.registry,
+                &sc.processor.world,
+                Some(lua),
+                Some(db),
+                recipient_id(rcpt),
+                &ailment,
+            )
+            .await;
         }
         let o = press_once(&mut sc, cmd, rcpt).await;
         errors.extend(o.errors.iter().copied());

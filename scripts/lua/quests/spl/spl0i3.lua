@@ -93,6 +93,15 @@ function onTalk(player, quest, npc, eventName)
 		elseif (seq == SEQ_002) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEventXmas04After");
 		elseif (seq == SEQ_003) then
+			local gives = {};
+			for _, item in ipairs(S.SPL0I3_REWARDS) do
+				table.insert(gives, {item, 1});
+			end
+			-- Room first (#933): with no room, no scene, no reward and no completion.
+			if (not questBagHasRoom(player, gives, nil, QUEST_BAG_FULL_REWARD)) then
+				player:EndEvent();
+				return;
+			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
 			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", S.SPL0I3_EXP, 1, 9, 10);
 			player:AddExp(S.SPL0I3_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);

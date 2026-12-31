@@ -155,6 +155,15 @@ function hatchHasEggs(player, eggs)
 	return true;
 end
 
+-- The eggs as a `takes` list for questBagHasRoom.
+function hatchEggTakes(eggs)
+	local takes = {};
+	for _, egg in ipairs(eggs) do
+		table.insert(takes, {egg, 1});
+	end
+	return takes;
+end
+
 function hatchTakeEggs(player, eggs)
 	local b = bag(player);
 	for _, egg in ipairs(eggs) do
@@ -232,6 +241,10 @@ function hatchCapExchange(player, quest, given)
 	if (type(pick) ~= "number" or H.CAPS[pick] == nil or args[pick] ~= 1) then
 		return nil;
 	end
+	-- Room first (#933): no room, no trade.
+	if (not questBagHasRoom(player, {{H.CAPS[pick].cap, 1}}, hatchEggTakes(H.CAPS[pick].eggs), QUEST_BAG_FULL_REWARD)) then
+		return nil;
+	end
 	hatchTakeEggs(player, H.CAPS[pick].eggs);
 	bag(player):AddItem(H.CAPS[pick].cap, 1, 1);
 	return pick;
@@ -244,6 +257,10 @@ function hatchThiefTalk(player, quest, firstMeeting)
 	if (b:HasItem(H.CHOCOBO_CAP, 1)) then
 		callClientFunction(player, "delegateEvent", player, quest, "eventTwiggyResist");
 	elseif (hatchHasEggs(player, H.FANCY_EGGS)) then
+		-- Room first (#933): no room, no trade.
+		if (not questBagHasRoom(player, {{H.CHOCOBO_CAP, 1}}, hatchEggTakes(H.FANCY_EGGS), QUEST_BAG_FULL_REWARD)) then
+			return false;
+		end
 		callClientFunction(player, "delegateEvent", player, quest, "eventTwiggyExchange");
 		hatchTakeEggs(player, H.FANCY_EGGS);
 		b:AddItem(H.CHOCOBO_CAP, 1, 1);

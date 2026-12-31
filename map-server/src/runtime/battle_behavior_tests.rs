@@ -537,6 +537,11 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
                     clear_status(&sc, id, cmd.status_id).await;
                 }
             }
+            // Esuna is refused with nothing to remove (#929): give it Poison.
+            if cmd.name == "esuna" {
+                let rid = super::battle_audit_tests::recipient_id(rcpt);
+                give_status(&env, &sc, rid, crate::status::ids::STATUS_POISON, 30, 1.0).await;
+            }
             let o = Box::pin(press_once(&mut sc, cmd, rcpt)).await;
             if !o.errors.is_empty() {
                 // Proc commands are refused without their proc: covered
@@ -633,9 +638,15 @@ async fn band_numbers(lo: u8, hi: u8, count: usize) {
         }
         if cmd.command_type == 4 {
             let want = i32::from(cmd.to_battle_command().calculate_mp_cost(level, 0.0));
-            if mp_spent != Some(want) {
+            // Holy consumes all MP (#928); its cost is the minimum to cast.
+            let spent_want = if cmd.name == "holy" {
+                player_max_mp
+            } else {
+                want
+            };
+            if mp_spent != Some(spent_want) {
                 problems.push(format!(
-                    "{} mp spent {mp_spent:?}, want {want} (max MP {player_max_mp})",
+                    "{} mp spent {mp_spent:?}, want {spent_want} (max MP {player_max_mp})",
                     cmd.name
                 ));
             }
@@ -2855,5 +2866,78 @@ async fn war_steel_cyclone_and_collusion() {
     assert!(
         (1.3..=1.7).contains(&ratio),
         "rampage median {raged} vs {base}: x{ratio:.2}, want about x1.5"
+    );
+}
+
+/// White Mage job actions from the after-quest client pass (#928-#930):
+/// Holy spends all MP, Esuna with nothing to remove is refused before the
+/// cast, and Benediction reports at most the HP it can restore.
+#[tokio::test]
+async fn whm_holy_esuna_benediction() {
+    use crate::status::ids::STATUS_POISON;
+    let env = env().await;
+
+    // Holy: "Consumes all MP" (the client's tooltip). press_once fills MP.
+    let holy = by_name(&env, "holy").clone();
+    let mut sc = real_scene(&env, &holy, recipient(&holy)).await;
+    let max_mp = {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        i32::from(h.character.read().await.chara.max_mp)
+    };
+    let o = press(&mut sc, &holy).await;
+    assert!(o.errors.is_empty(), "holy refused: {:?}", o.errors);
+    assert!(o.damage_main > 0, "holy dealt no damage");
+    assert_eq!(o.mp_spent, max_mp, "holy should spend all {max_mp} MP");
+
+    // Esuna with nothing to remove: refused, no MP, no recast.
+    let esuna = by_name(&env, "esuna").clone();
+    let rcpt = recipient(&esuna);
+    let rid = super::battle_audit_tests::recipient_id(rcpt);
+    let mut sc = real_scene(&env, &esuna, rcpt).await;
+    let o = press(&mut sc, &esuna).await;
+    assert_eq!(o.errors, vec![32547], "esuna with nothing to remove");
+    assert_eq!(o.mp_spent, 0, "a refused esuna costs nothing");
+    assert!(!o.recast_set, "a refused esuna starts no recast");
+    // With Poison on: it casts and takes Poison off.
+    give_status(&env, &sc, rid, STATUS_POISON, 30, 1.0).await;
+    assert!(has_status(&sc, rid, STATUS_POISON).await);
+    let o = press(&mut sc, &esuna).await;
+    assert!(o.errors.is_empty(), "esuna refused: {:?}", o.errors);
+    assert!(
+        !has_status(&sc, rid, STATUS_POISON).await,
+        "poison still on"
+    );
+    assert!(o.mp_spent > 0);
+
+    // Benediction with healing potency up: heals to full, and the number
+    // the client gets is the target's max HP, not more.
+    let bene = by_name(&env, "benediction").clone();
+    let rcpt = recipient(&bene);
+    let mut sc = real_scene(&env, &bene, rcpt).await;
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        h.character
+            .write()
+            .await
+            .apply_status_mods(1, vec![(Modifier::HealingMagicPotency as u32, 50.0)]);
+    }
+    let o = press(&mut sc, &bene).await;
+    assert!(o.errors.is_empty(), "benediction refused: {:?}", o.errors);
+    let max = super::battle_audit_tests::max_hp(&sc.registry, PLAYER).await;
+    assert_eq!(hp(&sc.registry, PLAYER).await, max, "not healed to full");
+    let shown: Vec<u16> = o
+        .rows
+        .iter()
+        .filter(|r| r.0 != 0 && r.1 == PLAYER)
+        .map(|r| r.2)
+        .collect();
+    assert!(
+        !shown.is_empty(),
+        "no result row for the caster: {:?}",
+        o.rows
+    );
+    assert!(
+        shown.iter().all(|&a| i32::from(a) <= max),
+        "benediction showed {shown:?}, max HP {max}"
     );
 }
