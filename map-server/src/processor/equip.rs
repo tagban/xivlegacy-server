@@ -115,6 +115,16 @@ fn warn_unknown_compatibility(compatibility: u32, catalog_id: u32) {
     }
 }
 
+/// The gear slots `old` had filled that `new` leaves empty: after a class
+/// switch the client still shows the old class's pieces there until it is
+/// told to clear them (#890).
+pub(crate) fn slots_left_empty(old: &[u16], new: &[u16]) -> Vec<u16> {
+    let mut out: Vec<u16> = old.iter().copied().filter(|s| !new.contains(s)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The class a main hand makes you (Meteor `ItemData.Is*Weapon`).
 pub(crate) fn weapon_class(catalog_id: u32) -> Option<u8> {
     Some(match catalog_id / 10_000 {
@@ -332,10 +342,20 @@ impl PacketProcessor {
         // no outfit of its own yet keeps the one being worn. With a job on,
         // `class_id` is the job: a weapon of the job's own class is a swap,
         // not a class change, which would take the job away (#866).
+        // Slots the class being left had filled: those the new class leaves
+        // empty must be cleared on the client too (#890).
+        let mut old_slots: Vec<u16> = Vec::new();
         if equip_slot == SLOT_MAINHAND
             && let Some(new_class) = weapon_class(catalog_id)
             && is_class_change(class_id, new_class)
         {
+            old_slots = crate::runtime::quest_apply::load_initial_equipment_pairs(
+                &self.db, player_id, class_id,
+            )
+            .await
+            .into_iter()
+            .map(|(slot, _)| slot)
+            .collect();
             let new_level = self.player_class_level(player_id, new_class).await;
             if let Err(e) = self
                 .db
@@ -381,7 +401,19 @@ impl PacketProcessor {
             self.send_class_state(player_id).await;
         }
         let changed: Vec<u64> = std::iter::once(server_item_id).chain(replaced).collect();
-        self.send_gear_update(player_id, class_id, &changed, None)
+        let cleared = if switched {
+            let new_slots: Vec<u16> = crate::runtime::quest_apply::load_initial_equipment_pairs(
+                &self.db, player_id, class_id,
+            )
+            .await
+            .into_iter()
+            .map(|(slot, _)| slot)
+            .collect();
+            slots_left_empty(&old_slots, &new_slots)
+        } else {
+            Vec::new()
+        };
+        self.send_gear_update(player_id, class_id, &changed, &cleared)
             .await;
         self.redraw_gear(player_id, class_id, &redraw).await;
     }
@@ -468,7 +500,7 @@ impl PacketProcessor {
         self.store_gear(player_id, equip_slot, None).await;
         self.gear_message(player_id, MSG_REMOVED, equip_slot, catalog_id, quality)
             .await;
-        self.send_gear_update(player_id, class_id, &[server_item_id], Some(equip_slot))
+        self.send_gear_update(player_id, class_id, &[server_item_id], &[equip_slot])
             .await;
         self.redraw_gear(player_id, class_id, &[equip_slot]).await;
     }
@@ -556,7 +588,7 @@ impl PacketProcessor {
         player_id: u32,
         class_id: u8,
         changed_items: &[u64],
-        cleared_slot: Option<u16>,
+        cleared_slots: &[u16],
     ) {
         let bag = self
             .db
@@ -586,15 +618,17 @@ impl PacketProcessor {
             player_id, &links,
         ));
         subs.push(tx::actor_inventory::build_inventory_set_end(player_id));
-        if let Some(slot) = cleared_slot {
+        if !cleared_slots.is_empty() {
             subs.push(tx::actor_inventory::build_inventory_set_begin(
                 player_id,
                 EQUIPMENT_CAPACITY,
                 EQUIPMENT_CODE,
             ));
-            subs.push(tx::actor_inventory::build_inventory_remove_x01(
-                player_id, slot,
-            ));
+            for &slot in cleared_slots {
+                subs.push(tx::actor_inventory::build_inventory_remove_x01(
+                    player_id, slot,
+                ));
+            }
             subs.push(tx::actor_inventory::build_inventory_set_end(player_id));
         }
         subs.push(tx::actor_inventory::build_inventory_end_change(player_id));
@@ -676,6 +710,17 @@ impl PacketProcessor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_class_switch_clears_the_slots_the_new_set_leaves_empty() {
+        // Gladiator outfit (main, off, head, body, legs, hands, feet) to the
+        // Carpenter's saw, gown and belt.
+        let gla = [0, 1, 8, 10, 12, 13, 14];
+        let crp = [0, 10, 15];
+        assert_eq!(slots_left_empty(&gla, &crp), vec![1, 8, 12, 13, 14]);
+        assert!(slots_left_empty(&crp, &[0, 10, 15]).is_empty());
+        assert!(slots_left_empty(&[], &crp).is_empty());
+    }
 
     #[test]
     fn a_weapon_of_the_jobs_class_keeps_the_job() {

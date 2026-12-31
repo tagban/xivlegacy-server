@@ -22416,3 +22416,259 @@ async fn lua_command_dispatcher_futures_stay_small() {
 /// 34,984 and about 21,000 before).
 const LOGIN_BUDGET: usize = 12 * 1024;
 const RUNTIME_BUDGET: usize = 6 * 1024;
+
+/// Use Fast Blade (GLA 27150, recast 10 s) from bar slot 2 against a wolf
+/// with `job` 0 (on the class) or 16 (on paladin), and return the DB rows
+/// of slot 2 for the class (3) and the job (16) afterwards. The class bar
+/// holds Rampart in slot 2 before the use. (#900)
+async fn use_fast_blade_from_slot_2(
+    chara_id: u32,
+    job: u16,
+) -> (
+    Arc<crate::database::Database>,
+    Option<(u32, u32)>,
+    Option<(u32, u32)>,
+) {
+    use crate::runtime::ticker::{GameTicker, TickerConfig};
+    use common::db::ConnCallExt;
+    use common::luaparam::LuaParam;
+
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    db.conn_for_test()
+        .call_db(move |c| {
+            c.execute(
+                r"INSERT INTO characters (id, userId, slot, serverId, name)
+                  VALUES (:id, 0, 0, 0, 'Bar Owner')",
+                common::sql::named_params! { ":id": chara_id },
+            )?;
+            // The class bar has Rampart where the job bar has Fast Blade.
+            c.execute(
+                r"INSERT INTO characters_hotbar (characterId, classId, hotbarSlot, commandId, recastTime)
+                  VALUES (:id, 3, 2, 27142, 0), (:id, 16, 2, 27150, 0)",
+                common::sql::named_params! { ":id": chara_id },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let lua = Arc::new(crate::lua::LuaEngine::new("/nonexistent"));
+    let (catalog, by_level) = db
+        .load_global_battle_command_list()
+        .await
+        .expect("battle command catalog");
+    lua.catalogs()
+        .install_battle_commands_with_level_index(catalog, by_level);
+    let mut zone = Zone::new(
+        100,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    for (id, kind, x) in [
+        (chara_id, ActorKind::Player, 0.0),
+        (2, ActorKind::BattleNpc, 3.0),
+    ] {
+        zone.core.add_actor(
+            StoredActor {
+                actor_id: id,
+                kind,
+                position: Vector3::new(x, 0.0, 0.0),
+                grid: (0, 0),
+                is_alive: true,
+            },
+            &mut ob,
+        );
+    }
+    world.register_zone(zone).await;
+
+    // The live bar is the one for `job` (or the class): Fast Blade in slot 2.
+    let mut player = Character::new(chara_id);
+    player.chara.hp = 1000;
+    player.chara.max_hp = 1000;
+    player.chara.level = 30;
+    player.chara.class = 3;
+    player.chara.current_job = job;
+    player.chara.tp = 1000;
+    player.chara.hotbar.push(crate::gamedata::HotbarEntry {
+        hotbar_slot: 2,
+        command_id: 27150,
+        recast_time: 0,
+    });
+    registry
+        .insert(ActorHandle::new(
+            chara_id,
+            ActorKindTag::Player,
+            100,
+            42,
+            player,
+        ))
+        .await;
+    let mut wolf = Character::new(2);
+    wolf.chara.hp = 5000;
+    wolf.chara.max_hp = 5000;
+    wolf.chara.level = 1;
+    wolf.base.position_x = 3.0;
+    registry
+        .insert(ActorHandle::new(2, ActorKindTag::BattleNpc, 100, 0, wolf))
+        .await;
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(512);
+    world.register_client(42, ClientHandle::new(42, tx)).await;
+    world
+        .upsert_session(crate::data::Session {
+            id: 42,
+            current_zone_id: 100,
+            ..crate::data::Session::default()
+        })
+        .await;
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: Some(lua.clone()),
+        cmd: None,
+    };
+    let press = event_start_body(
+        chara_id,
+        0xA0F0_6A0E,
+        "commandDefault",
+        &[LuaParam::Actor(2)],
+    );
+    processor.handle_event_start(42, &press).await.unwrap();
+    let ticker = GameTicker::new(
+        TickerConfig::default(),
+        world.clone(),
+        registry.clone(),
+        db.clone(),
+    );
+    ticker
+        .tick_once(crate::runtime::clock::server_now_ms() + 1)
+        .await;
+    let _ = parse_all_subpackets(&mut rx);
+    let class_row = hotbar_row(&db, chara_id, 3, 2).await;
+    let job_row = hotbar_row(&db, chara_id, 16, 2).await;
+    (db, class_row, job_row)
+}
+
+/// #900 — on a job, using an action saves its cooldown into the job's own
+/// bar row and leaves the class's bar alone. Before, the row was keyed by
+/// the class: Rampart in the class bar was overwritten by Fast Blade, and
+/// the job bar kept no cooldown (a relog made the action ready again).
+#[tokio::test]
+async fn on_a_job_an_action_cooldown_is_saved_to_the_job_bar() {
+    let before = common::utils::unix_timestamp();
+    let (db, class_row, job_row) = use_fast_blade_from_slot_2(1201, 16).await;
+    assert_eq!(class_row, Some((27142, 0)), "the class bar is untouched");
+    let (cmd, recast) = job_row.expect("job row");
+    assert_eq!(cmd, 27150);
+    assert!(
+        (before + 8..=before + 30).contains(&recast),
+        "the job row carries the ~10 s cooldown, got {recast} (now {before})",
+    );
+    // A relog on the job loads the job's bar, so the cooldown is still there.
+    let bar = db.load_hotbar(1201, 16).await.unwrap();
+    assert_eq!(
+        bar.iter()
+            .find(|e| e.hotbar_slot == 2)
+            .map(|e| e.recast_time),
+        Some(recast)
+    );
+}
+
+/// #900 — on the class (no job), the class's row gets the cooldown as before.
+#[tokio::test]
+async fn on_a_class_an_action_cooldown_is_saved_to_the_class_bar() {
+    let before = common::utils::unix_timestamp();
+    let (_db, class_row, job_row) = use_fast_blade_from_slot_2(1202, 0).await;
+    let (cmd, recast) = class_row.expect("class row");
+    assert_eq!(cmd, 27150, "the class bar's slot 2 holds what was used");
+    assert!(
+        (before + 8..=before + 30).contains(&recast),
+        "class row cooldown, got {recast}"
+    );
+    assert_eq!(job_row, Some((27150, 0)), "the job bar is untouched");
+}
+
+/// #900 — leveling the class while on its job: the job's bar is the live
+/// one, so the unlocked command goes into the job's first free slot in
+/// memory (and the client), and the class's bar is written in the DB only.
+/// Before, the class's slot search ran on the live (job) bar and the class
+/// action landed in the job's live bar at the class's slot.
+#[tokio::test]
+async fn a_level_up_on_a_job_equips_into_the_live_job_bar() {
+    use common::db::ConnCallExt;
+
+    let (world, registry, db, lua, _rx) = setup_level_up_equip_scene(1203).await;
+    // Paladin: the live bar is the job's; it has Fast Blade in slot 0.
+    // The class's bar holds Fast Blade in slots 0 and 1 (DB only).
+    db.conn_for_test()
+        .call_db(|c| {
+            c.execute(
+                r"INSERT INTO characters_hotbar (characterId, classId, hotbarSlot, commandId, recastTime)
+                  VALUES (1203, 16, 0, 27150, 0), (1203, 3, 0, 27150, 0), (1203, 3, 1, 27152, 0)",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    {
+        let handle = registry.get(1203).await.unwrap();
+        let mut c = handle.character.write().await;
+        c.chara.current_job = 16;
+        c.chara.hotbar.push(crate::gamedata::HotbarEntry {
+            hotbar_slot: 0,
+            command_id: 27150 | 0xA0F0_0000,
+            recast_time: 0,
+        });
+    }
+    crate::runtime::quest_apply::apply_add_exp(
+        1203,
+        crate::gamedata::CLASSID_GLA,
+        600,
+        &registry,
+        &db,
+        Some(&world),
+        Some(&lua),
+    )
+    .await;
+
+    // Job bar: first free slot 1, in the DB and in the live mirror.
+    assert_eq!(hotbar_row(&db, 1203, 16, 1).await.map(|r| r.0), Some(27142));
+    {
+        let handle = registry.get(1203).await.unwrap();
+        let c = handle.character.read().await;
+        let slots: Vec<(u16, u32)> = c
+            .chara
+            .hotbar
+            .iter()
+            .map(|e| (e.hotbar_slot, e.command_id & 0xFFFF))
+            .collect();
+        assert!(
+            slots.contains(&(1, 27142)),
+            "live job bar got rampart in slot 1: {slots:?}"
+        );
+        assert!(
+            !slots.iter().any(|(s, _)| *s == 2),
+            "no class slot leaked into the live bar: {slots:?}"
+        );
+    }
+    // Class bar: its own first free slot 2, DB only; slots 0-1 kept.
+    assert_eq!(hotbar_row(&db, 1203, 3, 2).await.map(|r| r.0), Some(27142));
+    assert_eq!(hotbar_row(&db, 1203, 3, 1).await.map(|r| r.0), Some(27152));
+}

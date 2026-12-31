@@ -250,7 +250,7 @@ function onTalk(player, quest, npc, eventName)
 		local step = data:GetCounter(COUNTER_ELYN);
 		if (step >= #ELYN_TALKS - 1) then
 			-- Room first (#918): a full bag changes nothing; make room and talk again.
-			if (not questBagHasRoom(player, {{ITEM_SUGARLOAF_HAT, 1}})) then player:EndEvent(); return; end
+			if (not questBagHasRoom(player, {{ITEM_SUGARLOAF_HAT, 1}}, nil, QUEST_BAG_FULL_REWARD)) then player:EndEvent(); return; end
 			callClientFunction(player, "delegateEvent", player, quest, ELYN_TALKS[#ELYN_TALKS]);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(ITEM_SUGARLOAF_HAT, 1, 1);
 			player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_BUILDING_BLOCK, 1, 1);

@@ -78,7 +78,7 @@ function onPush(player, quest, npc)
 	if (quest:GetSequence() == SEQ_000 and npc:GetActorClassId() == KEENING_TRIGGER) then
 		-- Room first (#918): the robe is given after the fight, so ask
 		-- before it starts; a full bag changes nothing.
-		if (not questBagHasRoom(player, {{HEALERS_ROBE, 1}})) then player:EndEvent(); return; end
+		if (not questBagHasRoom(player, {{HEALERS_ROBE, 1}}, nil, QUEST_BAG_FULL_REWARD)) then player:EndEvent(); return; end
 		callClientFunction(player, "delegateEvent", player, quest, "processEventCutSceneBeforeBattle");
 		questBattle.start(player, "Whm0j601", FIGHT, "Quest/SimpleQuestBattle/QuestDirectorWar0j101");
 		return;

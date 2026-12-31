@@ -147,7 +147,7 @@ function onEmote(player, quest, npc, eventName)
 		return;
 	end
 	-- Room first (#918): a full bag changes nothing; make room and talk again.
-	if (not questBagHasRoom(player, {{REWARD_COIN, 1}})) then player:EndEvent(); return; end
+	if (not questBagHasRoom(player, {{REWARD_COIN, 1}}, nil, QUEST_BAG_FULL_REWARD)) then player:EndEvent(); return; end
 	player:DoEmote(npc.Id, n.salute.animId, n.salute.descId);
 	wait(2.5);
 	local oldRank = GetGCRank(player, n.company);

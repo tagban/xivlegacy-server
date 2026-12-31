@@ -1,16 +1,17 @@
 -- Quest steps that give an item with a full bag (#918).
 --
--- Each step asks for room before its scene: with a full bag it says
--- "Your inventory is full." (60022) and changes nothing (no scene, step,
+-- Each step asks for room before its scene: with a full bag it says so
+-- and changes nothing (no scene, step,
 -- flag, counter, removal or item), and after one slot is freed the same
 -- talk goes on as before. Where the step also takes an item, that slot
 -- counts.
 
-local FULL = 60022
+local ITEM = 60022   -- "Your inventory is full." (an item mid-quest)
+local REWARD = 40228 -- "Unable to receive reward. Make room in your inventory and try again."
 
 -- Full bag: the message, and nothing else moves.
-local function refused(w)
-    w:expectGameMessage(FULL):expectNoProgress():expectNoAddItem():expectNoRemoveItem()
+local function refused(w, message)
+    w:expectGameMessage(message or ITEM):expectNoProgress():expectNoAddItem():expectNoRemoveItem()
 end
 
 describe("Quest gives with a full bag", function()
@@ -139,7 +140,7 @@ describe("Quest gives with a full bag", function()
         w:setCounter(0, 2)
         w:fillBag(0)
         w:talk(1000411)
-        refused(w)
+        refused(w, REWARD)
         w:expectSequence(24)
 
         w:freeSlot()
@@ -168,7 +169,7 @@ describe("Quest gives with a full bag", function()
         local w = walkthrough.start("Whm0j5", 0)
         w:fillBag(0)
         w:push(1090924)
-        refused(w)
+        refused(w, REWARD)
 
         w:freeSlot()
         w:push(1090924)
@@ -181,7 +182,7 @@ describe("Quest gives with a full bag", function()
         local w = walkthrough.start("Whm0j6", 0)
         w:fillBag(0)
         w:push(1090928)
-        refused(w)
+        refused(w, REWARD)
 
         w:freeSlot()
         w:push(1090928):expectDelegate("processEventCutSceneBeforeBattle")
@@ -192,7 +193,7 @@ describe("Quest gives with a full bag", function()
         w:setFlag(0)
         w:fillBag(0)
         w:emote(1500199, "emoteDefault1")
-        refused(w)
+        refused(w, REWARD)
         w:expectSequence(5)
 
         w:freeSlot()
