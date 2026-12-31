@@ -5959,6 +5959,24 @@ pub(crate) fn bag_has_room(
     place(&mut stacks, catalog_id, quality, qty, max_stack)
 }
 
+/// This package's slots as they are now: the bag the resume read fresh
+/// (#678) when there is one, else the package's own copy. A script that
+/// keeps a package across a scene would otherwise count the bag as it was
+/// before the scene, so a stack it removed then still fills its slot.
+fn current_slots(lua: &mlua::Lua, pkg: &LuaItemPackage) -> Vec<(u16, u32, i32, u8)> {
+    lua.app_data_ref::<FreshBags>()
+        .and_then(|b| {
+            b.0.get(&pkg.owner_actor_id).map(|(_, slots)| {
+                slots
+                    .iter()
+                    .filter(|(p, ..)| *p == pkg.package_code)
+                    .map(|&(_, slot, id, qty, quality)| (slot, id, qty, quality))
+                    .collect()
+            })
+        })
+        .unwrap_or_else(|| pkg.slot_snapshot.clone())
+}
+
 /// The bag's size: the `storage.bag_slots` setting, clamped to the
 /// client's 200 the same way the database clamps it.
 fn bag_capacity() -> u16 {
@@ -6008,7 +6026,7 @@ impl UserData for LuaItemPackage {
                     let max_stack = item_max_stack(lua, catalog as u32);
                     let queued = queued_bag_changes(lua, &this.queue, this.owner_actor_id);
                     if !bag_has_room(
-                        &this.slot_snapshot,
+                        &current_slots(lua, this),
                         bag_capacity(),
                         &queued,
                         catalog as u32,
@@ -7712,6 +7730,33 @@ mod shop_purchase_tests {
         )
         .exec()
         .unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_FULL);
+    }
+
+    /// A package kept across a scene counts the bag as the resume read it,
+    /// not as it was when the package was made: a stack removed before the
+    /// scene frees its slot (tan200 takes the armor, plays a scene, then
+    /// gives the remnants).
+    #[test]
+    fn a_package_kept_across_a_scene_sees_the_fresh_bag() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        lua.globals()
+            .set("player", full_bag_player(&queue, 0))
+            .unwrap();
+        lua.load("bag = player:GetItemPackage(0)").exec().unwrap();
+        // The scene: the removal was applied, and the resume reads the bag.
+        let mut slots: Vec<SlotItem> = (0..199).map(|s| (0, s, 9_040_001, 1, 1)).collect();
+        slots.push((99, 0, 1_000_001, 5000, 1));
+        let mut bags = FreshBags::default();
+        bags.0.insert(9, (vec![(9_040_001, 199)], slots));
+        lua.set_app_data(bags);
+        lua.load("r = bag:AddItem(4040010, 1, 1)").exec().unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_SUCCESS);
+
+        // Without a fresh bag it is still the package's own copy: full.
+        lua.remove_app_data::<FreshBags>();
+        lua.load("r = bag:AddItem(4040010, 1, 1)").exec().unwrap();
         assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_FULL);
     }
 
