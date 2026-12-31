@@ -5327,11 +5327,20 @@ pub struct LuaItemData {
     pub item_level: u16,
     pub equip_level: u16,
     pub price: u32,
+    /// What an NPC shop pays for one (`gamedata_items.sellPrice`), before
+    /// the shop script's HQ markup (#903).
+    pub sell_price: u32,
     pub icon: u16,
     pub rarity: u16,
 }
 
 impl UserData for LuaItemData {
+    // Fields for scripts that read the item like a table:
+    // PopulaceShopSalesman.lua uses `GetItemGamedata(id).sellPrice` (#903).
+    fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
+        fields.add_field_method_get("sellPrice", |_, this| Ok(this.sell_price));
+    }
+
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("GetId", |_, this, _: ()| Ok(this.id));
         methods.add_method("GetName", |_, this, _: ()| Ok(this.name.clone()));
@@ -5339,6 +5348,7 @@ impl UserData for LuaItemData {
         methods.add_method("GetItemLevel", |_, this, _: ()| Ok(this.item_level));
         methods.add_method("GetEquipLevel", |_, this, _: ()| Ok(this.equip_level));
         methods.add_method("GetPrice", |_, this, _: ()| Ok(this.price));
+        methods.add_method("GetSellPrice", |_, this, _: ()| Ok(this.sell_price));
         methods.add_method("GetIcon", |_, this, _: ()| Ok(this.icon));
         methods.add_method("GetRarity", |_, this, _: ()| Ok(this.rarity));
     }
@@ -5975,7 +5985,15 @@ impl UserData for LuaItemPackage {
         // checks again against the database.
         methods.add_method(
             "RemoveItemAtSlot",
-            |_, this, (slot, quantity): (u16, Option<i32>)| {
+            |_, this, (slot, quantity, expected): (u16, Option<i32>, Option<u64>)| {
+                // A retainer's bag isn't kept by slot on the server yet: a
+                // remove by slot would read the player tables with the
+                // retainer's id. Refuse rather than move the wrong item.
+                if this.is_retainer {
+                    return Err(mlua::Error::runtime(
+                        "RemoveItemAtSlot isn't supported on a retainer's package",
+                    ));
+                }
                 push(
                     &this.queue,
                     LuaCommand::RemoveItemAtSlot {
@@ -5983,6 +6001,41 @@ impl UserData for LuaItemPackage {
                         item_package: this.package_code,
                         slot,
                         quantity,
+                        // 0 = no id given
+                        expected_unique_id: expected.filter(|&id| id != 0),
+                    },
+                );
+                Ok(())
+            },
+        );
+        // An NPC sale in one step (see `LuaCommand::SellItemAtSlot`).
+        methods.add_method(
+            "SellItemAtSlot",
+            |_,
+             this,
+             (slot, quantity, item_id, quality, unit_price, currency): (
+                u16,
+                i32,
+                u32,
+                u8,
+                i32,
+                u32,
+            )| {
+                if this.is_retainer || this.package_code != crate::inventory::PKG_NORMAL {
+                    return Err(mlua::Error::runtime(
+                        "SellItemAtSlot sells from the player's own bag only",
+                    ));
+                }
+                push(
+                    &this.queue,
+                    LuaCommand::SellItemAtSlot {
+                        actor_id: this.owner_actor_id,
+                        slot,
+                        quantity,
+                        item_id,
+                        quality,
+                        unit_price,
+                        currency,
                     },
                 );
                 Ok(())
@@ -7306,30 +7359,50 @@ mod shop_purchase_tests {
         );
     }
 
-    /// A sale takes the item first and pays after, and only when the slot
-    /// holds the item the window asked about, at least that many, at a
-    /// known price (#907).
+    /// A sale is one `SellItemAtSlot` at the price of what the slot holds
+    /// now, and only when the slot still holds the quoted item at the
+    /// quoted quality, at least that many, sellable, and the pay stays
+    /// under the gil cap (#907). A sale also lets the same visit buy with
+    /// the gil it brought in.
     #[test]
-    fn sell_takes_the_item_before_paying_and_checks_the_slot() {
+    fn sell_checks_the_slot_and_prices_what_it_holds() {
         let lua = mlua::Lua::new();
         let queue = CommandQueue::new();
-        let player = LuaPlayer {
+        let rich = LuaPlayer {
             snapshot: PlayerSnapshot {
                 actor_id: 9,
-                inventory: vec![(10_007_507, 5)],
-                // slot 169: 5 mole sinew
-                inventory_slots: vec![(0, 169, 10_007_507, 5, 1)],
+                inventory: vec![(10_007_507, 8), (5_040_001, 1), (1_000_001, 999_999_900)],
+                inventory_slots: vec![
+                    (0, 169, 10_007_507, 5, 1), // 5 mole sinew
+                    (0, 170, 10_007_507, 3, 2), // 3 mole sinew +1
+                    (0, 171, 5_040_001, 1, 1),  // no sell price
+                    (99, 0, 1_000_001, 999_999_900, 1),
+                ],
                 ..Default::default()
             },
             queue: queue.clone(),
         };
-        lua.globals().set("player", player).unwrap();
+        let poor = LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 10,
+                inventory: vec![(10_007_507, 5), (1_000_001, 100)],
+                inventory_slots: vec![(0, 3, 10_007_507, 5, 1), (99, 0, 1_000_001, 100, 1)],
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        };
+        lua.globals().set("player", rich).unwrap();
+        lua.globals().set("poor", poor).unwrap();
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua");
         lua.load(
             "INVENTORY_NORMAL = 0; INVENTORY_CURRENCY = 99; MESSAGE_TYPE_SYSTEM = 0x20;\n\
              INV_ERROR_SUCCESS = 0; INV_ERROR_FULL = 1;\n\
              INV_ERROR_ALREADY_HAS_UNIQUE = 2; INV_ERROR_SYSTEM_ERROR = 3;\n\
-             function GetWorldMaster() return nil end",
+             function GetWorldMaster() return nil end\n\
+             function GetItemGamedata(id)\n\
+               if id == 10007507 then return { sellPrice = 28 } end\n\
+               return { sellPrice = 0 }\n\
+             end",
         )
         .exec()
         .unwrap();
@@ -7340,42 +7413,76 @@ mod shop_purchase_tests {
             lua.load(call).exec().unwrap();
             CommandQueue::drain(&queue)
         };
-
-        // sell 2 of the 5 at 28 each: remove first, then 56 gil
-        let cmds = sell("sellItem(player, 10007507, 2, 1, 28, 169, 1000001)");
-        assert!(
-            matches!(
-                &cmds[..],
+        let sold = |cmds: &[LuaCommand]| -> Option<(u16, i32, u8, i32)> {
+            match cmds {
                 [
-                    LuaCommand::RemoveItemAtSlot {
-                        item_package: 0,
-                        slot: 169,
-                        quantity: Some(2),
+                    LuaCommand::SellItemAtSlot {
+                        slot,
+                        quantity,
+                        item_id: 10_007_507,
+                        quality,
+                        unit_price,
+                        currency: 1_000_001,
                         ..
                     },
-                    LuaCommand::AddItem {
-                        item_package: 99,
-                        item_id: 1_000_001,
-                        quantity: 56,
-                        ..
-                    },
-                    ..
-                ]
-            ),
-            "{cmds:?}"
-        );
-        // refused: another item, more than the stack, an empty slot, no
-        // price, no currency
+                ] => Some((*slot, *quantity, *quality, *unit_price)),
+                _ => None,
+            }
+        };
+
+        // part of a stack, NQ, at 28 each
+        let cmds = sell("sellItem(player, 169, 2, 10007507, 1, 1000001)");
+        assert_eq!(sold(&cmds), Some((169, 2, 1, 28)), "{cmds:?}");
+        // the whole HQ stack at the +1 price
+        let cmds = sell("sellItem(player, 170, 3, 10007507, 2, 1000001)");
+        assert_eq!(sold(&cmds), Some((170, 3, 2, 30)), "{cmds:?}");
+        // the quotes the window showed
+        let q: (u32, u8, i32) = lua
+            .load("return shopSellQuote(player, 170)")
+            .eval()
+            .unwrap();
+        assert_eq!(q, (10_007_507, 2, 30));
+        let unsellable: mlua::Value = lua
+            .load("return select(3, shopSellQuote(player, 171))")
+            .eval()
+            .unwrap();
+        assert!(unsellable.is_nil());
+
         for call in [
-            "sellItem(player, 3011520, 1, 1, 28, 169, 1000001)",
-            "sellItem(player, 10007507, 6, 1, 28, 169, 1000001)",
-            "sellItem(player, 10007507, 1, 1, 28, 170, 1000001)",
-            "sellItem(player, 10007507, 1, 1, nil, 169, 1000001)",
-            "sellItem(player, 10007507, 1, 1, 28, 169, nil)",
+            // quoted another item, or NQ where the slot holds the +1
+            "sellItem(player, 169, 1, 3011520, 1, 1000001)",
+            "sellItem(player, 170, 1, 10007507, 1, 1000001)",
+            // more than the stack, none, fewer than none
+            "sellItem(player, 169, 6, 10007507, 1, 1000001)",
+            "sellItem(player, 169, 0, 10007507, 1, 1000001)",
+            "sellItem(player, 169, -1, 10007507, 1, 1000001)",
+            // an empty slot, an item shops don't buy, no currency
+            "sellItem(player, 172, 1, 10007507, 1, 1000001)",
+            "sellItem(player, 171, 1, 5040001, 1, 1000001)",
+            "sellItem(player, 169, 1, 10007507, 1, nil)",
+            // 5 x 28 = 140 would pass the gil cap of 999,999,999
+            "sellItem(player, 169, 5, 10007507, 1, 1000001)",
         ] {
             let cmds = sell(call);
             assert!(cmds.is_empty(), "{call} sold something: {cmds:?}");
         }
+
+        // A visit that spent all 100 gil, sold 2 for 56, can buy for 50.
+        let cmds = sell("purchaseItem(poor, 0, 3011520, 1, 1, 100, 1000001)");
+        assert!(!cmds.is_empty(), "first buy: {cmds:?}");
+        let cmds = sell("sellItem(poor, 3, 2, 10007507, 1, 1000001)");
+        assert!(sold(&cmds).is_some(), "{cmds:?}");
+        let cmds = sell("purchaseItem(poor, 0, 3011520, 1, 1, 50, 1000001)");
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem {
+                    item_id: 3_011_520,
+                    ..
+                }
+            )),
+            "a buy after the sale in the same visit: {cmds:?}"
+        );
     }
 
     /// When the bag is read fresh on each reply (#678), a visit can buy

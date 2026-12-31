@@ -143,6 +143,7 @@ pub fn install_globals(
                     item_level: item.item_level,
                     equip_level: item.equip_level,
                     price: item.price,
+                    sell_price: item.sell_price,
                     icon: item.icon,
                     rarity: item.rarity,
                 })
@@ -548,4 +549,44 @@ pub fn install_globals(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::ItemData;
+    use std::collections::HashMap;
+
+    // The shop sell flow reads `GetItemGamedata(id).sellPrice` as a field
+    // (PopulaceShopSalesman.lua). It was nil, so every sale errored (#903).
+    #[test]
+    fn item_gamedata_carries_the_sell_price() {
+        let catalogs = Arc::new(Catalogs::default());
+        let mut items = HashMap::new();
+        items.insert(
+            8050125,
+            ItemData {
+                id: 8050125,
+                name: "Linen Trousers".into(),
+                sell_price: 3600,
+                ..Default::default()
+            },
+        );
+        catalogs.install_items(items);
+        let lua = Lua::new();
+        install_globals(
+            &lua,
+            Arc::new(Mutex::new(CommandQueue::default())),
+            catalogs,
+        )
+        .unwrap();
+        let (field, method, missing): (u32, u32, bool) = lua
+            .load(
+                "local d = GetItemGamedata(8050125)
+                 return d.sellPrice, d:GetSellPrice(), GetItemGamedata(1) == nil",
+            )
+            .eval()
+            .unwrap();
+        assert_eq!((field, method, missing), (3600, 3600, true));
+    }
 }

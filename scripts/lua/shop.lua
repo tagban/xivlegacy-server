@@ -68,31 +68,72 @@ function purchaseItem(player, location, itemId, quantity, quality, price, curren
 end
 
 
-function sellItem(player, itemId, quantity, quality, itemPrice, slot, currency)
-    local worldMaster = GetWorldMaster();
-    local bag = player:GetItemPackage(INVENTORY_NORMAL);
-    quantity = math.tointeger(quantity) or 1;
-
-    -- Only pay for what the slot really holds: the item the client asked
-    -- about, at least this many, at a known price in a known currency
-    -- (#907). Anything else sells nothing.
-    local held = bag:GetItemAtSlot(slot);
-    if (held == nil or held.itemId ~= itemId or quantity < 1
-        or (held.quantity ~= nil and quantity > held.quantity) or itemPrice == nil
-        or currency == nil) then
-        return;
+-- What an NPC pays for one of the item at this quality (1 = NQ, 2-4 =
+-- +1 to +3), or nil when shops don't buy it: no sell price in the item
+-- data (0 or unknown).
+function shopSellPrice(itemId, quality)
+    local data = itemId and GetItemGamedata(itemId);
+    local price = data and data.sellPrice;
+    if (price == nil or price <= 0) then
+        return nil;
     end
-    local cost = quantity * itemPrice;
+    if quality == 2 then
+        price = math.floor(price * 1.10);
+    elseif quality == 3 then
+        price = math.floor(price * 1.25);
+    elseif quality == 4 then
+        price = math.floor(price * 1.50);
+    end
+    return price;
+end
 
-    -- Take the item first and pay after, so a sale that fails part way
-    -- can't leave the player both the item and the gil.
-    bag:RemoveItemAtSlot(slot, quantity);
-    player:GetItemPackage(INVENTORY_CURRENCY):AddItem(currency, cost);
-    -- What the visit expects to have left grows by the sale too.
+-- The item, quality and unit price the bag holds at `slot` (0-based) right
+-- now, for the sell window's price box. All nil for an empty slot; the
+-- price is nil when shops don't buy the item.
+function shopSellQuote(player, slot)
+    local held = player:GetItemPackage(INVENTORY_NORMAL):GetItemAtSlot(slot);
+    if (held == nil) then
+        return nil, nil, nil;
+    end
+    local quality = held.quality or 1;
+    return held.itemId, quality, shopSellPrice(held.itemId, quality);
+end
+
+GIL_CAP = 999999999;
+
+-- Sell `quantity` from the bag slot `slot` (0-based) to an NPC. The slot
+-- must still hold the quoted item at the quoted quality and at least that
+-- many; the price comes from what it holds now. The server checks it all
+-- again (and refuses equipped gear), then removes the items and pays for
+-- what it removed in one step (#907). Returns true when the sale was sent.
+function sellItem(player, slot, quantity, quotedItemId, quotedQuality, currency)
+    quantity = math.tointeger(quantity) or 0;
+    local bag = player:GetItemPackage(INVENTORY_NORMAL);
+    local held = bag:GetItemAtSlot(slot);
+    if (held == nil or held.itemId ~= quotedItemId
+        or (held.quality or 1) ~= quotedQuality or currency == nil) then
+        return false;
+    end
+    local quality = held.quality or 1;
+    local price = shopSellPrice(held.itemId, quality);
+    if (price == nil or quantity < 1
+        or (held.quantity ~= nil and quantity > held.quantity)) then
+        return false;
+    end
+    local cost = quantity * price;
+    local balance = player:GetItemPackage(INVENTORY_CURRENCY):GetItemQuantity(currency) or 0;
+    if (balance + cost > GIL_CAP) then
+        return false;
+    end
+
+    -- The server sends "You sell ..." when the sale goes through.
+    bag:SellItemAtSlot(slot, quantity, held.itemId, quality, price, currency);
+    -- What the visit expects to have left grows by the sale too. A buy
+    -- takes the lower of this and the fresh bag, so a refused sale can't
+    -- let a buy spend gil that isn't there.
     local left = leftThisVisit[player];
     if (left ~= nil and left[currency] ~= nil) then
         left[currency] = left[currency] + cost;
     end
-    -- You sell <quantity> <itemId> <quality> for <cost> gil.
-    player:SendGameMessage(player, worldMaster, 25075, MESSAGE_TYPE_SYSTEM, itemId, quality, quantity, cost);
+    return true;
 end

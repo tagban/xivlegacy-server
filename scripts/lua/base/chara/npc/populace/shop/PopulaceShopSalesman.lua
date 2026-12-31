@@ -450,10 +450,12 @@ end
 
 function onEventStarted(player, npc, triggerName)
 
-    npcId = npc:GetActorClassId();
+    -- Locals throughout: a script's globals are shared by everyone talking
+    -- to a shop of this class at once.
+    local npcId = npc:GetActorClassId();
     
     if shopInfo[npcId] == nil then
-        errorMsg = string.format("This PopulaceShopSalesman actor has no shop set. Actor Class Id: %s", npcId);
+        local errorMsg = string.format("This PopulaceShopSalesman actor has no shop set. Actor Class Id: %s", npcId);
         player:SendMessage(MESSAGE_TYPE_SYSTEM_ERROR, "", errorMsg );
         player:EndEvent();
         return;
@@ -554,7 +556,7 @@ function onEventStarted(player, npc, triggerName)
         elseif (choice == menuFacility) and (menuHasFacility == true) then
             if menuId > 0 then
                 local classFacility = (shopInfo[npcId][1] + 1) or 35;
-                facilityChoice = callClientFunction(player, "selectFacility", nil, classFacility, 3);
+                local facilityChoice = callClientFunction(player, "selectFacility", nil, classFacility, 3);
                 
                 if facilityChoice == 1 then 
                     callClientFunction(player, "confirmUseFacility", player, 200);
@@ -585,14 +587,14 @@ function openShopMenu(player, menuId, shopPack, itemRangeStart, itemRangeEnd, sh
     callClientFunction(player, "openShopBuy", player, shopPack, shopCurrency);
 
     while (true) do     
-        buyResult, quantity = callClientFunction(player, "selectShopBuy", player);
+        local buyResult, quantity = callClientFunction(player, "selectShopBuy", player);
         
         if (buyResult == 0) then
             callClientFunction(player, "closeShopBuy", player);                 
             break;
         else
             if itemRangeStart and itemRangeEnd then
-                itemChosen =  (itemRangeStart - 1) + buyResult;
+                local itemChosen =  (itemRangeStart - 1) + buyResult;
                 
                 if (((itemRangeStart-1) + itemChosen) < itemRangeStart) or (itemChosen > itemRangeEnd) then
                         player:SendMessage(0x20, "", "[ERROR] Client selected item exceeds the valid range.");
@@ -621,39 +623,40 @@ end
 function openSellMenu(player)
     callClientFunction(player, "openShopSell", player);
 
+    -- What the price box quoted: the sale must still find that item at
+    -- that quality in the slot (shop.lua's sellItem checks it).
+    local quoteSlot, quoteId, quoteQuality;
+
     while (true) do     
-        sellResult, sellQuantity, sellState, unknown, sellItemSlot = callClientFunction(player, "selectShopSell", player);
+        local sellResult, sellQuantity, sellState, unknown, sellItemSlot = callClientFunction(player, "selectShopSell", player);
             
         if (sellResult == nil) then
             callClientFunction(player, "closeShopSell", player);                    
             break;
-        else
-            if sellState == 1 then
-                itemToSell = player:GetItemPackage(INVENTORY_NORMAL):GetItemAtSlot(sellItemSlot-1);
-                -- An empty slot (the bag changed under the window) sells nothing.
-                gItemSellId = itemToSell and itemToSell.itemId;
-                gItemQuality = itemToSell and itemToSell.quality or 1;
-                gItemPrice = gItemSellId and GetItemGamedata(gItemSellId);
-                -- nil when unknown: sellItem then refuses rather than
-                -- taking the item for nothing.
-                gItemPrice = gItemPrice and gItemPrice.sellPrice;
+        elseif sellState == 1 then
+            -- The client's slot is 1-based.
+            quoteSlot = sellItemSlot and sellItemSlot - 1;
+            local price = nil;
+            quoteId, quoteQuality, price = nil, nil, nil;
+            if quoteSlot ~= nil then
+                quoteId, quoteQuality, price = shopSellQuote(player, quoteSlot);
+            end
+            callClientFunction(player, "informSellPrice", 1, sellItemSlot, price);
 
-                if gItemPrice == nil then
-                    -- no markup on an unknown price
-                elseif gItemQuality == 2 then       -- +1
-                    gItemPrice = (math.floor(gItemPrice * 1.10));
-                elseif gItemQuality == 3 then   -- +2
-                    gItemPrice = (math.floor(gItemPrice * 1.25));
-                elseif gItemQuality == 4 then   -- +3
-                    gItemPrice = (math.floor(gItemPrice * 1.50));
-                end
-
-                callClientFunction(player, "informSellPrice", 1, sellItemSlot, gItemPrice);
-
-            elseif sellState == nil then
-                -- An NPC pays gil for what it buys. (`shopCurrency` is
-                -- onEventStarted's local: it was nil here, so no sale paid.)
-                sellItem(player, gItemSellId, sellQuantity, gItemQuality, gItemPrice, sellItemSlot-1, 1000001);
+        elseif sellState == nil then
+            local slot = sellItemSlot and sellItemSlot - 1;
+            local sold = false;
+            if slot ~= nil and slot == quoteSlot then
+                -- An NPC pays gil for what it buys.
+                sold = sellItem(player, slot, sellQuantity, quoteId, quoteQuality, 1000001);
+            end
+            quoteSlot, quoteId, quoteQuality = nil, nil, nil;
+            if sold then
+                -- The bag closes the sold slot's gap, so every row below it
+                -- moves up one. The open list doesn't redraw: reopen it so
+                -- the rows match the bag again.
+                callClientFunction(player, "closeShopSell", player);
+                callClientFunction(player, "openShopSell", player);
             end
         end
     end

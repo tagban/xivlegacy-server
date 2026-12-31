@@ -5801,6 +5801,22 @@ impl Database {
     /// `GetItemQuantity` answer from.
     /// `(package, slot, itemId, quantity, quality)` for every occupied
     /// inventory slot.
+    /// Whether any class of the character has this item (by server item
+    /// id) in a gear slot.
+    pub async fn is_item_equipped(&self, character_id: u32, server_item_id: u64) -> Result<bool> {
+        self.conn
+            .call_db(move |c| {
+                let n: i64 = c.query_row(
+                    r"SELECT COUNT(*) FROM characters_inventory_equipment
+                      WHERE characterId = :c AND itemId = :i",
+                    named_params! { ":c": character_id, ":i": server_item_id as i64 },
+                    |r| r.get(0),
+                )?;
+                Ok(n > 0)
+            })
+            .await
+    }
+
     pub async fn item_slots(
         &self,
         character_id: u32,

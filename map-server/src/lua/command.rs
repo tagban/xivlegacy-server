@@ -626,6 +626,24 @@ pub enum LuaCommand {
         item_package: u16,
         slot: u16,
         quantity: Option<i32>,
+        /// The server item id the caller expects at the slot (the client's
+        /// discard sends it): anything else there is left alone, so a
+        /// window that hasn't redrawn can't discard the wrong item.
+        expected_unique_id: Option<u64>,
+    },
+    /// `package:SellItemAtSlot(slot, quantity, itemId, quality, unitPrice,
+    /// currency)`: an NPC sale as one step. The server checks the slot
+    /// still holds that item at that quality, at least that many, not
+    /// equipped, and that the pay stays under the gil cap; then it removes
+    /// the items and pays for what it removed. Anything else sells nothing.
+    SellItemAtSlot {
+        actor_id: u32,
+        slot: u16,
+        quantity: i32,
+        item_id: u32,
+        quality: u8,
+        unit_price: i32,
+        currency: u32,
     },
     AddQuest {
         player_id: u32,
