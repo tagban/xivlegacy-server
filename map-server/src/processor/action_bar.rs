@@ -91,11 +91,15 @@ impl PacketProcessor {
             const BORDER: u16 = 0x20;
             match change {
                 BarChange::Set { slot, command } => {
+                    // A newly set action starts on its cooldown (pmeteor
+                    // `EquipAbility`), like one learned at a level-up.
+                    let recast_end = self.recast_end_from_now(command);
                     self.apply_equip_ability(
                         player_id,
                         bar_class,
                         u32::from(command),
                         slot + BORDER,
+                        recast_end,
                     )
                     .await
                 }
@@ -117,6 +121,17 @@ impl PacketProcessor {
             event_name,
         };
         Box::pin(self.apply_event_script_commands(handle, vec![end])).await;
+    }
+
+    /// `now + command's max recast` in unix seconds (now, when unknown).
+    fn recast_end_from_now(&self, command: u16) -> u32 {
+        let max_recast = self
+            .lua
+            .as_ref()
+            .and_then(|l| l.catalogs().battle_commands.read().ok())
+            .and_then(|m| m.get(&command).map(|c| c.max_recast_time_seconds))
+            .unwrap_or(0);
+        common::utils::unix_timestamp().saturating_add(max_recast)
     }
 
     async fn send_world_master_message(&self, handle: &ActorHandle, text_id: u16) {

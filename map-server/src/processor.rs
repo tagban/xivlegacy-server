@@ -2400,7 +2400,8 @@ impl PacketProcessor {
                 command_id,
                 hotbar_slot,
             } => {
-                self.apply_equip_ability(player_id, class_id, command_id, hotbar_slot)
+                // GM and script equips start ready (no cooldown).
+                self.apply_equip_ability(player_id, class_id, command_id, hotbar_slot, 0)
                     .await;
             }
             LC::UnequipAbility {
@@ -5759,12 +5760,16 @@ impl PacketProcessor {
         .await;
     }
 
+    /// `recast_end` (unix seconds, 0 = ready) is the slot's cooldown end:
+    /// the Actions menu passes `now + max recast`, so removing an action
+    /// and setting it again can't skip its cooldown (#893).
     async fn apply_equip_ability(
         &self,
         player_id: u32,
         class_id: u8,
         command_id: u32,
         hotbar_slot: u16,
+        recast_end: u32,
     ) {
         // Monster Mode: the hotbar holds the monster's moves; the
         // player's own hotbar isn't edited until they turn back.
@@ -5775,7 +5780,7 @@ impl PacketProcessor {
         let zero_based_slot = hotbar_slot.saturating_sub(COMMAND_BORDER);
         if let Err(e) = self
             .db
-            .equip_ability(player_id, class_id, zero_based_slot, command_id, 0)
+            .equip_ability(player_id, class_id, zero_based_slot, command_id, recast_end)
             .await
         {
             tracing::warn!(
@@ -5801,12 +5806,12 @@ impl PacketProcessor {
                 .find(|e| e.hotbar_slot == zero_based_slot)
             {
                 entry.command_id = masked;
-                entry.recast_time = 0;
+                entry.recast_time = recast_end;
             } else {
                 c.chara.hotbar.push(crate::gamedata::HotbarEntry {
                     hotbar_slot: zero_based_slot,
                     command_id: masked,
-                    recast_time: 0,
+                    recast_time: recast_end,
                 });
             }
         }
@@ -13159,6 +13164,126 @@ mod change_job_tests {
         }];
         processor.apply_event_script_commands(&handle, back).await;
         assert_eq!(job().await, 0, "back to the class");
+    }
+}
+
+#[cfg(test)]
+mod action_bar_cooldown_tests {
+    use super::*;
+    use common::db::ConnCallExt;
+    use common::luaparam::LuaParam;
+
+    /// An action used from the bar is on cooldown. Removing it in the
+    /// Actions menu and setting it again must not make it ready (#893):
+    /// the set starts it on its full cooldown.
+    #[tokio::test]
+    async fn removing_and_setting_an_action_again_keeps_it_on_cooldown() {
+        const PLAYER: u32 = 9;
+        const PUMMEL: u16 = 27110;
+        let db = Arc::new(
+            Database::open(common::test_db::fresh_blocking())
+                .await
+                .expect("db"),
+        );
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (9, 0, 0, 0, 'Bar Setter')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("seed character");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
+        let lua = Arc::new(crate::lua::LuaEngine::new(root));
+        let mut commands = std::collections::HashMap::new();
+        commands.insert(
+            PUMMEL,
+            crate::gamedata::BattleCommand {
+                id: PUMMEL,
+                job: crate::gamedata::CLASSID_PUG,
+                level: 1,
+                max_recast_time_seconds: 60,
+                ..Default::default()
+            },
+        );
+        lua.catalogs().install_battle_commands(commands);
+
+        // A gladiator 30 with pugilist 30, Pummel in slot 2, just used.
+        let now = common::utils::unix_timestamp();
+        let registry = Arc::new(ActorRegistry::new());
+        let mut player = Character::new(PLAYER);
+        player.chara.class = i16::from(crate::gamedata::CLASSID_GLA);
+        player.chara.level = 30;
+        player.battle_save.skill_level[crate::gamedata::CLASSID_GLA as usize] = 30;
+        player.battle_save.skill_level[crate::gamedata::CLASSID_PUG as usize] = 30;
+        player.chara.hotbar = vec![crate::gamedata::HotbarEntry {
+            hotbar_slot: 1,
+            command_id: u32::from(PUMMEL),
+            recast_time: now + 60,
+        }];
+        registry
+            .insert(ActorHandle::new(PLAYER, ActorKindTag::Player, 0, 0, player))
+            .await;
+        let processor = PacketProcessor {
+            db: db.clone(),
+            world: Arc::new(WorldManager::new()),
+            registry: registry.clone(),
+            lua: Some(lua),
+            cmd: None,
+        };
+        let handle = registry.get(PLAYER).await.expect("player");
+        let menu =
+            |slot: u32, command: u32| vec![LuaParam::UInt32(slot), LuaParam::UInt32(command)];
+
+        // Remove it (slot 2, command 0), then set it again (first free slot).
+        processor
+            .apply_equip_ability_command(&handle, 0xA0F0_2EEA, "commandForced".into(), &menu(2, 0))
+            .await;
+        assert!(
+            handle.character.read().await.chara.hotbar.is_empty(),
+            "removed"
+        );
+        processor
+            .apply_equip_ability_command(
+                &handle,
+                0xA0F0_2EEA,
+                "commandForced".into(),
+                &menu(0, u32::from(PUMMEL)),
+            )
+            .await;
+
+        // The bar entry the use check reads (`recast_end > now` refuses).
+        let recast_end = handle
+            .character
+            .read()
+            .await
+            .chara
+            .hotbar
+            .iter()
+            .find(|e| (e.command_id & 0xFFFF) as u16 == PUMMEL)
+            .map(|e| e.recast_time)
+            .expect("set again");
+        let now = common::utils::unix_timestamp();
+        assert!(
+            recast_end > now,
+            "still refused right after setting it again"
+        );
+        assert!(
+            recast_end >= now + 59,
+            "a full cooldown: {recast_end} vs {now}"
+        );
+        // Once the time is up it can be used.
+        assert!(recast_end <= now + 60, "ready after the cooldown");
+        // And the database row carries the same end, so a relog keeps it.
+        let saved = db
+            .load_hotbar(PLAYER, crate::gamedata::CLASSID_GLA)
+            .await
+            .expect("load");
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].recast_time, recast_end);
     }
 }
 
