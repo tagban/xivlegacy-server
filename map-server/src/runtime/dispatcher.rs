@@ -1454,8 +1454,14 @@ const DRAGOON_JUMPS: [(u16, u64); 2] = [(27266, JUMP_AIR_MS), (27267, ELUSIVE_JU
 /// so 2.1 s never outlasts the landing.
 const JUMP_AIR_MS: u64 = 2100;
 /// Elusive Jump: the client shows its effect from about 1.4 to 2.6 s but
-/// no leap to time, so 1.5 s is ours (unsourced).
+/// no leap of its own, so the server moves the dragoon back (#958) and the
+/// air time is that slide (1.5 s, ours: unsourced).
 const ELUSIVE_JUMP_AIR_MS: u64 = 1500;
+const ELUSIVE_JUMP_ID: u16 = 27267;
+/// How far Elusive Jump goes back. The client only says "far behind you"
+/// (JP: 自身の後方に大きくバックジャンプ, a big back-jump), so 10 yalms is
+/// ours (unsourced).
+pub(crate) const ELUSIVE_JUMP_YALMS: f32 = 10.0;
 
 /// A physical attack on a dragoon in the air misses: the normal miss
 /// roll, with no chance to hit.
@@ -1712,11 +1718,30 @@ pub(crate) fn knockback_destination(
         (dx, dz) = (dx / len, dz / len);
     }
     let distance = KNOCKBACK_YALMS_PER_LEVEL * f32::from(level.max(1));
+    ground_path(at, (dx, dz), distance, &mut ground, |_, _| false)
+}
+
+/// Walk `distance` yalms from `at` along the unit ground direction `dir` in
+/// short steps over `ground` (the floor under a point nearest a height,
+/// `None` off the mesh, `Err` when unknown) and return the last step that
+/// no wall, cliff, mesh edge or `blocked` point (x, z) stops. Unknown terrain
+/// leaves the actor where it is.
+pub(crate) fn ground_path(
+    at: common::Vector3,
+    dir: (f32, f32),
+    distance: f32,
+    mut ground: impl FnMut(f32, f32, f32) -> Result<Option<f32>, ()>,
+    mut blocked: impl FnMut(f32, f32) -> bool,
+) -> common::Vector3 {
+    let (dx, dz) = dir;
     let steps = (distance / KNOCKBACK_STEP_YALMS).ceil() as u32;
     let mut pos = at;
     for k in 1..=steps {
         let d = (KNOCKBACK_STEP_YALMS * k as f32).min(distance);
         let (x, z) = (at.x + dx * d, at.z + dz * d);
+        if blocked(x, z) {
+            break;
+        }
         match ground(x, z, pos.y) {
             // No terrain for this zone (no 1.23b install, or a zone the
             // terrain doesn't cover): a blind push can end inside a wall or
@@ -1810,6 +1835,30 @@ async fn apply_knockback(
         duration_ms,
         "knockback"
     );
+    slide_actor(&t, at, to, face, duration_ms, registry, world).await;
+}
+
+/// Move `t` from `at` to `to` (on the ground) over `duration_ms`, facing
+/// `face`: a sped-up run for everyone around, the stored position, and for a
+/// player the in-zone warp with the slide note (our clients slide on it, others
+/// just land there).
+async fn slide_actor(
+    t: &crate::runtime::actor_registry::ActorHandle,
+    at: common::Vector3,
+    to: common::Vector3,
+    face: f32,
+    duration_ms: u16,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+) {
+    let target_id = t.actor_id;
+    let (dx, dz) = (to.x - at.x, to.z - at.z);
+    let distance = (dx * dx + dz * dz).sqrt();
+    let (dir_x, dir_z) = if distance > 1e-4 {
+        (dx / distance, dz / distance)
+    } else {
+        (0.0, 0.0)
+    };
     // Everyone around: a quick run back to the spot, still facing the
     // attacker. The run speed goes up for the slide and back after it.
     let multiplier = knockback_speed_multiplier(distance, duration_ms);
@@ -1867,6 +1916,123 @@ async fn apply_knockback(
         );
         send_to_self_if_player(registry, world, target_id, pkt.to_bytes()).await;
     }
+}
+
+/// Where Elusive Jump lands a dragoon standing at `at` and facing `facing`:
+/// [`ELUSIVE_JUMP_YALMS`] straight back, over `ground` like a knockback, and
+/// never into `blocked` points (a zone line: seam box or push circle).
+pub(crate) fn elusive_jump_destination(
+    at: common::Vector3,
+    facing: f32,
+    ground: impl FnMut(f32, f32, f32) -> Result<Option<f32>, ()>,
+    blocked: impl FnMut(f32, f32) -> bool,
+) -> common::Vector3 {
+    // 1.0 rotation: 0 faces +z, π/2 faces +x (`look_at_rotation`); back is
+    // the opposite way.
+    let back = (-facing.sin(), -facing.cos());
+    ground_path(at, back, ELUSIVE_JUMP_YALMS, ground, blocked)
+}
+
+/// Elusive Jump's back-jump (#958): the dragoon lands
+/// [`ELUSIVE_JUMP_YALMS`] behind where they face, still facing the same way,
+/// over [`ELUSIVE_JUMP_AIR_MS`]. Bound (or dead), they stay put; the evasion
+/// and enmity drop still apply (no 1.0 rule found either way; ours). It never
+/// crosses into a seamless zone box or an armed push circle (zone exits) the
+/// dragoon isn't already in, and with no terrain for the zone (dungeons,
+/// interiors) it doesn't move.
+async fn apply_back_jump(
+    actor_id: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    zone: &Arc<RwLock<Zone>>,
+) {
+    let Some(t) = registry.get(actor_id).await else {
+        return;
+    };
+    let (at, facing) = {
+        let c = t.character.read().await;
+        let bound = c.status_effects.has(crate::status::ids::STATUS_BIND)
+            || c.status_effects.has(crate::status::ids::STATUS_BIND2);
+        if !c.is_alive() || bound {
+            return;
+        }
+        (c.base.position(), c.base.rotation)
+    };
+    let zone_id = t.zone_id;
+    let (zone_name, region_id) = {
+        let z = zone.read().await;
+        (z.core.zone_name.clone(), u32::from(z.core.region_id))
+    };
+    // This zone's seam boxes (field zone lines): a box the dragoon already
+    // stands in is theirs; landing in any other would change zones.
+    let boxes: Vec<[f32; 4]> = world
+        .seamless_boundaries_for(region_id)
+        .await
+        .iter()
+        .filter(|b| b.zone_id_1 == zone_id || b.zone_id_2 == zone_id)
+        .flat_map(|b| {
+            [
+                [b.zone1_x1, b.zone1_y1, b.zone1_x2, b.zone1_y2],
+                [b.zone2_x1, b.zone2_y1, b.zone2_x2, b.zone2_y2],
+                [b.merge_x1, b.merge_y1, b.merge_x2, b.merge_y2],
+            ]
+        })
+        .collect();
+    // Push circles that are on (zone exits such as the region borders,
+    // armed quest triggers): the client fires one when its player lands in
+    // it, so the jump stops short of any the dragoon isn't already in.
+    let mut circles: Vec<(f32, f32, f32)> = Vec::new();
+    for h in registry.actors_in_zone(zone_id).await {
+        if h.kind != crate::runtime::actor_registry::ActorKindTag::Npc {
+            continue;
+        }
+        let c = h.character.read().await;
+        for pc in c
+            .base
+            .event_conditions
+            .push_circle
+            .iter()
+            .filter(|pc| pc.is_enabled)
+        {
+            circles.push((c.base.position_x, c.base.position_z, pc.radius));
+        }
+    }
+    let in_circle = |&(cx, cz, r): &(f32, f32, f32), x: f32, z: f32| {
+        (x - cx).powi(2) + (z - cz).powi(2) <= r * r
+    };
+    let inside = |b: &[f32; 4], x: f32, z: f32| {
+        crate::data::check_pos_in_bounds(x, z, b[0], b[1], b[2], b[3])
+    };
+    let to = elusive_jump_destination(
+        at,
+        facing,
+        |x, z, near| match crate::terrain::floors(&zone_name, x, z) {
+            crate::terrain::Floors::Known(f) => Ok(knockback_floor(&f, near)),
+            crate::terrain::Floors::Unknown => Err(()),
+        },
+        |x, z| {
+            boxes
+                .iter()
+                .any(|b| inside(b, x, z) && !inside(b, at.x, at.z))
+                || circles
+                    .iter()
+                    .any(|c| in_circle(c, x, z) && !in_circle(c, at.x, at.z))
+        },
+    );
+    if (to.x - at.x).abs() < 1e-3 && (to.z - at.z).abs() < 1e-3 {
+        return;
+    }
+    tracing::debug!(actor = actor_id, from = ?at, to = ?to, "elusive jump");
+    slide_actor(
+        &t,
+        at,
+        to,
+        facing,
+        ELUSIVE_JUMP_AIR_MS as u16,
+        registry,
+        world,
+    )
+    .await;
 }
 
 /// How long a knockback slide of `distance` yalms takes: fast, a bit
@@ -3942,6 +4108,11 @@ async fn resolve_action(
     // shows (the server owns positions; a player's client is sent there).
     for (target_id, level) in knockbacks {
         apply_knockback(attacker_actor_id, target_id, level, registry, world, zone).await;
+    }
+    // Elusive Jump: the back-jump the client text promises (#958). By id:
+    // only the player action moves.
+    if command.id == ELUSIVE_JUMP_ID && attacker_handle.is_player() {
+        apply_back_jump(attacker_actor_id, registry, world, zone).await;
     }
 
     // A boss's summoning move calls its adds once it lands.

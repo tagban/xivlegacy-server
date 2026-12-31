@@ -107,8 +107,12 @@ function onPush(player, quest, npc)
 	local sequence = quest:getSequence();
 	if (npc:GetActorClassId() == ALEPORT and player:GetDirector() == nil) then
 		if (sequence == SEQ_005) then
-			-- the betrayal and the machina (false: fade back in where you stand)
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_NQ", false);
+			-- the betrayal and the machina. The scene's last argument picks
+			-- the fade-in: true = startFadeInCutSceneDefault (fade back in where
+			-- you stand); anything else = startFadeInCutSceneAfterWarp, which
+			-- keeps movement and targeting locked until a warp, and the in-place
+			-- duty entry below is not one (launcher #98).
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_NQ", true);
 			quest:StartSequence(SEQ_010);
 			startGcl103Content(player, quest);
 			return;
