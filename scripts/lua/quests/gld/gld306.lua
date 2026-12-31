@@ -162,6 +162,8 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent012");
 		quest:StartSequence(SEQ_010);
 	elseif (seq == SEQ_010 and npcClassId == ENPC_SENCE) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_PURE_METAL_ORE, 1}, {ITEM_GLASS_SHARDS, 1}, {ITEM_SILVERWATER, 1}})) then player:EndEvent(); return; end
 		-- She checks the bag and lets you take the materials.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent012_5");
 		bag:AddItem(ITEM_PURE_METAL_ORE, 1, 1);

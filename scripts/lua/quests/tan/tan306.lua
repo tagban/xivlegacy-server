@@ -237,6 +237,8 @@ function onPush(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 		quest:StartSequence(SEQ_020);
 	elseif (npcClassId == ENPC_GATHERING and seq == SEQ_020) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_DAMAGED_BOOTS, 1}})) then player:EndEvent(); return; end
 		-- The pupil who took everything; talked round, he gives up a pair
 		-- of boots.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent023");

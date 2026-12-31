@@ -242,3 +242,17 @@ function printf(s, ...)
         print(s);
     end;
 end;
+-- Quest items and a full bag (#918). A quest step that gives a normal-bag
+-- item asks first, before any scene, step, flag, removal or gil: with no
+-- room it says so and changes nothing, so the player makes room and talks
+-- again. gives = { {itemId, qty[, quality]}, ... }; takes = the items the
+-- same step removes ({ {itemId, qty}, ... }), whose emptied slots count.
+QUEST_BAG_FULL_MESSAGE = 60022; -- "Your inventory is full."
+
+function questBagHasRoom(player, gives, takes)
+	if (player:GetItemPackage(INVENTORY_NORMAL):HasRoomFor(gives, takes)) then
+		return true;
+	end
+	player:SendGameMessage(player, GetWorldMaster(), QUEST_BAG_FULL_MESSAGE, MESSAGE_TYPE_SYSTEM);
+	return false;
+end

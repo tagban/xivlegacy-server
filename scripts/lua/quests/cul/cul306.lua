@@ -210,9 +210,12 @@ function onTalk(player, quest, npc, eventName)
 		warpTo(player, LIMSA_ZONE, CHARLYS_DESK);
 		return;
 	elseif (TALKS[seq] ~= nil and TALKS[seq][npcClassId] ~= nil) then
-		delegate(player, quest, TALKS[seq][npcClassId]);
 		local give = GIVES[npcClassId];
-		if (seq == SEQ_050 and give ~= nil and not quest:GetData():GetFlag(give.flag)) then
+		local giving = (seq == SEQ_050 and give ~= nil and not quest:GetData():GetFlag(give.flag));
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (giving and not questBagHasRoom(player, {{give.item, give.qty}})) then player:EndEvent(); return; end
+		delegate(player, quest, TALKS[seq][npcClassId]);
+		if (giving) then
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(give.item, give.qty, 1);
 			quest:GetData():SetFlag(give.flag);
 		end

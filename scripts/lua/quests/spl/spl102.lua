@@ -95,14 +95,16 @@ end
 local function officerTalk(player, quest, city, site)
 	local data = quest:GetData();
 	local ash = 0;
-	if (data:GetFlag(FLAG_PENDING + city)) then
-		ash = ash + M.ASH_PER_BOMBARD;
-		data:ClearFlag(FLAG_PENDING + city);
+	local bombard = data:GetFlag(FLAG_PENDING + city);
+	local king = data:GetFlag(FLAG_KING_PENDING + city);
+	if (bombard) then ash = ash + M.ASH_PER_BOMBARD; end
+	if (king) then ash = ash + M.ASH_PER_KING; end
+	-- Room first (#918): with a full bag the ash stays pending.
+	if (ash > 0 and not questBagHasRoom(player, {{M.BOMBARD_ASH, ash}})) then
+		return;
 	end
-	if (data:GetFlag(FLAG_KING_PENDING + city)) then
-		ash = ash + M.ASH_PER_KING;
-		data:ClearFlag(FLAG_KING_PENDING + city);
-	end
+	if (bombard) then data:ClearFlag(FLAG_PENDING + city); end
+	if (king) then data:ClearFlag(FLAG_KING_PENDING + city); end
 	local spl0i1 = GetStaticActor("Spl0i1");
 	if (ash > 0) then
 		callClientFunction(player, "delegateEvent", player, spl0i1, "processEventSUMFESGAME001", 0, 1, site.variant);

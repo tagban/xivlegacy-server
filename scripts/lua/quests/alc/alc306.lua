@@ -122,6 +122,8 @@ function onTalk(player, quest, npc, eventName)
 		player:EndEvent();
 		return;
 	elseif (seq == SEQ_000 and npcClassId == ENPC_DAMIELLIOT) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_POULTICE, 1}})) then player:EndEvent(); return; end
 		-- The Echo (1 = look into his past): the fallen boy, his story and
 		-- the poultice.
 		local echo = callClientFunction(player, "delegateEvent", player, quest, "processEvent005");

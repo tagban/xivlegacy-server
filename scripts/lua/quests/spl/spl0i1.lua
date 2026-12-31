@@ -125,6 +125,8 @@ function onTalk(player, quest, npc, eventName)
 		if (site ~= nil and classId == site.officer) then
 			local data = quest:GetData();
 			if (data:GetFlag(FLAG_PENDING + i - 1)) then
+				-- Room first (#918): a full bag changes nothing; make room and talk again.
+				if (not questBagHasRoom(player, {{site.ash, M.ASH_2011}})) then player:EndEvent(); return; end
 				event(player, quest, "processEventSUMFESGAME001", 0, 1, site.variant);
 				moonfireBag(player):AddItem(site.ash, M.ASH_2011, 1);
 				data:ClearFlag(FLAG_PENDING + i - 1);

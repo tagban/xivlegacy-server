@@ -173,6 +173,8 @@ function onTalk(player, quest, npc, eventName)
 		GetWorldManager():DoZoneChange(player, LALATTA_SPOT[1], nil, 0, 15, LALATTA_SPOT[2], LALATTA_SPOT[3], LALATTA_SPOT[4], LALATTA_SPOT[5]);
 		return;
 	elseif (npcClassId == ENPC_LALATTA and seq == SEQ_010) then
+		-- Room first (#918): a full bag changes nothing; make room and talk again.
+		if (not questBagHasRoom(player, {{ITEM_DAMAGED_ARMOR, 1}})) then player:EndEvent(); return; end
 		-- tan20020: she gives you the Wailers' armor to mend.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 		bag:AddItem(ITEM_DAMAGED_ARMOR, 1, 1);
@@ -181,6 +183,8 @@ function onTalk(player, quest, npc, eventName)
 		if (bag:HasItem(ITEM_REPAIRED_ARMOR)) then
 			-- The repair handed over; tan20030: her own attempt in tatters.
 			-- It ends on an after-warp fade.
+			-- Room first (#918): a full bag changes nothing; make room and talk again.
+			if (not questBagHasRoom(player, {{ITEM_ARMOR_REMNANTS, 1}}, {{ITEM_REPAIRED_ARMOR, 1}, {ITEM_DAMAGED_ARMOR, 1}})) then player:EndEvent(); return; end
 			bag:RemoveItem(ITEM_REPAIRED_ARMOR, 1);
 			if (bag:HasItem(ITEM_DAMAGED_ARMOR)) then
 				bag:RemoveItem(ITEM_DAMAGED_ARMOR, 1);
