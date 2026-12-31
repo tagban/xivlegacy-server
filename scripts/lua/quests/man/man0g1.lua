@@ -855,21 +855,28 @@ function onNpcLS(player, quest, from, msgStep)
 	local msgPack;
 
 	if (from == 1) then
-		-- Get the right msg pack
-		if (sequence == SEQ_005) then
-			msgPack = 1;		
-		elseif (sequence == SEQ_015 and quest:GetData():GetCounter(CNTR_SEQ15_LTW) ~= 1 and quest:GetData():GetCounter(CNTR_SEQ15_CNJ) ~= 3) then
-			msgPack = 2;
-		elseif ((sequence == SEQ_015 and quest:GetData():GetCounter(CNTR_SEQ15_LTW) >= 1 and quest:GetData():GetCounter(CNTR_SEQ15_CNJ) >= 3) or sequence == SEQ_040) then
-			msgPack = 3;
-		elseif (sequence == SEQ_075 or sequence == SEQ_080) then
-			msgPack = 4;
-		elseif (sequence == SEQ_100 or sequence == SEQ_105) then
+		-- The latest call made by this step: one can be opened late.
+		local data = quest:GetData();
+		local guildsDone = data:GetCounter(CNTR_SEQ15_LTW) >= 1 and data:GetCounter(CNTR_SEQ15_CNJ) >= 3;
+		if (sequence >= SEQ_100) then
 			msgPack = 5;
+		elseif (sequence >= SEQ_075) then
+			msgPack = 4;
+		elseif (sequence >= SEQ_040 or (sequence == SEQ_015 and guildsDone)) then
+			msgPack = 3;
+		elseif (sequence == SEQ_015) then
+			msgPack = 2;
+		elseif (sequence >= SEQ_005) then
+			msgPack = 1;
 		end
-		
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, msgPack, msgStep);
+		if (line == nil) then
+			player:EndEvent();
+			return;
+		end
+
 		-- Quick way to handle all msgs nicely.
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep], MESSAGE_TYPE_NPC_LINKSHELL, 1300018);
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, 1300018);
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else
@@ -882,7 +889,7 @@ function onNpcLS(player, quest, from, msgStep)
 			wait(3);
 			closeTutorialWidget(player);
 			endTutorialMode(player);
-		elseif (sequence == SEQ_015 and quest:GetData():GetCounter(CNTR_SEQ15_LTW) >= 1 and quest:GetData():GetCounter(CNTR_SEQ15_CNJ) >= 3) then
+		elseif (sequence == SEQ_015 and guildsDone) then
 			quest:StartSequenceForNpcLs(SEQ_040);
 		elseif (sequence == SEQ_075) then
 			quest:StartSequenceForNpcLs(SEQ_080);

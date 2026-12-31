@@ -616,6 +616,11 @@ function seq015_onTalk(player, quest, npc, classId)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent017_4");
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent017_2");
+			-- Both errands are done and only her linkpearl call moves the
+			-- quest on: ring it again for a player who missed it.
+			if (subseqGSM >= 1 and subseqGLD >= 5) then
+				seq015_endSequence(player, quest);
+			end
 		end
 	-- GSM leg
 	elseif (classId == ELECOTTE) then
@@ -1027,19 +1032,21 @@ function onNpcLS(player, quest, from, msgStep)
 	local msgPack;
 
 	if (from == 1) then
-		if (sequence == SEQ_015 or sequence == SEQ_045) then
-			msgPack = 1;
-		elseif (sequence == SEQ_075 or sequence == SEQ_080) then
-			msgPack = 2;
-		elseif (sequence == SEQ_100 or sequence == SEQ_105) then
+		-- The latest call made by this step: one can be opened late.
+		if (sequence >= SEQ_100) then
 			msgPack = 3;
+		elseif (sequence >= SEQ_075) then
+			msgPack = 2;
+		elseif (sequence >= SEQ_015) then
+			msgPack = 1;
 		end
-		if (msgPack == nil) then
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, msgPack, msgStep);
+		if (line == nil) then
 			player:EndEvent();
 			return;
 		end
 
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep], MESSAGE_TYPE_NPC_LINKSHELL, MOMODI_DISPLAY_ID);
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, MOMODI_DISPLAY_ID);
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else

@@ -905,19 +905,26 @@ function onNpcLS(player, quest, from, msgStep)
 	local msgPack;
 
 	if (from == 1) then
-		-- Get the right msg pack
-		if (sequence == SEQ_003) then
-			msgPack = 1;
-		elseif (sequence == SEQ_007 or sequence == SEQ_035) then
-			msgPack = 2;
-		elseif (sequence == SEQ_070 or sequence == SEQ_075) then
-			msgPack = 3;
-		elseif (sequence == SEQ_090 or sequence == SEQ_092) then
+		-- The latest call made by this step: one can be opened late.
+		local data = quest:GetData();
+		local guildsDone = data:GetCounter(CNTR_SEQ7_CUL) >= 1 and data:GetCounter(CNTR_SEQ7_MSK) >= 4;
+		if (sequence >= SEQ_090) then
 			msgPack = 4;
-		end	
-				
+		elseif (sequence >= SEQ_070) then
+			msgPack = 3;
+		elseif (sequence >= SEQ_035 or (sequence == SEQ_007 and guildsDone)) then
+			msgPack = 2;
+		elseif (sequence >= SEQ_003) then
+			msgPack = 1;
+		end
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, msgPack, msgStep);
+		if (line == nil) then
+			player:EndEvent();
+			return;
+		end
+
 		-- Quick way to handle all msgs nicely.
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep], MESSAGE_TYPE_NPC_LINKSHELL, 1000015);
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, 1000015);
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else
@@ -936,7 +943,7 @@ function onNpcLS(player, quest, from, msgStep)
 			showTutorialSuccessWidget(player, 9080);
 			closeTutorialWidget(player);
 			endTutorialMode(player);
-		elseif (sequence == SEQ_007) then
+		elseif (sequence == SEQ_007 and guildsDone) then
 			quest:StartSequenceForNpcLs(SEQ_035);
 		elseif (sequence == SEQ_070) then
 			quest:StartSequenceForNpcLs(SEQ_075);

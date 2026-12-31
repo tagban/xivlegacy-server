@@ -19737,6 +19737,98 @@ async fn runtime_drain_applies_player_set_npc_ls_glow() {
     );
 }
 
+/// A quest script that fails while an NPC linkpearl call is being read must
+/// not leave the player inside the event (seven story quests did: the click
+/// got no reply at all). And a login says again which calls are unread.
+#[tokio::test]
+async fn failed_linkpearl_call_closes_the_event_and_login_reminds() {
+    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::lua::LuaEngine;
+    use crate::packets::opcodes::OP_END_EVENT;
+    use crate::processor::PacketProcessor;
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let script_root = common::test_tmp::dir().join(format!("garlemald-lscall-{nanos}"));
+    std::fs::create_dir_all(script_root.join("quests/man")).unwrap();
+    std::fs::write(
+        script_root.join("quests/man/man200.lua"),
+        "function onNpcLS(player, quest, from, step) local t = nil; return t[1]; end",
+    )
+    .unwrap();
+
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let db = Arc::new(crate::database::Database::open(tempdb()).await.expect("db"));
+    let lua = Arc::new(LuaEngine::new(&script_root));
+    let mut quests = std::collections::HashMap::new();
+    quests.insert(
+        110_013u32,
+        crate::gamedata::QuestMeta {
+            id: 110_013,
+            quest_name: "Fade to White".to_string(),
+            class_name: "Man200".to_string(),
+            prerequisite: 0,
+            min_level: 18,
+        },
+    );
+    lua.catalogs().install_quests(quests);
+
+    let mut player = Character::new(42);
+    let mut quest = Quest::new(quest_actor_id(110_013), "Man200".to_string());
+    quest.set_npc_ls_from(1);
+    player.quest_journal.add(quest);
+    player.event_session.current_event_owner = 0xA0F0_5E95;
+    player.event_session.current_event_name = "commandRequest".to_string();
+    registry
+        .insert(ActorHandle::new(42, ActorKindTag::Player, 181, 99, player))
+        .await;
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(64);
+    world.register_client(99, ClientHandle::new(99, tx)).await;
+    let processor = PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: Some(lua.clone()),
+        cmd: None,
+    };
+    let mut opcodes = || {
+        let mut seen = Vec::new();
+        while let Ok(bytes) = rx.try_recv() {
+            let mut offset = 0;
+            while offset < bytes.len() {
+                let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                    break;
+                };
+                seen.push(sub.game_message.opcode);
+            }
+        }
+        seen
+    };
+
+    let handle = registry.get(42).await.unwrap();
+    processor.handle_npc_ls_chat(&handle, &[]).await;
+    let ends = opcodes().iter().filter(|&&o| o == OP_END_EVENT).count();
+    assert_eq!(ends, 1, "the failed call must close its event once");
+
+    // No event open: nothing to close.
+    processor.handle_npc_ls_chat(&handle, &[]).await;
+    assert!(!opcodes().contains(&OP_END_EVENT));
+
+    crate::runtime::quest_apply::remind_unread_npc_ls_calls(99, &registry, &world).await;
+    assert_eq!(opcodes().len(), 1, "one line for the one unread call");
+    handle.character.write().await.quest_journal.slots[0]
+        .as_mut()
+        .unwrap()
+        .clear_npc_ls();
+    crate::runtime::quest_apply::remind_unread_npc_ls_calls(99, &registry, &world).await;
+    assert!(opcodes().is_empty(), "nothing unread, nothing said");
+
+    let _ = std::fs::remove_dir_all(script_root);
+}
+
 /// #827: a leve started at an Aetherial Gate (`AetheryteChild.lua`) never
 /// began, because the gate still called the old director API
 /// (`CreateGuildleveDirector`, `GetGuildleveDirector`), which this server
