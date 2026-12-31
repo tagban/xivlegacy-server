@@ -2758,6 +2758,28 @@ impl WorldManager {
                 })
                 .collect()
         };
+        // "Additional Actions n/m" for the Actions menu (#893).
+        let other_class_abilities = {
+            let c = actor_handle.character.read().await;
+            let commands = catalogs.and_then(|c| c.battle_commands.read().ok());
+            let owner = crate::runtime::action_bar::BarOwner {
+                class: c.chara.class.max(0) as u8,
+                job: c.chara.current_job as u8,
+                skill_levels: &c.battle_save.skill_level,
+            };
+            let lookup = |id: u16| {
+                commands.as_ref().and_then(|m| {
+                    m.get(&id).map(|bc| crate::runtime::action_bar::ActionInfo {
+                        job: bc.job,
+                        level: bc.level,
+                    })
+                })
+            };
+            (
+                crate::runtime::action_bar::other_class_count(&hotbar, &owner, lookup),
+                crate::runtime::action_bar::other_class_cap(owner.level(), owner.job != 0),
+            )
+        };
         let has_login_director = login_director_actor_id != 0;
         let login_director_spec = session.login_director.clone();
         let pending_kick_event = session.pending_kick_event.clone();
@@ -3249,6 +3271,7 @@ impl WorldManager {
             &local_leves,
             &regional_leves,
             &hotbar_props,
+            other_class_abilities,
         ));
         // NPC-linkshell pearl state — re-emit each owned linkshell's
         // `playerWork.npcLinkshellChat{Calling,Extra}[N]` so a pending

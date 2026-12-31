@@ -1,3 +1,5 @@
+-- Not run: the server handles EquipAbilityCommand natively
+-- (map-server/src/processor/action_bar.rs, #893). Kept for reference.
 require ("global")
 --player: Player that called this command
 --equipAbilityWidget: Widget that calls this command
