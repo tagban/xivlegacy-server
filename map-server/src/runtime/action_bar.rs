@@ -207,6 +207,92 @@ pub fn plan(
     }
 }
 
+/// `(job, job action, the job quest that teaches it)`. Each job quest's
+/// client script shows `showGetJobAbilityWidget(<command>)` for exactly
+/// one job action; these are those calls. The Actions menu can't set a
+/// job's own actions (its Job Actions row has no button event), so the
+/// server puts them on the job's bar (#923).
+pub const JOB_ACTION_QUESTS: &[(u8, u16, u32)] = &[
+    // Monk: Mnk0j1-4, Mnk0j6
+    (15, 27108, 111221), // shoulder tackle
+    (15, 27107, 111222), // spinning heel
+    (15, 27109, 111223), // fists of wind
+    (15, 27118, 111224), // dragon kick
+    (15, 27106, 111226), // hundred fists
+    // Paladin: Pld0j1-3, Pld0j5-6
+    (16, 27146, 111281), // cover
+    (16, 27147, 111282), // divine veil
+    (16, 27149, 111283), // holy succor
+    (16, 27159, 111285), // spirits within
+    (16, 27148, 111286), // hallowed ground
+    // Warrior: War0j1-3, War0j5-6
+    (17, 27186, 111201), // vengeance
+    (17, 27187, 111202), // antagonize
+    (17, 27188, 111203), // collusion
+    (17, 27192, 111205), // steel cyclone
+    (17, 27189, 111206), // mighty strikes
+    // Bard: Brd0j1-4, Brd0j6
+    (18, 27237, 111301), // ballad of magi
+    (18, 27239, 111302), // minuet of rigor
+    (18, 27238, 111303), // paeon of war
+    (18, 27232, 111304), // rain of death
+    (18, 27227, 111306), // battle voice
+    // Dragoon: Drg0j1-3, Drg0j5-6
+    (19, 27266, 111321), // jump
+    (19, 27272, 111322), // disembowel
+    (19, 27267, 111323), // elusive jump
+    (19, 27277, 111325), // ring of talons
+    (19, 27268, 111326), // dragonfire dive
+    // Black Mage: Blm0j1-4, Blm0j6
+    (26, 27305, 111261), // convert
+    (26, 27319, 111262), // freeze
+    (26, 27318, 111263), // flare
+    (26, 27317, 111264), // sleepga
+    (26, 27316, 111266), // burst
+    // White Mage: Whm0j1-4, Whm0j6
+    (27, 27344, 111241), // presence of mind
+    (27, 27358, 111242), // regen
+    (27, 27357, 111243), // esuna
+    (27, 27359, 111244), // holy
+    (27, 27345, 111246), // benediction
+];
+
+/// The job actions of `job` whose teaching quest is complete, in the
+/// order the quests teach them.
+pub fn learned_job_actions(job: u8, completed: impl Fn(u32) -> bool) -> Vec<u16> {
+    JOB_ACTION_QUESTS
+        .iter()
+        .filter(|(j, _, quest)| *j == job && completed(*quest))
+        .map(|(_, command, _)| *command)
+        .collect()
+}
+
+/// True when completing `quest` teaches a job action.
+pub fn teaches_job_action(quest: u32) -> bool {
+    JOB_ACTION_QUESTS.iter().any(|(_, _, q)| *q == quest)
+}
+
+/// Where each of `commands` not yet on `bar` goes: the bar's empty
+/// slots, lowest first. Actions that don't fit on a full bar are left
+/// out.
+pub fn place_missing(bar: &[HotbarEntry], commands: &[u16]) -> Vec<(u16, u16)> {
+    let mut taken: Vec<u16> = (0..BAR_SLOTS)
+        .filter(|s| command_at(bar, *s).is_some())
+        .collect();
+    let mut placed = Vec::new();
+    for &command in commands {
+        if slot_of(bar, command).is_some() {
+            continue;
+        }
+        let Some(slot) = (0..BAR_SLOTS).find(|s| !taken.contains(s)) else {
+            break;
+        };
+        taken.push(slot);
+        placed.push((slot, command));
+    }
+    placed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,5 +552,60 @@ mod tests {
             plan(0, 27150, &b, &o, lookup),
             BarChange::Refuse(TEXT_NO_MORE)
         );
+    }
+
+    #[test]
+    fn every_job_has_five_job_actions_each_taught_by_its_own_quest() {
+        for job in [15u8, 16, 17, 18, 19, 26, 27] {
+            let rows: Vec<_> = JOB_ACTION_QUESTS.iter().filter(|r| r.0 == job).collect();
+            assert_eq!(rows.len(), 5, "job {job}");
+        }
+        let mut quests: Vec<u32> = JOB_ACTION_QUESTS.iter().map(|r| r.2).collect();
+        let mut commands: Vec<u16> = JOB_ACTION_QUESTS.iter().map(|r| r.1).collect();
+        quests.sort_unstable();
+        quests.dedup();
+        commands.sort_unstable();
+        commands.dedup();
+        assert_eq!(quests.len(), JOB_ACTION_QUESTS.len());
+        assert_eq!(commands.len(), JOB_ACTION_QUESTS.len());
+    }
+
+    #[test]
+    fn only_completed_quests_teach_their_job_action() {
+        assert!(learned_job_actions(MNK, |_| false).is_empty());
+        assert_eq!(learned_job_actions(MNK, |q| q == 111221), vec![27108]);
+        // Another job's quests teach nothing here.
+        assert!(learned_job_actions(PLD, |q| q == 111221).is_empty());
+        assert_eq!(
+            learned_job_actions(MNK, |q| q == 111221 || q == 111226),
+            vec![27108, 27106]
+        );
+        assert!(teaches_job_action(111226));
+        assert!(!teaches_job_action(111225));
+    }
+
+    #[test]
+    fn missing_job_actions_go_to_the_empty_slots_in_order() {
+        // Pummel in slot 0, slot 1 empty (command 0), Featherfoot in slot 2.
+        let b = bar(&[(0, 27110 | 0xA0F0_0000), (1, 0), (2, 27103)]);
+        assert_eq!(
+            place_missing(&b, &[27108, 27107]),
+            vec![(1, 27108), (3, 27107)]
+        );
+        // Already on the bar (anywhere): left alone.
+        let b = bar(&[(0, 27110), (5, 27108 | 0xA0F0_0000)]);
+        assert_eq!(place_missing(&b, &[27108, 27107]), vec![(1, 27107)]);
+    }
+
+    #[test]
+    fn a_full_bar_takes_no_job_action() {
+        let b: Vec<_> = (0..BAR_SLOTS)
+            .map(|s| HotbarEntry {
+                hotbar_slot: s,
+                command_id: 27000 + u32::from(s),
+                recast_time: 0,
+            })
+            .collect();
+        assert!(place_missing(&b, &[27108]).is_empty());
     }
 }
