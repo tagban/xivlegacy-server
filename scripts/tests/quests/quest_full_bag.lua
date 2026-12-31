@@ -222,3 +222,29 @@ describe("Quest gives with a full bag", function()
             :expectCompleted(110800)
     end)
 end)
+
+-- Unique items (#931): the Unsealed Memorandum (10011252) is Unique and
+-- both Etc5l3 and Etc5l2 hand it out. Already holding it must not stop
+-- Etc5l2 from completing.
+describe("Quests that give a Unique item the player already has", function()
+    local MEMO, PUSH = 10011252, 1090253
+
+    it("Etc5l2 completes when the memorandum from Etc5l3 is already held", function()
+        local w = walkthrough.start("Etc5l2", 5)
+        w:unique({MEMO})
+        w:give(MEMO, 1)
+        w:push(PUSH):expectDelegate("processEvent005_NQ"):ack()
+            :expectDelegate("sqrwa"):ack()
+            :expectNoAddItem()
+            :expectCompleted(110840)
+    end)
+
+    it("Etc5l2 gives the memorandum and completes when it isn't held", function()
+        local w = walkthrough.start("Etc5l2", 5)
+        w:unique({MEMO})
+        w:push(PUSH):expectDelegate("processEvent005_NQ"):ack()
+            :expectDelegate("sqrwa"):ack()
+            :expectAddItem(MEMO, 1)
+            :expectCompleted(110840)
+    end)
+end)

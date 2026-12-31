@@ -5332,6 +5332,8 @@ pub struct LuaItemData {
     pub sell_price: u32,
     pub icon: u16,
     pub rarity: u16,
+    /// `gamedata_items.isRare`: the client's "Unique" (one per character).
+    pub is_unique: bool,
 }
 
 impl UserData for LuaItemData {
@@ -5345,6 +5347,7 @@ impl UserData for LuaItemData {
         methods.add_method("GetId", |_, this, _: ()| Ok(this.id));
         methods.add_method("GetName", |_, this, _: ()| Ok(this.name.clone()));
         methods.add_method("GetStackSize", |_, this, _: ()| Ok(this.stack_size));
+        methods.add_method("IsUnique", |_, this, _: ()| Ok(this.is_unique));
         methods.add_method("GetItemLevel", |_, this, _: ()| Ok(this.item_level));
         methods.add_method("GetEquipLevel", |_, this, _: ()| Ok(this.equip_level));
         methods.add_method("GetPrice", |_, this, _: ()| Ok(this.price));
@@ -5784,7 +5787,67 @@ pub struct LuaItemPackage {
 /// `global.lua`'s `INV_ERROR_*` codes that `ItemPackage.AddItem` answers with.
 const INV_ERROR_SUCCESS: i64 = 0;
 const INV_ERROR_FULL: i64 = 1;
+const INV_ERROR_ALREADY_HAS_UNIQUE: i64 = 2;
 const INV_ERROR_SYSTEM_ERROR: i64 = 3;
+
+/// Whether `catalog_id` is Unique (`isRare`: one per character), from the
+/// item catalog the `GetItemGamedata` global reads; false when unknown.
+fn item_is_unique(lua: &mlua::Lua, catalog_id: u32) -> bool {
+    lua.globals()
+        .get::<mlua::Function>("GetItemGamedata")
+        .ok()
+        .and_then(|f| {
+            f.call::<Option<mlua::AnyUserData>>(catalog_id)
+                .ok()
+                .flatten()
+        })
+        .and_then(|ud| ud.borrow::<LuaItemData>().ok().map(|d| d.is_unique))
+        .unwrap_or(false)
+}
+
+/// Whether the player already has `catalog_id` anywhere: any package
+/// (bag, equipped gear, key items, currency) in the freshest totals, plus
+/// adds of it queued this turn, less removals queued this turn (#931).
+fn already_holds(lua: &mlua::Lua, pkg: &LuaItemPackage, catalog_id: u32) -> bool {
+    let held: i64 = lua
+        .app_data_ref::<FreshBags>()
+        .and_then(|b| {
+            b.0.get(&pkg.owner_actor_id)
+                .map(|(totals, _)| totals.clone())
+        })
+        .unwrap_or_else(|| pkg.inventory_snapshot.clone())
+        .iter()
+        .filter(|(id, _)| *id == catalog_id)
+        .map(|(_, q)| i64::from(*q))
+        .sum();
+    let queued: i64 = pkg
+        .queue
+        .lock()
+        .map(|q| {
+            q.commands()
+                .iter()
+                .map(|c| match *c {
+                    LuaCommand::AddItem {
+                        actor_id,
+                        item_id,
+                        quantity,
+                        ..
+                    } if actor_id == pkg.owner_actor_id && item_id == catalog_id => {
+                        i64::from(quantity)
+                    }
+                    LuaCommand::RemoveItem {
+                        actor_id,
+                        catalog_id: id,
+                        quantity,
+                        ..
+                    } if actor_id == pkg.owner_actor_id && id == catalog_id => -i64::from(quantity),
+                    _ => 0,
+                })
+                .sum()
+        })
+        .unwrap_or(0);
+    held + queued > 0
+}
 
 /// Most of `catalog_id` one slot holds, from the item catalog the
 /// `GetItemGamedata` global reads; 99 when it isn't known.
@@ -6013,6 +6076,23 @@ impl UserData for LuaItemPackage {
                     Some(Value::Integer(q)) if (1..=4).contains(&q) => q as u8,
                     _ => 1,
                 };
+                // A Unique item answers ALREADY_HAS_UNIQUE when the player
+                // has one anywhere (or one is queued this turn), or when
+                // more than one is asked for, before anything is queued:
+                // a shop then takes no price (#931).
+                if !this.is_retainer
+                    && qty > 0
+                    && item_is_unique(lua, catalog as u32)
+                    && (qty > 1 || already_holds(lua, this, catalog as u32))
+                {
+                    tracing::info!(
+                        player = this.owner_actor_id,
+                        item = catalog,
+                        quantity = qty,
+                        "AddItem: Unique item already held, refused",
+                    );
+                    return Ok(INV_ERROR_ALREADY_HAS_UNIQUE);
+                }
                 // A full bag answers FULL before anything is queued, so a
                 // shop doesn't take the price for an item the database
                 // would then drop (#909).
@@ -6103,6 +6183,11 @@ impl UserData for LuaItemPackage {
                     if n <= 0 || crate::inventory::is_crystal(id) {
                         continue;
                     }
+                    // A Unique item the player already has takes no slot:
+                    // AddItem will refuse it, and the step goes on (#931).
+                    if item_is_unique(lua, id) && already_holds(lua, this, id) {
+                        continue;
+                    }
                     let most = item_max_stack(lua, id);
                     if !bag_has_room(&slots, bag_capacity(), &queued, id, q, n, most) {
                         return Ok(false);
@@ -6114,7 +6199,7 @@ impl UserData for LuaItemPackage {
         );
         methods.add_method("AddItem", add_item_handler);
         methods.add_method("addItem", add_item_handler);
-        methods.add_method("AddItems", |_, this, items: mlua::Table| {
+        methods.add_method("AddItems", |lua, this, items: mlua::Table| {
             // `AddItems({id1, id2, …})`. C# auto-infers qty=1 for each
             // catalog id; we follow suit. Tables with explicit {id, qty}
             // pairs aren't used by `player.lua` so we don't support them
@@ -6122,6 +6207,14 @@ impl UserData for LuaItemPackage {
             for pair in items.pairs::<mlua::Value, mlua::Value>() {
                 let Ok((_, v)) = pair else { continue };
                 if let Value::Integer(catalog) = v {
+                    // A Unique item the player already has (or that this
+                    // list already gave) is skipped (#931).
+                    if !this.is_retainer
+                        && item_is_unique(lua, catalog as u32)
+                        && already_holds(lua, this, catalog as u32)
+                    {
+                        continue;
+                    }
                     push(
                         &this.queue,
                         LuaCommand::AddItem {

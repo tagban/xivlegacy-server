@@ -94,6 +94,24 @@ impl Catalogs {
         }
     }
 
+    /// Add `ids` to the item catalog as Unique (`isRare`), one per slot:
+    /// for the content-test runner, whose catalog is otherwise empty.
+    pub fn install_unique_items(&self, ids: &[u32]) {
+        if let Ok(mut w) = self.items.write() {
+            for &id in ids {
+                w.insert(
+                    id,
+                    ItemData {
+                        id,
+                        stack_size: 1,
+                        is_rare: true,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+    }
+
     pub fn install_guildleves(&self, guildleves: HashMap<u32, GuildleveGamedata>) {
         if let Ok(mut w) = self.guildleves.write() {
             *w = guildleves;

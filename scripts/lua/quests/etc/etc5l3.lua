@@ -256,5 +256,8 @@ function giveDossierItem(player)
     if (invCheck == INV_ERROR_SUCCESS) then
         player:SendGameMessage(GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_HIDLIBRAND_DOSSIER, 1);
         return true;
+    elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
+        -- Already held (Unique; etc5l2 gives the same one): as if given (#931).
+        return true;
     end
 end
