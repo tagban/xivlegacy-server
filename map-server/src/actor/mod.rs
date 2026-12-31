@@ -505,6 +505,16 @@ impl Default for CharaState {
 }
 
 impl CharaState {
+    /// The class or job whose action bar is the live one: the job while
+    /// on a job, else the class. `characters_hotbar` rows are keyed by it.
+    pub fn bar_owner(&self) -> u8 {
+        if self.current_job != 0 {
+            self.current_job as u8
+        } else {
+            self.class.max(0) as u8
+        }
+    }
+
     /// The anima held now: the stored amount plus what has come back since
     /// `anima_stamp` (crate::runtime::anima::held; full with anima off).
     pub fn anima_now(&self) -> u8 {
