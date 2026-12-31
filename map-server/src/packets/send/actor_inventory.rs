@@ -495,7 +495,8 @@ pub fn build_mass_set_item_modifier(actor_id: u32, item: &InventoryItem) -> SubP
     let mut data = body(0x88);
     let mut c = Cursor::new(&mut data[..]);
     c.write_u64::<LittleEndian>(item.unique_id).unwrap();
-    encode_item_modifier(&mut c, &item.tag);
+    let tag = wire_tag(item).unwrap_or_else(|| item.tag.clone());
+    encode_item_modifier(&mut c, &tag);
     SubPacket::new(OP_MASS_SET_ITEM_MODIFIER, actor_id, data)
 }
 
@@ -561,6 +562,45 @@ fn is_exclusive_item(item_id: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// Full condition per catalog id (`gamedata_items.durability` > 0, i.e.
+/// gear). Loaded once at boot; empty until then (#913).
+static FULL_DURABILITY: std::sync::RwLock<Option<std::collections::HashMap<u32, u32>>> =
+    std::sync::RwLock::new(None);
+
+/// Put the full-condition table in force.
+pub fn install_full_durability(full: std::collections::HashMap<u32, u32>) {
+    if let Ok(mut w) = FULL_DURABILITY.write() {
+        *w = Some(full);
+    }
+}
+
+fn full_durability(item_id: u32) -> Option<u32> {
+    FULL_DURABILITY
+        .read()
+        .ok()
+        .and_then(|r| r.as_ref().and_then(|m| m.get(&item_id).copied()))
+}
+
+/// The modifier block the client gets for `item`: its own stored values,
+/// or for gear with no `server_items_modifiers` row, full condition with
+/// the NQ defaults of the retail capture (use 1, qualities 1). `None` for
+/// items that carry no modifier block (materials, money, key items).
+/// Nothing wears down yet, so full is the truth for every such piece
+/// (#913).
+fn wire_tag(item: &InventoryItem) -> Option<crate::data::ItemTag> {
+    if item.tag.stored {
+        return Some(item.tag.clone());
+    }
+    let full = full_durability(item.item_id)?;
+    Some(crate::data::ItemTag {
+        durability: full,
+        use_count: 1,
+        main_quality: 1,
+        sub_quality: [1, 1, 1],
+        ..item.tag.clone()
+    })
+}
+
 /// TAG_EXCLUSIVE, the client's "Untradable" mark.
 const TAG_EXCLUSIVE: u8 = 0x03;
 
@@ -608,6 +648,13 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
         c.write_u8(0).unwrap(); // tagValues[0..3]
     }
     c.write_u8(item.quality).unwrap();
+    // Meteor's `InventoryItem.ToPacketBytes`: a 0x01 flag and the 46-byte
+    // modifier block follow when the item has modifiers. Without it the
+    // client shows gear at 0% condition (#913).
+    if let Some(tag) = wire_tag(item) {
+        c.write_u8(0x01).unwrap();
+        encode_item_modifier(&mut c, &tag);
+    }
     out
 }
 
@@ -639,6 +686,54 @@ mod tests {
         );
     }
 
+    /// Gear with no modifiers row goes out at full condition: after
+    /// quality (0x28) comes Meteor's 0x01 flag and the modifier block,
+    /// durability first. Stored values win; items without a full value
+    /// (materials) get no block (#913).
+    #[test]
+    fn gear_goes_out_at_full_condition() {
+        install_full_durability([(4_040_007, 146_400)].into_iter().collect());
+        let gear = InventoryItem {
+            item_id: 4_040_007,
+            quality: 1,
+            ..Default::default()
+        };
+        let b = encode_item(&gear);
+        assert_eq!(b[0x29], 0x01, "modifier flag");
+        assert_eq!(
+            u32::from_le_bytes(b[0x2A..0x2E].try_into().unwrap()),
+            146_400
+        );
+        assert_eq!(
+            u16::from_le_bytes(b[0x2E..0x30].try_into().unwrap()),
+            1,
+            "use"
+        );
+        let stored = InventoryItem {
+            tag: ItemTag {
+                stored: true,
+                durability: 5_000,
+                ..Default::default()
+            },
+            ..gear.clone()
+        };
+        let b = encode_item(&stored);
+        assert_eq!(b[0x29], 0x01);
+        assert_eq!(u32::from_le_bytes(b[0x2A..0x2E].try_into().unwrap()), 5_000);
+        let material = InventoryItem {
+            item_id: 10_007_507,
+            quality: 1,
+            ..Default::default()
+        };
+        assert!(encode_item(&material)[0x29..].iter().all(|&v| v == 0));
+        // The 0x0190 frame carries the same values.
+        let pkt = build_mass_set_item_modifier(1, &gear);
+        assert_eq!(
+            u32::from_le_bytes(pkt.data[8..12].try_into().unwrap()),
+            146_400
+        );
+    }
+
     /// Reproduce the 0x0190 body bytes captured from
     /// `ffxiv_traces/repair_items.pcapng` record #1 (and confirmed
     /// identical in `harvest.pcapng`, `combat_skills.pcapng`, etc. for
@@ -650,6 +745,7 @@ mod tests {
         let item = InventoryItem {
             unique_id: 0x0746_0059,
             tag: ItemTag {
+                stored: true,
                 durability: 0,
                 use_count: 1,
                 materia_id: 0,
