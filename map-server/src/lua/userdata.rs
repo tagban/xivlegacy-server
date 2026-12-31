@@ -5802,19 +5802,31 @@ fn item_max_stack(lua: &mlua::Lua, catalog_id: u32) -> i32 {
         .unwrap_or(99)
 }
 
-/// An item add already queued for the bag this script turn: `(item,
-/// quality, quantity, most per slot)`.
-pub(crate) type QueuedAdd = (u32, u8, i32, i32);
+/// A bag change already queued this script turn, not yet in the database
+/// (commands apply after the script yields).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueuedBagChange {
+    /// `(item, quality, quantity, most per slot)`
+    Add(u32, u8, i32, i32),
+    /// `(item, quantity)`: `RemoveItem` takes any quality, last stacks first.
+    Remove(u32, i32),
+}
 
-/// The adds `queue` holds for `actor_id`'s bag that haven't reached the
-/// database yet (they apply after the script yields), so two adds in one
-/// turn can't both count the same free room (#909).
-fn queued_bag_adds(
+/// The changes `queue` holds for `actor_id`'s bag, in order, so two adds
+/// in one turn can't both count the same free room and a removal that
+/// empties a stack frees its slot for a later add (#909). Crystals are
+/// left out: the database puts them in the currency bag whatever bag a
+/// script names.
+fn queued_bag_changes(
     lua: &mlua::Lua,
     queue: &Arc<Mutex<CommandQueue>>,
     actor_id: u32,
-) -> Vec<QueuedAdd> {
-    let adds: Vec<(u32, u8, i32)> = match queue.lock() {
+) -> Vec<QueuedBagChange> {
+    enum Raw {
+        Add(u32, u8, i32),
+        Remove(u32, i32),
+    }
+    let raw: Vec<Raw> = match queue.lock() {
         Ok(q) => q
             .commands()
             .iter()
@@ -5827,30 +5839,47 @@ fn queued_bag_adds(
                     quality,
                 } if a == actor_id
                     && item_package == crate::inventory::PKG_NORMAL
+                    && quantity > 0
+                    && !crate::inventory::is_crystal(item_id) =>
+                {
+                    Some(Raw::Add(item_id, quality, quantity))
+                }
+                LuaCommand::RemoveItem {
+                    actor_id: a,
+                    item_package,
+                    catalog_id,
+                    quantity,
+                } if a == actor_id
+                    && item_package == crate::inventory::PKG_NORMAL
                     && quantity > 0 =>
                 {
-                    Some((item_id, quality, quantity))
+                    Some(Raw::Remove(catalog_id, quantity))
                 }
                 _ => None,
             })
             .collect(),
         Err(_) => Vec::new(),
     };
-    adds.into_iter()
-        .map(|(id, q, n)| (id, q, n, item_max_stack(lua, id)))
+    raw.into_iter()
+        .map(|r| match r {
+            Raw::Add(id, q, n) => QueuedBagChange::Add(id, q, n, item_max_stack(lua, id)),
+            Raw::Remove(id, n) => QueuedBagChange::Remove(id, n),
+        })
         .collect()
 }
 
 /// Whether `qty` of an item fits in a bag of `capacity` slots as `slots`
 /// shows it (`(slot, item, quantity, quality)` per occupied slot), after
-/// the adds `queued` this turn: room left in stacks of the same item and
-/// quality, then new stacks in free slots, the same order the database
-/// adds in (#909). An empty `slots` means the bag wasn't read for this
+/// the changes `queued` this turn, replayed in order the way the database
+/// will apply them: an add fills stacks of the same item and quality, then
+/// new stacks after the last one (the bag has no gaps); a removal drains
+/// stacks of the item from the last one back, and an emptied stack frees
+/// its slot (#909). An empty `slots` means the bag wasn't read for this
 /// script: that answers yes, as before.
 pub(crate) fn bag_has_room(
     slots: &[(u16, u32, i32, u8)],
     capacity: u16,
-    queued: &[QueuedAdd],
+    queued: &[QueuedBagChange],
     catalog_id: u32,
     quality: u8,
     qty: i32,
@@ -5859,22 +5888,28 @@ pub(crate) fn bag_has_room(
     if slots.is_empty() {
         return true;
     }
-    // The bag as the database will hold it once the queued adds land:
-    // (item, quality, quantity, most per slot) per stack.
-    let mut stacks: Vec<(u32, u8, i32, i32)> = slots
+    let capacity = usize::from(capacity);
+    let most_for = |id: u32, q: u8| -> i32 {
+        if id == catalog_id && q == quality {
+            return max_stack;
+        }
+        queued
+            .iter()
+            .find_map(|c| match *c {
+                QueuedBagChange::Add(a, aq, _, most) if a == id && aq == q => Some(most),
+                _ => None,
+            })
+            .unwrap_or(i32::MAX)
+    };
+    // (item, quality, quantity, most per slot) per stack, in slot order
+    let mut ordered = slots.to_vec();
+    ordered.sort_by_key(|s| s.0);
+    let mut stacks: Vec<(u32, u8, i32, i32)> = ordered
         .iter()
-        .map(|&(_, id, have, q)| {
-            let most = if id == catalog_id && q == quality {
-                max_stack
-            } else {
-                queued
-                    .iter()
-                    .find(|a| a.0 == id && a.1 == q)
-                    .map_or(i32::MAX, |a| a.3)
-            };
-            (id, q, have, most)
-        })
+        .map(|&(_, id, have, q)| (id, q, have, most_for(id, q)))
         .collect();
+    // Places `n`; false as soon as the stacks pass the capacity, so a huge
+    // quantity stops after at most `capacity + 1` new stacks.
     let place = |stacks: &mut Vec<(u32, u8, i32, i32)>, id: u32, q: u8, n: i32, most: i32| {
         let most = most.max(1);
         let mut left = n;
@@ -5884,16 +5919,44 @@ pub(crate) fn bag_has_room(
             left -= take;
         }
         while left > 0 {
+            if stacks.len() >= capacity {
+                return false;
+            }
             let take = left.min(most);
             stacks.push((id, q, take, most));
             left -= take;
         }
+        true
     };
-    for &(id, q, n, most) in queued {
-        place(&mut stacks, id, q, n, most);
+    for change in queued {
+        match *change {
+            QueuedBagChange::Add(id, q, n, most) => {
+                // A queued add that already overflows: the database drops
+                // what doesn't fit, so the bag is full.
+                if !place(&mut stacks, id, q, n, most) {
+                    return false;
+                }
+            }
+            QueuedBagChange::Remove(id, n) => {
+                let mut left = n;
+                let mut i = stacks.len();
+                while i > 0 && left > 0 {
+                    i -= 1;
+                    if stacks[i].0 != id {
+                        continue;
+                    }
+                    if stacks[i].2 > left {
+                        stacks[i].2 -= left;
+                        left = 0;
+                    } else {
+                        left -= stacks[i].2;
+                        stacks.remove(i);
+                    }
+                }
+            }
+        }
     }
-    place(&mut stacks, catalog_id, quality, qty, max_stack);
-    stacks.len() <= usize::from(capacity)
+    place(&mut stacks, catalog_id, quality, qty, max_stack)
 }
 
 /// The bag's size: the `storage.bag_slots` setting, clamped to the
@@ -5935,10 +5998,15 @@ impl UserData for LuaItemPackage {
                 // A full bag answers FULL before anything is queued, so a
                 // shop doesn't take the price for an item the database
                 // would then drop (#909).
-                if !this.is_retainer && this.package_code == crate::inventory::PKG_NORMAL && qty > 0
+                // Crystals go to the currency bag whatever bag is named, so
+                // a full normal bag doesn't stop them.
+                if !this.is_retainer
+                    && this.package_code == crate::inventory::PKG_NORMAL
+                    && qty > 0
+                    && !crate::inventory::is_crystal(catalog as u32)
                 {
                     let max_stack = item_max_stack(lua, catalog as u32);
-                    let queued = queued_bag_adds(lua, &this.queue, this.owner_actor_id);
+                    let queued = queued_bag_changes(lua, &this.queue, this.owner_actor_id);
                     if !bag_has_room(
                         &this.slot_snapshot,
                         bag_capacity(),
@@ -7410,19 +7478,125 @@ mod shop_purchase_tests {
     /// stack than the slot has left (#909).
     #[test]
     fn bag_room_counts_adds_already_queued() {
+        use QueuedBagChange::Add;
         let one_free: Vec<(u16, u32, i32, u8)> = (0..29).map(|s| (s, 9_040_001, 1, 1)).collect();
-        let axe = [(4_040_010, 1, 1, 1)];
+        let axe = [Add(4_040_010, 1, 1, 1)];
         assert!(!bag_has_room(&one_free, 30, &axe, 4_040_010, 1, 1, 1));
         assert!(!bag_has_room(&one_free, 30, &axe, 10_007_507, 1, 1, 99));
         // 60 sinew queued into the free slot: 39 more fit there, 40 don't
-        let sinew = [(10_007_507, 1, 60, 99)];
+        let sinew = [Add(10_007_507, 1, 60, 99)];
         assert!(bag_has_room(&one_free, 30, &sinew, 10_007_507, 1, 39, 99));
         assert!(!bag_has_room(&one_free, 30, &sinew, 10_007_507, 1, 40, 99));
         // a queued add that tops up an existing stack takes no slot
         let mut part = one_free.clone();
         part[28] = (28, 10_007_507, 5, 1);
-        let topup = [(10_007_507, 1, 10, 99)];
+        let topup = [Add(10_007_507, 1, 10, 99)];
         assert!(bag_has_room(&part, 30, &topup, 4_040_010, 1, 1, 1));
+    }
+
+    /// A removal queued before the add frees the slots of the stacks it
+    /// empties, taking the last stacks first the way the database does;
+    /// one that only shrinks a stack, or takes an item that isn't held,
+    /// frees nothing (#909, the wdk200 branch swap).
+    #[test]
+    fn bag_room_counts_removals_queued_before() {
+        use QueuedBagChange::{Add, Remove};
+        let mut full: Vec<(u16, u32, i32, u8)> = (0..29).map(|s| (s, 9_040_001, 1, 1)).collect();
+        full.push((29, 10_007_507, 5, 1)); // 5 sinew in the last slot
+        // the held branch (one per slot) taken, then a new one fits
+        assert!(bag_has_room(
+            &full,
+            30,
+            &[Remove(9_040_001, 1)],
+            4_040_010,
+            1,
+            1,
+            1
+        ));
+        // the whole sinew stack taken frees its slot
+        assert!(bag_has_room(
+            &full,
+            30,
+            &[Remove(10_007_507, 5)],
+            4_040_010,
+            1,
+            1,
+            1
+        ));
+        // part of it frees nothing
+        assert!(!bag_has_room(
+            &full,
+            30,
+            &[Remove(10_007_507, 4)],
+            4_040_010,
+            1,
+            1,
+            1
+        ));
+        // an item that isn't held frees nothing
+        assert!(!bag_has_room(
+            &full,
+            30,
+            &[Remove(1_234_567, 1)],
+            4_040_010,
+            1,
+            1,
+            1
+        ));
+        // the freed slot is used once: a removal, then two adds
+        let freed_then_added = [Remove(9_040_001, 1), Add(4_040_011, 1, 1, 1)];
+        assert!(!bag_has_room(
+            &full,
+            30,
+            &freed_then_added,
+            4_040_010,
+            1,
+            1,
+            1
+        ));
+        // two sinew stacks: removing 5 empties the last one (5), not the
+        // first (99), so one slot frees
+        let mut two: Vec<(u16, u32, i32, u8)> = (0..28).map(|s| (s, 9_040_001, 1, 1)).collect();
+        two.push((28, 10_007_507, 99, 1));
+        two.push((29, 10_007_507, 5, 1));
+        assert!(bag_has_room(
+            &two,
+            30,
+            &[Remove(10_007_507, 5)],
+            4_040_010,
+            1,
+            1,
+            1
+        ));
+    }
+
+    /// A huge quantity answers no straight away instead of building a
+    /// stack list the size of the request (#909).
+    #[test]
+    fn bag_room_stops_early_on_huge_quantities() {
+        let empty_ish = [(0u16, 9_040_001u32, 1i32, 1u8)];
+        let start = std::time::Instant::now();
+        assert!(!bag_has_room(
+            &empty_ish,
+            200,
+            &[],
+            4_040_010,
+            1,
+            i32::MAX,
+            1
+        ));
+        assert!(!bag_has_room(
+            &empty_ish,
+            200,
+            &[],
+            10_007_507,
+            1,
+            i32::MAX,
+            99
+        ));
+        let huge = [QueuedBagChange::Add(4_040_010, 1, i32::MAX, 1)];
+        assert!(!bag_has_room(&empty_ish, 200, &huge, 10_007_507, 1, 1, 99));
+        assert!(start.elapsed() < std::time::Duration::from_millis(50));
     }
 
     /// One free slot and two buys in one visit: the first goes through,
@@ -7458,6 +7632,87 @@ mod shop_purchase_tests {
             .filter(|c| matches!(c, LuaCommand::AddItem { .. }))
             .count();
         assert_eq!(adds, 1);
+    }
+
+    fn full_bag_player(queue: &Arc<Mutex<CommandQueue>>, free: u16) -> LuaPlayer {
+        let mut slots: Vec<SlotItem> = (0..200 - free).map(|s| (0, s, 9_040_001, 1, 1)).collect();
+        slots.push((99, 0, 1_000_001, 5000, 1));
+        LuaPlayer {
+            snapshot: PlayerSnapshot {
+                actor_id: 9,
+                inventory: vec![(1_000_001, 5000), (9_040_001, i32::from(200 - free))],
+                inventory_slots: slots,
+                ..Default::default()
+            },
+            queue: queue.clone(),
+        }
+    }
+
+    /// Crystals go to the currency bag, so a full normal bag still takes
+    /// them, and a queued crystal takes no normal slot (#909).
+    #[test]
+    fn crystals_skip_the_bag_room_check() {
+        let crystal = 1_000_003; // fire shard
+        assert!(crate::inventory::is_crystal(crystal));
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        lua.globals()
+            .set("player", full_bag_player(&queue, 0))
+            .unwrap();
+        lua.load(format!(
+            "r = player:GetItemPackage(0):AddItem({crystal}, 5, 1)"
+        ))
+        .exec()
+        .unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_SUCCESS);
+
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        lua.globals()
+            .set("player", full_bag_player(&queue, 1))
+            .unwrap();
+        lua.load(format!(
+            "local bag = player:GetItemPackage(0)\n\
+             a = bag:AddItem({crystal}, 5, 1)\n\
+             b = bag:AddItem(4040010, 1, 1)"
+        ))
+        .exec()
+        .unwrap();
+        assert_eq!(lua.globals().get::<i64>("a").unwrap(), INV_ERROR_SUCCESS);
+        assert_eq!(lua.globals().get::<i64>("b").unwrap(), INV_ERROR_SUCCESS);
+    }
+
+    /// Full bag: a held item taken, then a new one given, fits; the same
+    /// add before the removal still answers FULL (#909, wdk200).
+    #[test]
+    fn swap_in_a_full_bag_counts_the_removal_first() {
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        lua.globals()
+            .set("player", full_bag_player(&queue, 0))
+            .unwrap();
+        lua.load(
+            "local bag = player:GetItemPackage(0)\n\
+             bag:RemoveItem(9040001, 1)\n\
+             r = bag:AddItem(4040010, 1, 1)",
+        )
+        .exec()
+        .unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_SUCCESS);
+
+        let lua = mlua::Lua::new();
+        let queue = CommandQueue::new();
+        lua.globals()
+            .set("player", full_bag_player(&queue, 0))
+            .unwrap();
+        lua.load(
+            "local bag = player:GetItemPackage(0)\n\
+             r = bag:AddItem(4040010, 1, 1)\n\
+             bag:RemoveItem(9040001, 1)",
+        )
+        .exec()
+        .unwrap();
+        assert_eq!(lua.globals().get::<i64>("r").unwrap(), INV_ERROR_FULL);
     }
 
     /// With a full bag the shop says so and takes nothing (#909).
