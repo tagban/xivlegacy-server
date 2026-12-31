@@ -292,9 +292,10 @@ impl PacketProcessor {
             && let Some(new_class) = weapon_class(catalog_id)
             && is_class_change(class_id, new_class)
         {
+            let new_level = self.player_class_level(player_id, new_class).await;
             if let Err(e) = self
                 .db
-                .copy_class_equipment(player_id, class_id, new_class)
+                .copy_class_equipment(player_id, class_id, new_class, new_level)
                 .await
             {
                 tracing::warn!(player = player_id, err = %e, "EquipCommand: copying gear to new class failed");
