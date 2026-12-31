@@ -247,12 +247,12 @@ end;
 -- room it says so and changes nothing, so the player makes room and talks
 -- again. gives = { {itemId, qty[, quality]}, ... }; takes = the items the
 -- same step removes ({ {itemId, qty}, ... }), whose emptied slots count.
-QUEST_BAG_FULL_MESSAGE = 60022; -- "Your inventory is full."
+QUEST_BAG_FULL_MESSAGE = 60022; -- "Your inventory is full." (owner: the World Master)
 
 function questBagHasRoom(player, gives, takes)
 	if (player:GetItemPackage(INVENTORY_NORMAL):HasRoomFor(gives, takes)) then
 		return true;
 	end
-	player:SendGameMessage(player, GetWorldMaster(), QUEST_BAG_FULL_MESSAGE, MESSAGE_TYPE_SYSTEM);
+	player:SendGameMessage(GetWorldMaster(), QUEST_BAG_FULL_MESSAGE, MESSAGE_TYPE_SYSTEM);
 	return false;
 end
