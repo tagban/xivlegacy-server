@@ -3731,8 +3731,19 @@ async fn drg_jump_evades_physical_attacks_in_the_air() {
             c.chara.mods.set(Modifier::RawCritRate, -100.0);
         }
         let before = now();
+        let spot = {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let c = h.character.read().await;
+            (c.base.position(), c.base.rotation)
+        };
         let o = press(&mut sc, &jump).await;
         assert!(o.errors.is_empty(), "{} refused: {:?}", jump.name, o.errors);
+        // Elusive Jump lands the dragoon 10 yalms back (#958): put them
+        // back in the monster's reach for the swings below.
+        {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            h.character.write().await.base.set_position(spot.0, spot.1);
+        }
         let until = air(&sc, PLAYER).await;
         assert!(
             until >= before + air_ms && until <= now() + air_ms,
@@ -3793,4 +3804,122 @@ async fn drg_jump_evades_physical_attacks_in_the_air() {
         0,
         "the monster's jump gave it air time"
     );
+}
+
+/// Elusive Jump "jumps to a location far behind you" (#958): the dragoon
+/// lands ELUSIVE_JUMP_YALMS straight back, still facing the same way, and the
+/// server's spot and the client's warp destination agree. Bound, they stay put.
+#[tokio::test]
+async fn drg_elusive_jump_lands_behind() {
+    let env = env().await;
+    let ej = env.catalog.get(&27267).expect("elusive_jump").clone();
+    for bound in [false, true] {
+        let mut sc = real_scene(&env, &ej, recipient(&ej)).await;
+        let (start, facing, session_id) = {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.class = 8;
+            c.chara.current_job = 19;
+            c.base.rotation = 0.5;
+            if bound {
+                let eff = crate::status::StatusEffect::new(
+                    PLAYER,
+                    crate::status::ids::STATUS_BIND,
+                    1.0,
+                    0,
+                    30,
+                    0,
+                    crate::runtime::clock::server_now_ms(),
+                );
+                let mut ob = crate::status::StatusOutbox::new();
+                c.status_effects.add_status_effect(
+                    eff,
+                    PLAYER,
+                    crate::runtime::clock::server_now_ms(),
+                    crate::status::DEFAULT_GAIN_TEXT_ID,
+                    &mut ob,
+                );
+                // never wears off on the scene's own tick clock
+                c.status_effects
+                    .get_mut(crate::status::ids::STATUS_BIND)
+                    .expect("bound")
+                    .set_end_time(u32::MAX);
+            }
+            (c.base.position(), c.base.rotation, h.session_id)
+        };
+        let o = press(&mut sc, &ej).await;
+        assert!(o.errors.is_empty(), "elusive jump refused: {:?}", o.errors);
+        let (end, rot) = {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let c = h.character.read().await;
+            (c.base.position(), c.base.rotation)
+        };
+        let (dx, dz) = (end.x - start.x, end.z - start.z);
+        let moved = (dx * dx + dz * dz).sqrt();
+        if bound {
+            assert!(moved < 1e-3, "bound: stays put, moved {moved}");
+            continue;
+        }
+        let want = crate::runtime::dispatcher::ELUSIVE_JUMP_YALMS;
+        assert!((moved - want).abs() < 0.05, "moved {moved} y (want {want})");
+        // straight back from the facing: 0 faces +z, π/2 faces +x
+        assert!(
+            (dx + facing.sin() * want).abs() < 0.05 && (dz + facing.cos() * want).abs() < 0.05,
+            "lands behind: moved ({dx}, {dz}) facing {facing}"
+        );
+        assert!((rot - facing).abs() < 1e-4, "keeps facing the same way");
+        let s = sc
+            .processor
+            .world
+            .session(session_id)
+            .await
+            .expect("session");
+        assert!(
+            (s.destination_x - end.x).abs() < 1e-3 && (s.destination_z - end.z).abs() < 1e-3,
+            "the client's warp and the server's spot agree"
+        );
+    }
+}
+
+/// The back-jump path stops short at a wall or cliff and at another zone's
+/// seam box, and doesn't move without terrain.
+#[test]
+fn elusive_jump_destination_stops_short() {
+    use crate::runtime::dispatcher::{ELUSIVE_JUMP_YALMS, elusive_jump_destination};
+    let at = common::Vector3::new(0.0, 0.0, 0.0);
+    let flat = |_: f32, _: f32, _: f32| Ok(Some(0.0));
+    // facing +z: back is -z
+    let open = elusive_jump_destination(at, 0.0, flat, |_, _| false);
+    assert!(
+        (open.z + ELUSIVE_JUMP_YALMS).abs() < 1e-3 && open.x.abs() < 1e-3,
+        "{open:?}"
+    );
+    // a wall 4 yalms back
+    let wall = elusive_jump_destination(
+        at,
+        0.0,
+        |_, z: f32, _| Ok(Some(if z < -4.2 { 5.0 } else { 0.0 })),
+        |_, _| false,
+    );
+    assert!(
+        (wall.z + 4.0).abs() < 1e-3,
+        "stops before the wall: {wall:?}"
+    );
+    // a ledge (the floor drops away) 6 yalms back
+    let ledge = elusive_jump_destination(
+        at,
+        0.0,
+        |_, z: f32, _| Ok(if z < -6.2 { None } else { Some(0.0) }),
+        |_, _| false,
+    );
+    assert!((ledge.z + 6.0).abs() < 1e-3, "stops at the edge: {ledge:?}");
+    // another zone's seam box from 7 yalms back
+    let seam = elusive_jump_destination(at, 0.0, flat, |_, z| z < -7.2);
+    assert!(
+        (seam.z + 7.0).abs() < 1e-3,
+        "stops before the zone line: {seam:?}"
+    );
+    // no terrain data: no move
+    let none = elusive_jump_destination(at, 0.0, |_, _, _| Err(()), |_, _| false);
+    assert_eq!(none, at);
 }
