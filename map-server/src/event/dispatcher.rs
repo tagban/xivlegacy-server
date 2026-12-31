@@ -840,15 +840,25 @@ async fn dispatch_npc_event_started(
         }
     };
     if let Some(e) = hook_err {
+        // A script that dies must still end the event, or the client waits
+        // on it with the window open until a relog (#904). Not when a
+        // current quest claims this NPC: the quest's scene is about to play
+        // in this event, so leave it open for the quest, the same rule
+        // as the inert release below.
+        let claimed = match registry.get(player_actor_id).await {
+            Some(h) => owner_claimed_for_event(&h, actor_class_id, event_type).await,
+            None => false,
+        };
         tracing::warn!(
             error = %e,
             owner = owner_actor_id,
             event = %event_name,
-            "NPC onEventStarted errored; ending the event",
+            quest_claimed = claimed,
+            "NPC onEventStarted errored",
         );
-        // A script that dies must still end the event, or the client waits
-        // on it with the window open until a relog (#904).
-        crate::lua::ensure_end_event(&mut commands, player_actor_id);
+        if !claimed {
+            crate::lua::ensure_end_event(&mut commands, player_actor_id);
+        }
     }
     if !commands.is_empty() {
         // Event-flavoured commands (RunEventFunction / EndEvent /
@@ -945,21 +955,7 @@ async fn release_unclaimed_owner_with_end_event(
     let Some(player_handle) = registry.get(player_actor_id).await else {
         return;
     };
-    // An emote is the quest's only when the quest turned this NPC's emote
-    // events on; any other emote here is released like an unclaimed one
-    // (the quest-hook fan-out plays it as a free emote).
-    let claimed = if event_type == 3 {
-        !player_handle
-            .character
-            .read()
-            .await
-            .quest_journal
-            .emote_quests(owner_class_id)
-            .is_empty()
-    } else {
-        owner_claimed_by_current_quest(&player_handle, owner_class_id).await
-    };
-    if claimed {
+    if owner_claimed_for_event(&player_handle, owner_class_id, event_type).await {
         tracing::debug!(
             owner = owner_actor_id,
             class = owner_class_id,
@@ -986,6 +982,28 @@ async fn release_unclaimed_owner_with_end_event(
         );
         sub.set_target_id(player_handle.session_id);
         client.send_bytes(sub.to_bytes()).await;
+    }
+}
+
+/// Does a current quest own this event on the NPC, so it must stay open
+/// for the quest's scene? An emote is the quest's only when the quest
+/// turned this NPC's emote events on; any other emote is released like an
+/// unclaimed one (the quest-hook fan-out plays it as a free emote).
+async fn owner_claimed_for_event(
+    player_handle: &crate::runtime::actor_registry::ActorHandle,
+    owner_class_id: u32,
+    event_type: u8,
+) -> bool {
+    if event_type == 3 {
+        !player_handle
+            .character
+            .read()
+            .await
+            .quest_journal
+            .emote_quests(owner_class_id)
+            .is_empty()
+    } else {
+        owner_claimed_by_current_quest(player_handle, owner_class_id).await
     }
 }
 
@@ -2019,6 +2037,110 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// #904: an NPC script that errors at the start ends the event, unless
+    /// a current quest claims the NPC: then the quest's scene owns the open
+    /// event and it stays open.
+    #[tokio::test]
+    async fn npc_script_error_ends_event_unless_quest_claims_the_npc() {
+        use crate::actor::Character;
+        use crate::actor::quest::QuestEnpc;
+        use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
+        use crate::zone::navmesh::StubNavmeshLoader;
+        use crate::zone::zone::Zone;
+
+        const CLASS: u32 = 1_000_904;
+        async fn end_events_after_talk(claimed: bool) -> usize {
+            let root = tmpdir();
+            std::fs::create_dir_all(root.join("base/Chara/Npc/Populace")).unwrap();
+            std::fs::write(
+                root.join("base/Chara/Npc/Populace/Broken.lua"),
+                "function onEventStarted(player, npc, eventName)\n    local x = nil + 1\nend\n",
+            )
+            .unwrap();
+            let lua = Arc::new(LuaEngine::new(&root));
+            let world = WorldManager::new();
+            let registry = ActorRegistry::new();
+            let db = Database::open(tempdb()).await.expect("db stub");
+            let zone = Zone::new(
+                100,
+                "test",
+                1,
+                "/Area/Zone/Test",
+                0,
+                0,
+                0,
+                false,
+                false,
+                false,
+                false,
+                false,
+                Some(&StubNavmeshLoader),
+            );
+            world.register_zone(zone).await;
+
+            let mut npc = Character::new(99);
+            npc.base.class_path = "Chara/Npc/Populace/Broken".into();
+            npc.base.class_name = "Broken".into();
+            npc.base.actor_name = "broken_one".into();
+            npc.chara.actor_class_id = CLASS;
+            registry
+                .insert(ActorHandle::new(99, ActorKindTag::Npc, 100, 0, npc))
+                .await;
+
+            let mut player = Character::new(55);
+            if claimed {
+                player.quest_offers.insert(
+                    CLASS,
+                    (110_001, QuestEnpc::new(CLASS, 1, true, true, false, false)),
+                );
+            }
+            registry
+                .insert(ActorHandle::new(55, ActorKindTag::Player, 100, 42, player))
+                .await;
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+            world
+                .register_client(42, crate::data::ClientHandle::new(42, tx))
+                .await;
+
+            let event = EventEvent::EventStarted {
+                player_actor_id: 55,
+                owner_actor_id: 99,
+                event_name: "talkDefault".to_string(),
+                event_type: 1,
+                lua_params: vec![],
+            };
+            dispatch_event_event(&event, &registry, &world, &db, Some(&lua)).await;
+
+            let mut ends = 0;
+            while let Ok(bytes) = rx.try_recv() {
+                let mut off = 0;
+                while off < bytes.len() {
+                    match common::subpacket::SubPacket::parse(&bytes, &mut off) {
+                        Ok(sub) => {
+                            if sub.game_message.opcode == crate::packets::opcodes::OP_END_EVENT {
+                                ends += 1;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(root);
+            ends
+        }
+
+        assert_eq!(
+            end_events_after_talk(false).await,
+            1,
+            "unclaimed: one EndEvent"
+        );
+        assert_eq!(
+            end_events_after_talk(true).await,
+            0,
+            "quest-claimed: left open"
+        );
     }
 
     /// A unique override that doesn't define `onEventStarted` (blank, like
