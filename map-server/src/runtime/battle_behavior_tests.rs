@@ -3522,7 +3522,8 @@ async fn drg_jump_evades_physical_attacks_in_the_air() {
         before - hp(&sc.registry, PLAYER).await
     }
 
-    for id in [27266u16, 27267] {
+    // Jump 2.1 s (timed in the client), Elusive Jump 1.5 s.
+    for (id, air_ms) in [(27266u16, 2100u64), (27267, 1500)] {
         let jump = env.catalog.get(&id).expect("jump").clone();
         let mut sc = real_scene(&env, &jump, recipient(&jump)).await;
         {
@@ -3542,7 +3543,7 @@ async fn drg_jump_evades_physical_attacks_in_the_air() {
         assert!(o.errors.is_empty(), "{} refused: {:?}", jump.name, o.errors);
         let until = air(&sc, PLAYER).await;
         assert!(
-            until >= before + 1500 && until <= now() + 1500,
+            until >= before + air_ms && until <= now() + air_ms,
             "{}: in the air until {until}, pressed at {before}",
             jump.name
         );

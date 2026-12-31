@@ -1446,10 +1446,16 @@ fn recast_seconds(command: &BattleCommand, held: &[u32]) -> u32 {
 }
 /// Gallant Gauntlets (PLD AF hands).
 const GALLANT_GAUNTLETS: u32 = 8_071_401;
-/// The dragoon's Jump (27266) and Elusive Jump (27267).
-const DRAGOON_JUMPS: [u16; 2] = [27266, 27267];
-/// How long a jump keeps the dragoon in the air (ours: 1.5 s, unsourced).
-const JUMP_AIR_MS: u64 = 1500;
+/// The dragoon's Jump (27266) and Elusive Jump (27267), and how long
+/// each keeps them out of reach of physical attacks.
+const DRAGOON_JUMPS: [(u16, u64); 2] = [(27266, JUMP_AIR_MS), (27267, ELUSIVE_JUMP_AIR_MS)];
+/// Jump, timed in the 1.23b client (three presses): the dragoon leaves
+/// the ground 0.9-1.4 s after the press and is back down at 2.15-2.33 s,
+/// so 2.1 s never outlasts the landing.
+const JUMP_AIR_MS: u64 = 2100;
+/// Elusive Jump: the client shows its effect from about 1.4 to 2.6 s but
+/// no leap to time, so 1.5 s is ours (unsourced).
+const ELUSIVE_JUMP_AIR_MS: u64 = 1500;
 
 /// A physical attack on a dragoon in the air misses: the normal miss
 /// roll, with no chance to hit.
@@ -2503,9 +2509,9 @@ async fn resolve_action(
     }
     // Jump and Elusive Jump: "Evades physical attacks" (client text) while
     // the dragoon is in the air. By id: monster move 23493 is also "jump".
-    if DRAGOON_JUMPS.contains(&command.id) {
+    if let Some(&(_, air_ms)) = DRAGOON_JUMPS.iter().find(|(id, _)| *id == command.id) {
         attacker_handle.character.write().await.jump_air_until_ms =
-            crate::runtime::clock::server_now_ms() + JUMP_AIR_MS;
+            crate::runtime::clock::server_now_ms() + air_ms;
     }
 
     let (
