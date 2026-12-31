@@ -650,6 +650,9 @@ pub struct Character {
     /// "auto-attack off" 0x00CD, which it sends as it leaves targeting
     /// after that press, is not a request to stop swinging. 0 = none.
     pub keep_attack_until_ms: u64,
+    /// A dragoon's Jump or Elusive Jump ("Evades physical attacks", client
+    /// text): physical attacks on them miss until this server time (ms).
+    pub jump_air_until_ms: u64,
     /// The commands that continue the player's combo
     /// (`playerWork.comboNextCommandId`), 0 when no combo is going.
     pub combo_next: [i32; 2],
@@ -736,6 +739,7 @@ impl Character {
             speed_sent: 1.0,
             knockback_speed_until_ms: 0,
             keep_attack_until_ms: 0,
+            jump_air_until_ms: 0,
             combo_next: [0, 0],
             traits: Vec::new(),
             trait_mods: Vec::new(),

@@ -921,6 +921,7 @@ async fn resolve_auto_attack(
                 }
             }
         }
+        miss_while_airborne(&d, &mut result);
         dmg_request = battle_utils::finish_action_physical(
             &atk_view,
             &def_view,
@@ -1445,6 +1446,21 @@ fn recast_seconds(command: &BattleCommand, held: &[u32]) -> u32 {
 }
 /// Gallant Gauntlets (PLD AF hands).
 const GALLANT_GAUNTLETS: u32 = 8_071_401;
+/// The dragoon's Jump (27266) and Elusive Jump (27267).
+const DRAGOON_JUMPS: [u16; 2] = [27266, 27267];
+/// How long a jump keeps the dragoon in the air (ours: 1.5 s, unsourced).
+const JUMP_AIR_MS: u64 = 1500;
+
+/// A physical attack on a dragoon in the air misses: the normal miss
+/// roll, with no chance to hit.
+fn miss_while_airborne(defender: &crate::actor::Character, result: &mut CommandResult) {
+    if result.action_type == ActionType::Physical
+        && crate::runtime::clock::server_now_ms() < defender.jump_air_until_ms
+    {
+        result.hit_rate = 0.0;
+    }
+}
+
 /// War Drum's enmity on top of its damage (pmeteor `war_drum.lua`).
 const WAR_DRUM_EXTRA_ENMITY: i32 = 400;
 /// "You recover [amount] HP." (pmeteor `holy_succor.lua`).
@@ -2482,6 +2498,12 @@ async fn resolve_action(
     if registry.get(defender_actor_id).await.is_none() {
         return;
     }
+    // Jump and Elusive Jump: "Evades physical attacks" (client text) while
+    // the dragoon is in the air. By id: monster move 23493 is also "jump".
+    if DRAGOON_JUMPS.contains(&command.id) {
+        attacker_handle.character.write().await.jump_air_until_ms =
+            crate::runtime::clock::server_now_ms() + JUMP_AIR_MS;
+    }
 
     let (
         atk_level,
@@ -3012,6 +3034,7 @@ async fn resolve_action(
                 hs.apply_to(&mut skill);
             }
         }
+        miss_while_airborne(&d_write, &mut result);
         let mut hit = ActionHit {
             target_actor_id: target_id,
             damage: 0,
@@ -3037,6 +3060,7 @@ async fn resolve_action(
                         total / u16::from(n) + if h == 1 { total % u16::from(n) } else { 0 };
                     part.enmity = part.amount;
                     battle_utils::calc_rates(&atk_view, &def_view, Some(&skill), &mut part);
+                    miss_while_airborne(&d_write, &mut part);
                     if let Some(dr) = battle_utils::finish_action_physical(
                         &atk_view,
                         &def_view,
