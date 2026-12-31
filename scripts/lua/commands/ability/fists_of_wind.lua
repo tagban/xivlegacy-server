@@ -6,10 +6,6 @@ function onAbilityPrepare(caster, target, ability)
 end;
 
 function onAbilityStart(caster, target, ability)
-    --27124: Enhanced Fists of Fire
-    if caster.HasTrait(27124) then
-        ability.statusTier = 2;
-    end
     return 0;
 end;
 

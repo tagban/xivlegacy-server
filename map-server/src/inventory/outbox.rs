@@ -49,9 +49,17 @@ pub enum InventoryEvent {
         server_item_id: u64,
     },
     /// `Database.SetQuantity`.
-    DbQuantity { server_item_id: u64, quantity: i32 },
+    DbQuantity {
+        owner_actor_id: u32,
+        server_item_id: u64,
+        quantity: i32,
+    },
     /// `Database.UpdateItemPositions` — batched after a realign.
-    DbPositions { updates: Vec<InventoryItem> },
+    DbPositions {
+        owner_actor_id: u32,
+        item_package: u16,
+        updates: Vec<InventoryItem>,
+    },
     /// `Database.EquipItem`.
     DbEquip {
         owner_actor_id: u32,

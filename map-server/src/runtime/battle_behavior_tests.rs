@@ -2961,6 +2961,102 @@ async fn whm_holy_esuna_benediction() {
     );
 }
 
+/// Vengeance's counter (and the Spikes') reads as the status owner's hit:
+/// its row goes out in a packet whose actor is the owner, not inside the
+/// attacker's packet, where the client named the attacker twice ("The
+/// wild hog hits the wild hog", #937).
+#[tokio::test]
+async fn counter_rows_come_from_the_status_owner() {
+    let env = env().await;
+    let veng = by_name(&env, "vengeance").clone();
+    let mut sc = real_scene(&env, &veng, recipient(&veng)).await;
+    give_status(&env, &sc, PLAYER, 223250, 60, 0.0).await;
+    {
+        let h = sc.registry.get(ENEMY).await.unwrap();
+        let mut c = h.character.write().await;
+        c.chara.mods.set(Modifier::RawHitRate, 100.0);
+        c.chara.mods.set(Modifier::RawCritRate, -100.0);
+    }
+    while sc.rx.try_recv().is_ok() {}
+    let mut counters = Vec::new();
+    for _ in 0..10 {
+        set_hp(&sc, PLAYER, 10_000).await;
+        crate::runtime::dispatcher::test_auto_attack(
+            &sc.registry,
+            &sc.processor.world,
+            Some(&env.lua),
+            Some(&env.db),
+            super::battle_audit_tests::ZONE,
+            ENEMY,
+            PLAYER,
+        )
+        .await;
+        counters.extend(
+            rows_with_actor(&mut sc.rx)
+                .into_iter()
+                .filter(|r| r.4 == 30350),
+        );
+        if !counters.is_empty() {
+            break;
+        }
+    }
+    assert!(!counters.is_empty(), "no counter row in 10 hits");
+    for (actor, anim, target, amount, _) in counters {
+        assert_eq!(
+            (actor, target),
+            (PLAYER, ENEMY),
+            "counter row for {amount}: actor {actor}, target {target}"
+        );
+        // No swing: the owner isn't acting, only countering.
+        assert_eq!(anim, 0, "counter row for {amount}: animation {anim:#x}");
+    }
+}
+
+/// Command result rows as (packet actor, animation, target, amount, text id).
+fn rows_with_actor(
+    rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>,
+) -> Vec<(u32, u32, u32, u16, u16)> {
+    use crate::packets::opcodes::{OP_COMMAND_RESULT_X01, OP_COMMAND_RESULT_X10};
+    let u32_at = |d: &[u8], o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
+    let u16_at = |d: &[u8], o: usize| u16::from_le_bytes(d[o..o + 2].try_into().unwrap());
+    let mut out = Vec::new();
+    while let Ok(bytes) = rx.try_recv() {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                break;
+            };
+            let d = &sub.data;
+            let op = sub.game_message.opcode;
+            let actor = sub.header.source_id;
+            let anim = u32_at(d, 0x04);
+            if op == OP_COMMAND_RESULT_X01 && d.len() >= 0x30 {
+                out.push((
+                    actor,
+                    anim,
+                    u32_at(d, 0x28),
+                    u16_at(d, 0x2C),
+                    u16_at(d, 0x2E),
+                ));
+            } else if op == OP_COMMAND_RESULT_X10 && d.len() >= 0x78 {
+                for i in 0..10 {
+                    let target = u32_at(d, 0x28 + 4 * i);
+                    if target != 0 {
+                        out.push((
+                            actor,
+                            u32_at(d, 0x04),
+                            target,
+                            u16_at(d, 0x50 + 2 * i),
+                            u16_at(d, 0x64 + 2 * i),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Paladin job actions against the client's texts: Cover reaches 8
 /// yalms, Spirits Within hits harder at higher HP, War Drum adds
 /// pmeteor's +400 enmity, and Gallant Gauntlets raise Holy Succor's heal.
@@ -3072,4 +3168,210 @@ async fn enemy_hate(sc: &Scene) -> i64 {
     c.hate.get(PLAYER).map_or(0, |e| {
         i64::from(e.cumulative_enmity) + i64::from(e.volatile_enmity)
     })
+}
+
+/// Monk job actions against the client's texts: Shoulder Tackle stuns only
+/// a target with no enmity toward you, Dragon Kick's Pacify is Sucker
+/// Punch's combo bonus, Fists of Wind drains MP and speeds movement and
+/// weaponskill recasts, and Spinning Heel and Hundred Fists don't stack.
+#[tokio::test]
+async fn mnk_tackle_dragon_kick_fists_of_wind_stances() {
+    use crate::status::ids::STATUS_STUN;
+    const PACIFY: u32 = 223013;
+    const FISTS_OF_WIND: u32 = 223211;
+    const HUNDRED_FISTS: u32 = 223244;
+    const SPINNING_HEEL: u32 = 223245;
+    let env = env().await;
+
+    // Shoulder Tackle.
+    let tackle = env.catalog.get(&27108).expect("shoulder_tackle").clone();
+    let mut sc = real_scene(&env, &tackle, recipient(&tackle)).await;
+    let mut fresh = 0;
+    for _ in 0..30 {
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            h.character.write().await.hate.clear_hate(None);
+        }
+        press(&mut sc, &tackle).await;
+        if has_status(&sc, ENEMY, STATUS_STUN).await {
+            fresh += 1;
+        }
+    }
+    assert!(
+        fresh > 0,
+        "shoulder tackle never stunned a target with no enmity"
+    );
+    for _ in 0..30 {
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            h.character.write().await.hate.update_hate(PLAYER, 100);
+        }
+        press(&mut sc, &tackle).await;
+        assert!(
+            !has_status(&sc, ENEMY, STATUS_STUN).await,
+            "shoulder tackle stunned a target with enmity toward the monk"
+        );
+    }
+
+    // Dragon Kick: Pacify only after Sucker Punch.
+    // By id: monster moves share these names.
+    let punch = env.catalog.get(&27117).expect("sucker_punch").clone();
+    let kick = env.catalog.get(&27118).expect("dragon_kick").clone();
+    let pounce = env.catalog.get(&27114).expect("pounce").clone();
+    assert!(
+        punch.combo_next_command_id.contains(&i32::from(kick.id)),
+        "sucker punch doesn't lead to dragon kick"
+    );
+    let mut sc = real_scene(&env, &kick, recipient(&kick)).await;
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        let mut c = h.character.write().await;
+        c.chara.class = 2;
+        c.chara.current_job = 15;
+    }
+    let mut alone = 0;
+    let mut combo = 0;
+    for _ in 0..20 {
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, PACIFY).await;
+        end_combo(&sc).await;
+        sc.press_tp = kick.tp_cost as u16;
+        press(&mut sc, &kick).await;
+        alone += i32::from(has_status(&sc, ENEMY, PACIFY).await);
+
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, PACIFY).await;
+        end_combo(&sc).await;
+        // Pounce -> Sucker Punch -> Dragon Kick: a link continues only
+        // from a step that is itself in the combo.
+        sc.press_tp = pounce.tp_cost as u16;
+        press(&mut sc, &pounce).await;
+        sc.press_tp = punch.tp_cost as u16;
+        press(&mut sc, &punch).await;
+        sc.press_tp = kick.tp_cost as u16;
+        press(&mut sc, &kick).await;
+        combo += i32::from(has_status(&sc, ENEMY, PACIFY).await);
+    }
+    assert_eq!(alone, 0, "dragon kick pacified without the combo");
+    assert!(combo > 0, "dragon kick never pacified after sucker punch");
+
+    // Fists of Wind: MP drain, movement, weaponskill recast.
+    let pummel = env.catalog.get(&27110).expect("pummel").clone();
+    let wind = env.catalog.get(&27109).expect("fists_of_wind").clone();
+    let recast_after = |sc: &Scene| {
+        let reg = sc.registry.clone();
+        async move {
+            let h = reg.get(PLAYER).await.unwrap();
+            let c = h.character.read().await;
+            let end = c.chara.hotbar.first().map_or(0, |e| e.recast_time);
+            i64::from(end) - i64::from(common::utils::unix_timestamp())
+        }
+    };
+    let mut sc = real_scene(&env, &pummel, recipient(&pummel)).await;
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        h.character.write().await.chara.current_job = 15;
+    }
+    sc.press_tp = pummel.tp_cost as u16;
+    press(&mut sc, &pummel).await;
+    let bare = recast_after(&sc).await;
+    let speed0 = mod_of(&sc, PLAYER, Modifier::MovementSpeed).await;
+    let o = press(&mut sc, &wind).await;
+    assert!(
+        has_status(&sc, PLAYER, FISTS_OF_WIND).await,
+        "no fists of wind: {:?}",
+        o.errors
+    );
+    assert!(
+        mod_of(&sc, PLAYER, Modifier::Refresh).await < 0.0,
+        "fists of wind: no MP drain"
+    );
+    let speed1 = mod_of(&sc, PLAYER, Modifier::MovementSpeed).await;
+    assert!(
+        speed1 > speed0.max(1.0),
+        "fists of wind: movement {speed0} -> {speed1}"
+    );
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        h.character.write().await.chara.hotbar[0].recast_time = 0;
+    }
+    sc.press_tp = pummel.tp_cost as u16;
+    press(&mut sc, &pummel).await;
+    let windy = recast_after(&sc).await;
+    println!("pummel recast {bare} s, with fists of wind {windy} s");
+    assert!(
+        windy < bare,
+        "fists of wind: pummel recast {windy} vs {bare}"
+    );
+
+    // Spinning Heel and Hundred Fists end each other.
+    let heel = env.catalog.get(&27107).expect("spinning_heel").clone();
+    let fists = env.catalog.get(&27106).expect("hundred_fists").clone();
+    let mut sc = real_scene(&env, &heel, recipient(&heel)).await;
+    press(&mut sc, &heel).await;
+    assert!(
+        has_status(&sc, PLAYER, SPINNING_HEEL).await,
+        "no spinning heel"
+    );
+    press(&mut sc, &fists).await;
+    assert!(
+        has_status(&sc, PLAYER, HUNDRED_FISTS).await,
+        "no hundred fists"
+    );
+    assert!(
+        !has_status(&sc, PLAYER, SPINNING_HEEL).await,
+        "spinning heel stayed on with hundred fists"
+    );
+    press(&mut sc, &heel).await;
+    assert!(
+        !has_status(&sc, PLAYER, HUNDRED_FISTS).await,
+        "hundred fists stayed on with spinning heel"
+    );
+
+    // Spinning Heel: one more hit per swing, each lighter ("Damage of
+    // auto-attacks is reduced"): fists 2 -> 3 hits at 0.8 = 1.2x a swing.
+    let sc = real_scene(&env, &heel, recipient(&heel)).await;
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        let mut c = h.character.write().await;
+        c.chara.mods.set(Modifier::HitCount, 2.0);
+        c.chara.mods.set(Modifier::RawHitRate, 100.0);
+        c.chara.mods.set(Modifier::RawCritRate, -100.0);
+    }
+    let bare = median_swing(&env, &sc).await;
+    give_status(&env, &sc, PLAYER, SPINNING_HEEL, 600, 0.0).await;
+    let heeled = median_swing(&env, &sc).await;
+    let r = f64::from(heeled) / f64::from(bare.max(1));
+    assert!(
+        (1.1..=1.3).contains(&r),
+        "spinning heel swing {heeled} vs {bare}: x{r:.2}, want about x1.2"
+    );
+}
+
+/// Median damage of the player's auto-attack swing on the enemy.
+async fn median_swing(env: &Env, sc: &Scene) -> i32 {
+    let mut v = Vec::new();
+    for _ in 0..15 {
+        reset_enemy(sc).await;
+        crate::runtime::dispatcher::test_auto_attack(
+            &sc.registry,
+            &sc.processor.world,
+            Some(&env.lua),
+            Some(&env.db),
+            super::battle_audit_tests::ZONE,
+            PLAYER,
+            ENEMY,
+        )
+        .await;
+        let h = sc.registry.get(ENEMY).await.unwrap();
+        let hp = i32::from(h.character.read().await.chara.hp);
+        if hp < 30000 {
+            v.push(30000 - hp);
+        }
+    }
+    median(&mut v)
 }

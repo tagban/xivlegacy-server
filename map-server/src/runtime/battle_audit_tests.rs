@@ -726,6 +726,12 @@ async fn audit_command(
             )
             .await;
         }
+        // Shoulder Tackle stuns only a foe with no enmity toward you: the
+        // dummy forgets the earlier presses.
+        if cmd.name == "shoulder_tackle" {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            h.character.write().await.hate.clear_hate(None);
+        }
         let o = press_once(&mut sc, cmd, rcpt).await;
         errors.extend(o.errors.iter().copied());
         saw_damage |= o.damage_main > 0;

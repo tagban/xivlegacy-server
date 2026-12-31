@@ -6948,89 +6948,48 @@ pub async fn apply_remove_item(
     if quantity <= 0 || catalog_id == 0 {
         return;
     }
-    let rows = match db.get_item_package(actor_id, item_package as u32).await {
-        Ok(r) => r,
+    // One transaction reads, checks and writes (#946).
+    let done = match db
+        .remove_items(
+            actor_id,
+            item_package,
+            crate::database::RemoveTarget::Catalog {
+                catalog_id,
+                quantity,
+            },
+        )
+        .await
+    {
+        Ok(Ok(done)) => done,
+        Ok(Err(why)) => {
+            tracing::debug!(
+                actor = actor_id,
+                item = catalog_id,
+                qty = quantity,
+                ?why,
+                "RemoveItem: nothing removed",
+            );
+            return;
+        }
         Err(e) => {
             tracing::warn!(
                 actor = actor_id,
                 package = item_package,
                 item = catalog_id,
                 err = %e,
-                "RemoveItem: DB read failed",
+                "RemoveItem: DB transaction failed, nothing removed",
             );
             return;
         }
     };
-    let mut remaining = quantity;
-    let mut updated: Vec<crate::data::InventoryItem> = Vec::new();
-    let mut freed_slots: Vec<u16> = Vec::new();
-    let mut removed_ids: Vec<u64> = Vec::new();
-    // Back-to-front: drain the tail stacks before the head so the head
-    // (lowest slot) stack is the last to shrink/disappear.
-    for row in rows.iter().rev() {
-        if remaining <= 0 {
-            break;
-        }
-        if row.item_id != catalog_id {
-            continue;
-        }
-        if row.quantity > remaining {
-            let new_qty = row.quantity - remaining;
-            if let Err(e) = db.set_quantity(row.unique_id, new_qty).await {
-                tracing::warn!(
-                    actor = actor_id,
-                    item = catalog_id,
-                    err = %e,
-                    "RemoveItem: set_quantity failed",
-                );
-                return;
-            }
-            let mut r = row.clone();
-            r.quantity = new_qty;
-            updated.push(r);
-            remaining = 0;
-        } else {
-            if let Err(e) = db.remove_item(actor_id, row.unique_id).await {
-                tracing::warn!(
-                    actor = actor_id,
-                    item = catalog_id,
-                    err = %e,
-                    "RemoveItem: remove_item failed",
-                );
-                return;
-            }
-            freed_slots.push(row.slot);
-            removed_ids.push(row.unique_id);
-            remaining -= row.quantity;
-        }
-    }
-    if updated.is_empty() && freed_slots.is_empty() {
-        tracing::debug!(
-            actor = actor_id,
-            item = catalog_id,
-            qty = quantity,
-            "RemoveItem: no matching stack — no-op",
-        );
-        return;
-    }
     tracing::info!(
         actor = actor_id,
         package = item_package,
         item = catalog_id,
-        removed = quantity - remaining.max(0),
+        removed = done.removed,
         "RemoveItem applied",
     );
-    realign_and_send_after_remove(
-        actor_id,
-        item_package,
-        &rows,
-        &updated,
-        &removed_ids,
-        registry,
-        world,
-        db,
-    )
-    .await;
+    send_after_remove(actor_id, item_package, &done.packed, registry, world).await;
 }
 
 /// The most gil a player can hold.
@@ -7195,146 +7154,97 @@ pub async fn apply_remove_item_at_slot(
     world: Option<&WorldManager>,
     db: &Database,
 ) -> i32 {
-    let rows = match db.get_item_package(actor_id, item_package as u32).await {
-        Ok(r) => r,
+    use crate::database::RemoveRefusal as R;
+    let tell = |text: String| async move {
+        if let Some(w) = world {
+            apply_send_message(actor_id, 0x20, "", &text, registry, w).await;
+        }
+    };
+    // One transaction reads, checks and writes (#946).
+    let result = db
+        .remove_items(
+            actor_id,
+            item_package,
+            crate::database::RemoveTarget::Slot {
+                slot,
+                quantity,
+                expected: expected_unique_id,
+            },
+        )
+        .await;
+    let done = match result {
+        Ok(Ok(done)) => done,
+        Ok(Err(R::Moved { found })) => {
+            // The item the caller saw there has moved (the bag closed a gap
+            // since its window drew): leave whatever is there now.
+            tracing::warn!(
+                actor = actor_id,
+                package = item_package,
+                slot,
+                expected = expected_unique_id,
+                found,
+                "RemoveItemAtSlot: the slot holds another item now, nothing removed",
+            );
+            tell("That item has moved in your bag. Reopen the window and try again.".to_string())
+                .await;
+            return 0;
+        }
+        Ok(Err(R::Equipped(classes))) => {
+            // Gear a class has equipped stays put: discarding or selling it
+            // would leave that class's gear slot pointing at nothing.
+            tracing::warn!(
+                actor = actor_id,
+                package = item_package,
+                slot,
+                "RemoveItemAtSlot: the item is equipped, nothing removed",
+            );
+            tell(equipped_by_message(&classes, "discarded")).await;
+            return 0;
+        }
+        Ok(Err(why)) => {
+            tracing::warn!(
+                actor = actor_id,
+                package = item_package,
+                slot,
+                asked = quantity,
+                ?why,
+                "RemoveItemAtSlot: nothing removed",
+            );
+            return 0;
+        }
         Err(e) => {
             tracing::warn!(
                 actor = actor_id,
                 package = item_package,
                 slot,
                 err = %e,
-                "RemoveItemAtSlot: DB read failed",
+                "RemoveItemAtSlot: DB transaction failed, nothing removed",
             );
             return 0;
         }
     };
-    let Some(row) = rows.iter().find(|r| r.slot == slot) else {
-        tracing::warn!(
-            actor = actor_id,
-            package = item_package,
-            slot,
-            "RemoveItemAtSlot: slot is empty, nothing removed",
-        );
-        return 0;
-    };
-    let tell = |text: String| async move {
-        if let Some(w) = world {
-            apply_send_message(actor_id, 0x20, "", &text, registry, w).await;
-        }
-    };
-    // The item the caller saw there has moved (the bag closed a gap since
-    // its window drew): leave whatever is there now.
-    if let Some(expected) = expected_unique_id
-        && expected != row.unique_id
-    {
-        tracing::warn!(
-            actor = actor_id,
-            package = item_package,
-            slot,
-            expected,
-            found = row.unique_id,
-            "RemoveItemAtSlot: the slot holds another item now, nothing removed",
-        );
-        tell("That item has moved in your bag. Reopen the window and try again.".to_string()).await;
-        return 0;
-    }
-    // Gear a class has equipped stays put: discarding or selling it would
-    // leave that class's gear slot pointing at nothing.
-    match db.classes_equipping_item(actor_id, row.unique_id).await {
-        Ok(classes) if classes.is_empty() => {}
-        Ok(classes) => {
-            tracing::warn!(
-                actor = actor_id,
-                package = item_package,
-                slot,
-                item = row.item_id,
-                "RemoveItemAtSlot: the item is equipped, nothing removed",
-            );
-            tell(equipped_by_message(&classes, "discarded")).await;
-            return 0;
-        }
-        Err(e) => {
-            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: equipped check failed");
-            return 0;
-        }
-    }
-    let take = quantity.unwrap_or(row.quantity);
-    if take <= 0 || take > row.quantity {
-        tracing::warn!(
-            actor = actor_id,
-            package = item_package,
-            slot,
-            item = row.item_id,
-            have = row.quantity,
-            asked = take,
-            "RemoveItemAtSlot: the slot doesn't hold that many, nothing removed",
-        );
-        return 0;
-    }
-    let mut updated: Vec<crate::data::InventoryItem> = Vec::new();
-    let mut removed_ids: Vec<u64> = Vec::new();
-    if take < row.quantity {
-        if let Err(e) = db.set_quantity(row.unique_id, row.quantity - take).await {
-            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: set_quantity failed");
-            return 0;
-        }
-        let mut r = row.clone();
-        r.quantity -= take;
-        updated.push(r);
-    } else {
-        if let Err(e) = db.remove_item(actor_id, row.unique_id).await {
-            tracing::warn!(actor = actor_id, slot, err = %e, "RemoveItemAtSlot: remove_item failed");
-            return 0;
-        }
-        removed_ids.push(row.unique_id);
-    }
     tracing::info!(
         actor = actor_id,
         package = item_package,
         slot,
-        item = row.item_id,
-        removed = take,
+        item = done.item_id,
+        removed = done.removed,
         "RemoveItemAtSlot applied",
     );
-    realign_and_send_after_remove(
-        actor_id,
-        item_package,
-        &rows,
-        &updated,
-        &removed_ids,
-        registry,
-        world,
-        db,
-    )
-    .await;
-    take
+    send_after_remove(actor_id, item_package, &done.packed, registry, world).await;
+    done.removed
 }
 
-/// Close the holes a removal left, save the new slots and send the client
-/// the changed stacks. Shared by [`apply_remove_item`] and
-/// [`apply_remove_item_at_slot`].
-#[allow(clippy::too_many_arguments)]
-async fn realign_and_send_after_remove(
+/// Send the client the stacks a removal changed or moved, and clear the
+/// slots past the packed end. The DB side (quantities, deletes, new slots)
+/// is already done in [`Database::remove_items`]'s transaction.
+pub(crate) async fn send_after_remove(
     actor_id: u32,
     item_package: u16,
-    rows: &[crate::data::InventoryItem],
-    updated: &[crate::data::InventoryItem],
-    removed_ids: &[u64],
+    packed: &PackedAfterRemove,
     registry: &ActorRegistry,
     world: Option<&WorldManager>,
-    db: &Database,
 ) {
-    let packed = realign_after_remove(rows, updated, removed_ids);
-    if !packed.moved.is_empty()
-        && let Err(e) = db.update_item_positions(&packed.moved).await
-    {
-        tracing::warn!(
-            actor = actor_id,
-            package = item_package,
-            err = %e,
-            "RemoveItem: update_item_positions failed",
-        );
-    }
     if let Some(world) = world {
         use crate::packets::send::actor_inventory as inv;
         let mut middle: Vec<common::subpacket::SubPacket> =
