@@ -5973,29 +5973,24 @@ impl PacketProcessor {
             .find(|e| e.hotbar_slot == zero_2)
             .map(|e| (e.command_id, e.recast_time))
             .unwrap_or((0, 0));
-        if let Err(e) = self
-            .db
-            .equip_ability(player_id, class_id, zero_1, cmd_2.0, cmd_2.1)
-            .await
-        {
-            tracing::warn!(
-                player = player_id, class_id, slot = zero_1,
-                err = %e,
-                "SwapAbilities: DB write slot1 failed",
-            );
-            return;
-        }
-        if let Err(e) = self
-            .db
-            .equip_ability(player_id, class_id, zero_2, cmd_1.0, cmd_1.1)
-            .await
-        {
-            tracing::warn!(
-                player = player_id, class_id, slot = zero_2,
-                err = %e,
-                "SwapAbilities: DB write slot2 failed",
-            );
-            return;
+        // A slot left empty (a move onto an empty slot) loses its row
+        // rather than keeping one with command 0.
+        for (slot, (command_id, recast_time)) in [(zero_1, cmd_2), (zero_2, cmd_1)] {
+            let written = if command_id & 0xFFFF == 0 {
+                self.db.unequip_ability(player_id, class_id, slot).await
+            } else {
+                self.db
+                    .equip_ability(player_id, class_id, slot, command_id, recast_time)
+                    .await
+            };
+            if let Err(e) = written {
+                tracing::warn!(
+                    player = player_id, class_id, slot,
+                    err = %e,
+                    "SwapAbilities: DB write failed",
+                );
+                return;
+            }
         }
         // Mirror the snapshot hotbar swap so subsequent reads
         // (FindFirstCommandSlotById, charaWork.command[N]) see
@@ -6005,6 +6000,9 @@ impl PacketProcessor {
             let mut c = handle.character.write().await;
             for (slot, (command_id, recast_time)) in [(zero_1, cmd_2), (zero_2, cmd_1)] {
                 match c.chara.hotbar.iter_mut().find(|e| e.hotbar_slot == slot) {
+                    Some(_) if command_id & 0xFFFF == 0 => {
+                        c.chara.hotbar.retain(|e| e.hotbar_slot != slot)
+                    }
                     Some(entry) => {
                         entry.command_id = command_id;
                         entry.recast_time = recast_time;

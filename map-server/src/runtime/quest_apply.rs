@@ -5075,7 +5075,9 @@ pub async fn send_hotbar_slot_update(
         c.chara
             .hotbar
             .iter()
-            .find(|e| e.hotbar_slot == slot0)
+            .find(|e| e.hotbar_slot == slot0 && e.command_id & 0xFFFF != 0)
+            // An empty slot goes out as 0: a bare 0xA0F00000 is an id
+            // the client can't resolve, and it crashes (#893).
             .map(|e| (e.command_id | 0xA0F0_0000, e.recast_time))
             .unwrap_or((0, 0))
     };
