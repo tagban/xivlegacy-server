@@ -2786,6 +2786,140 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Run one talk of a real quest script to its end, answering 1 at every
+    /// client call; returns the command batches between the calls.
+    fn talk_batches(
+        code: &str,
+        quest_id: u32,
+        sequence: u32,
+        npc_class: u32,
+        inventory: Vec<(u32, i32)>,
+    ) -> Vec<Vec<LuaCommand>> {
+        let root = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(&root);
+        let script = paths::PathResolver::new(&root).quest(code);
+        let slots: Vec<userdata::SlotItem> = inventory
+            .iter()
+            .enumerate()
+            .map(|(slot, &(id, qty))| (0, slot as u16, id, qty, 1))
+            .collect();
+        let mut snapshot = sample_snapshot();
+        snapshot.active_quests = vec![quest_id];
+        snapshot.active_quest_states[0].quest_id = quest_id;
+        snapshot.active_quest_states[0].sequence = sequence;
+        snapshot.inventory = inventory.clone();
+        snapshot.inventory_slots = slots.clone();
+        let mut quest = sample_quest_handle(CommandQueue::new());
+        quest.quest_id = quest_id;
+        quest.sequence = sequence;
+        let npc = LuaNpcSpec {
+            actor_id: 0x4600_0000 | (npc_class & 0x00FF_FFFF),
+            name: String::new(),
+            class_name: "PopulaceStandard".to_string(),
+            class_path: "/Chara/Npc/Populace/PopulaceStandard".to_string(),
+            unique_id: format!("npc_{npc_class}"),
+            zone_id: 0,
+            zone_name: String::new(),
+            state: 0,
+            pos: (0.0, 0.0, 0.0),
+            rotation: 0.0,
+            actor_class_id: npc_class,
+            quest_graphic: 0,
+        };
+        let result = engine.call_quest_hook(
+            &script,
+            "onTalk",
+            snapshot.clone(),
+            quest,
+            vec![QuestHookArg::Npc(npc)],
+        );
+        assert!(result.error.is_none(), "{code} onTalk: {:?}", result.error);
+        let mut batches = vec![result.commands];
+        for _ in 0..16 {
+            let Some(batch) = engine.fire_player_event_and_drain_with_bag(
+                snapshot.actor_id,
+                &[common::luaparam::LuaParam::Int32(1)],
+                Some((inventory.clone(), slots.clone())),
+            ) else {
+                break;
+            };
+            batches.push(batch);
+        }
+        batches
+    }
+
+    /// The batch holding each payment also holds the step it pays for, so
+    /// nothing saved waits on a client call in between.
+    fn assert_paid_with(batches: &[Vec<LuaCommand>], quest_id: u32, step: fn(&LuaCommand) -> bool) {
+        let pays = |c: &LuaCommand| {
+            matches!(
+                c,
+                LuaCommand::AddGil { .. }
+                    | LuaCommand::AddExp { .. }
+                    | LuaCommand::RemoveItem { .. }
+            )
+        };
+        let paying: Vec<usize> = (0..batches.len())
+            .filter(|&i| batches[i].iter().any(pays))
+            .collect();
+        let stepping: Vec<usize> = (0..batches.len())
+            .filter(|&i| batches[i].iter().any(step))
+            .collect();
+        assert_eq!(stepping.len(), 1, "quest {quest_id}: the step lands once");
+        assert_eq!(
+            paying, stepping,
+            "quest {quest_id}: payments land with the step"
+        );
+    }
+
+    /// Never the Twain Shall Meet: Baderon's reward is paid together with
+    /// the completion, after the reward window and the last scene.
+    #[test]
+    fn man2l0_reward_lands_with_the_completion() {
+        let batches = talk_batches("Man2l0", 110_004, 60, 1_000_137, Vec::new());
+        assert_paid_with(&batches, 110_004, |c| {
+            matches!(
+                c,
+                LuaCommand::CompleteQuest {
+                    quest_id: 110_004,
+                    ..
+                }
+            )
+        });
+        let last = batches.iter().flatten();
+        let exp: i32 = last
+            .clone()
+            .filter_map(|c| match c {
+                LuaCommand::AddExp { exp, .. } => Some(*exp),
+                _ => None,
+            })
+            .sum();
+        let gil: i32 = last
+            .filter_map(|c| match c {
+                LuaCommand::AddGil { amount, .. } => Some(*amount),
+                _ => None,
+            })
+            .sum();
+        assert_eq!((exp, gil), (500, 30_000));
+    }
+
+    /// Polishing the Mast: the nautilus sale (the item out, the gil in)
+    /// lands together with the next step, after both scenes.
+    #[test]
+    fn fsh306_sale_lands_with_the_next_step() {
+        let batches = talk_batches("Fsh306", 110_502, 15, 1_000_153, vec![(3_011_203, 1)]);
+        assert_paid_with(&batches, 110_502, |c| {
+            matches!(
+                c,
+                LuaCommand::QuestStartSequence {
+                    quest_id: 110_502,
+                    sequence: 20,
+                    ..
+                }
+            )
+        });
+    }
+
     /// Man200's name box: an empty answer (a negative number) asks again
     /// instead of keeping the "???" placeholder (#518); a dropped session
     /// (nil) stops asking.
