@@ -3375,3 +3375,93 @@ async fn median_swing(env: &Env, sc: &Scene) -> i32 {
     }
     median(&mut v)
 }
+
+/// Bard job actions against the client's texts: Battle Voice "enhances
+/// effect of all songs sung while active" (the songs double while the
+/// bard holds its marker), and Rain of Death stuns only as Quick Nock's
+/// combo bonus.
+#[tokio::test]
+async fn brd_battle_voice_songs_and_rain_of_death() {
+    use crate::status::ids::STATUS_STUN;
+    const BATTLE_VOICE: u32 = 223253;
+    const BALLAD: u32 = 223254;
+    let env = env().await;
+
+    // By id: monster moves share these names.
+    let voice = env.catalog.get(&27227).expect("battle_voice").clone();
+    let ballad = env.catalog.get(&27237).expect("ballad_of_magi").clone();
+    let magnitude = |sc: &Scene| {
+        let reg = sc.registry.clone();
+        async move {
+            let h = reg.get(PLAYER).await.unwrap();
+            let c = h.character.read().await;
+            c.status_effects.get(BALLAD).map_or(0.0, |e| e.magnitude)
+        }
+    };
+    let mut sc = real_scene(&env, &ballad, recipient(&ballad)).await;
+    press(&mut sc, &ballad).await;
+    let plain = magnitude(&sc).await;
+    clear_status(&sc, PLAYER, BALLAD).await;
+    let o = press(&mut sc, &voice).await;
+    assert!(o.errors.is_empty(), "battle voice refused: {:?}", o.errors);
+    assert!(
+        has_status(&sc, PLAYER, BATTLE_VOICE).await,
+        "no battle voice marker on the bard"
+    );
+    press(&mut sc, &ballad).await;
+    let voiced = magnitude(&sc).await;
+    println!("ballad of magi MP/tick: {plain}, with battle voice {voiced}");
+    assert!(plain > 0.0, "ballad of magi gave nothing");
+    assert!(
+        (voiced - 2.0 * plain).abs() < 0.5,
+        "ballad with battle voice: {voiced} vs {plain}, want double"
+    );
+
+    // Rain of Death: Stun only after Heavy Shot -> Quick Nock.
+    let heavy = env.catalog.get(&27228).expect("heavy_shot").clone();
+    let nock = env.catalog.get(&27231).expect("quick_nock").clone();
+    let rain = env.catalog.get(&27232).expect("rain_of_death").clone();
+    let mut sc = real_scene(&env, &rain, recipient(&rain)).await;
+    {
+        let h = sc.registry.get(PLAYER).await.unwrap();
+        let mut c = h.character.write().await;
+        c.chara.class = 7;
+        c.chara.current_job = 18;
+        c.chara.mods.set(Modifier::RawHitRate, 100.0);
+    }
+    // Heavy Shot opens a combo only from 8 yalms or more.
+    {
+        let p = sc.registry.get(PLAYER).await.unwrap();
+        let (x, z) = {
+            let c = p.character.read().await;
+            (c.base.position_x, c.base.position_z)
+        };
+        let e = sc.registry.get(ENEMY).await.unwrap();
+        let mut c = e.character.write().await;
+        c.base.position_x = x + 10.0;
+        c.base.position_z = z;
+    }
+    let (mut alone, mut combo) = (0, 0);
+    for _ in 0..15 {
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        end_combo(&sc).await;
+        sc.press_tp = rain.tp_cost as u16;
+        press(&mut sc, &rain).await;
+        alone += i32::from(has_status(&sc, ENEMY, STATUS_STUN).await);
+
+        reset_enemy(&sc).await;
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        end_combo(&sc).await;
+        for cmd in [&heavy, &nock] {
+            sc.press_tp = cmd.tp_cost as u16;
+            press(&mut sc, cmd).await;
+        }
+        clear_status(&sc, ENEMY, STATUS_STUN).await;
+        sc.press_tp = rain.tp_cost as u16;
+        press(&mut sc, &rain).await;
+        combo += i32::from(has_status(&sc, ENEMY, STATUS_STUN).await);
+    }
+    assert_eq!(alone, 0, "rain of death stunned without the combo");
+    assert!(combo > 0, "rain of death never stunned after quick nock");
+}
