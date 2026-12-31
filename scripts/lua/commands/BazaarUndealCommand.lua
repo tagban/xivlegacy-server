@@ -13,7 +13,11 @@ Handles canceling bazaar items
 
 --]]
 
+require ("global")
+
 function onEventStarted(player, actor, triggerName, rewardItem, seekItem, bazaarType, narg, bazaarActor, rewardAmount, seekAmount, narg, narg, type9ItemIds)
+	-- Not built yet (#914): tell the player and stop here.
+	do notYetAvailable(player, BAZAAR_NOT_AVAILABLE); return; end
 	
 	GetWorldManager():RemoveFromBazaar(player, player:GetItem(rewardItem));
 		

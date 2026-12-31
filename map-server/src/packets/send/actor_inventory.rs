@@ -540,6 +540,30 @@ pub fn build_mass_set_item_modifier_frame(
     out
 }
 
+/// Catalog ids whose gamedata `isExclusive` is set: the client marks
+/// those Untradable (TAG_EXCLUSIVE in `tags[1]`). Loaded once at boot;
+/// empty until then (#915).
+static EXCLUSIVE_ITEMS: std::sync::RwLock<Option<std::collections::HashSet<u32>>> =
+    std::sync::RwLock::new(None);
+
+/// Put the set of exclusive (untradable) catalog ids in force.
+pub fn install_exclusive_items(ids: std::collections::HashSet<u32>) {
+    if let Ok(mut w) = EXCLUSIVE_ITEMS.write() {
+        *w = Some(ids);
+    }
+}
+
+fn is_exclusive_item(item_id: u32) -> bool {
+    EXCLUSIVE_ITEMS
+        .read()
+        .ok()
+        .and_then(|r| r.as_ref().map(|s| s.contains(&item_id)))
+        .unwrap_or(false)
+}
+
+/// TAG_EXCLUSIVE, the client's "Untradable" mark.
+const TAG_EXCLUSIVE: u8 = 0x03;
+
 fn encode_item(item: &InventoryItem) -> Vec<u8> {
     let mut out = vec![0u8; 0x70];
     let mut c = Cursor::new(&mut out[..]);
@@ -565,18 +589,19 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     // mid-parse during the SEQ_005 post-warp inventory respawn.
     //
     // tags[0] = dealingTag (0 unless item is up for trade/bazaar).
-    // tags[1] = TAG_EXCLUSIVE (0x03) for character-bound / "exclusive"
-    //   items, else 0. Pmeteor's `InventoryItem.cs:173,186` sets this
-    //   from the item's gamedata `isExclusive` flag — every captured
-    //   pmeteor item in the SEQ_005 post-warp 0x0149 had `tags[1]=3`.
-    //   Garlemald doesn't have an isExclusive plumbing yet, but for
-    //   the starter-item path setting it unconditionally matches
-    //   captured retail behavior (starter weapons / class gear are all
-    //   character-bound).
+    // tags[1] = TAG_EXCLUSIVE (0x03) when the item's gamedata
+    //   `isExclusive` is set, else 0, as pmeteor's `InventoryItem.cs`
+    //   does. Every item used to get it, so the client marked everything
+    //   Untradable (#915).
     // tags[2..3] = 0 (reserved per pmeteor's only-tags[0]/[1]-set
     //   convention).
     c.write_u8(0).unwrap(); // tags[0]
-    c.write_u8(0x03).unwrap(); // tags[1] = TAG_EXCLUSIVE
+    let exclusive = if is_exclusive_item(item.item_id) {
+        TAG_EXCLUSIVE
+    } else {
+        0
+    };
+    c.write_u8(exclusive).unwrap(); // tags[1]
     c.write_u8(0).unwrap(); // tags[2]
     c.write_u8(0).unwrap(); // tags[3]
     for _ in 0..4 {
@@ -590,6 +615,29 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::data::{InventoryItem, ItemTag};
+
+    /// Only items whose gamedata says exclusive carry TAG_EXCLUSIVE; the
+    /// rest go out with tags[1] = 0 (#915).
+    #[test]
+    fn exclusive_tag_follows_the_item() {
+        install_exclusive_items([4_020_001].into_iter().collect());
+        let item = |id| InventoryItem {
+            unique_id: 1,
+            item_id: id,
+            quantity: 1,
+            quality: 1,
+            link_slot: 0xFFFF,
+            ..Default::default()
+        };
+        // tags start at 0x20: tags[0] dealing, tags[1] exclusive
+        assert_eq!(encode_item(&item(4_020_001))[0x21], TAG_EXCLUSIVE);
+        assert_eq!(encode_item(&item(10_007_507))[0x21], 0);
+        assert_eq!(
+            encode_item(&item(10_007_507))[0x28],
+            1,
+            "quality after the tags"
+        );
+    }
 
     /// Reproduce the 0x0190 body bytes captured from
     /// `ffxiv_traces/repair_items.pcapng` record #1 (and confirmed

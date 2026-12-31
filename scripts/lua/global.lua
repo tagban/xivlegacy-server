@@ -242,3 +242,14 @@ function printf(s, ...)
         print(s);
     end;
 end;
+
+-- Player trade and the bazaar aren't built yet (#914). Until they are, the
+-- trade and bazaar commands say so and end the event before touching any
+-- item. Delete this block and the notYetAvailable calls once #914 lands.
+BAZAAR_NOT_AVAILABLE = "The bazaar isn't available yet.";
+TRADE_NOT_AVAILABLE = "Trading isn't available yet.";
+
+function notYetAvailable(player, text)
+	player:SendMessage(MESSAGE_TYPE_SYSTEM, "", text);
+	player:EndEvent();
+end

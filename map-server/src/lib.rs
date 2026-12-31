@@ -249,6 +249,15 @@ pub async fn run() -> Result<()> {
     // global, (b) the gear-paramBonus summer on Player stat recalc.
     // Non-fatal: a missing catalog just means both of those call sites
     // silently no-op (no gear bonuses applied, Lua sees nil).
+    match db.get_exclusive_item_ids().await {
+        Ok(ids) => {
+            tracing::info!(count = ids.len(), "exclusive (untradable) items loaded");
+            crate::packets::send::actor_inventory::install_exclusive_items(ids);
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "exclusive item list didn't load; no item shows Untradable")
+        }
+    }
     match db.get_item_gamedata().await {
         Ok(items) => {
             let count = items.len();
