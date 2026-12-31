@@ -44,7 +44,6 @@ ALEPORT					= 1090335;
 ALEPORT_SQUARE			= {129, -1312.0, 1.9, -616.0, -2.36};	-- set down here when the machina falls
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 1500;
 COMPANY					= 1;
 
@@ -147,8 +146,8 @@ end
 -- The machina is down: the aftermath, then the Maelstrom's thanks.
 function finishGcl103(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEvent015_NQ");
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-	player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:AddSeals(COMPANY, REWARD_SEALS);
 	player:CompleteQuest(quest);
 end

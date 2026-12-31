@@ -53,7 +53,6 @@ GRIDANIA				= 206;
 SOUTH_SHROUD			= 154;
 
 -- Rewards (the client's reward sheet row: an EXP tier in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 300;
 COMPANY					= 2;
 
@@ -127,8 +126,8 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_030 and classId == URIANGER) then
 		-- the sixth verse, the men of stone, and the road to the other nations
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030", 0);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

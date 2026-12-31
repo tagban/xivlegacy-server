@@ -46,6 +46,8 @@ function onTalk(player, quest, npc)
 			player:SetGCRank(COMPANY, RANK_PRIVATE_THIRD);
 			callClientFunction(player, "delegateEvent", player, quest, "processEventGuincamEnd");
 			player:EndEvent();
+			-- The offer window promises this EXP (#736).
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:CompleteQuest(quest);
 			return;
 		end

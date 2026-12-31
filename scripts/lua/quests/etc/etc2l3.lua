@@ -20,7 +20,6 @@ asks which monster you saw; the answer is Shearing Sheridan.
 ]]
 
 -- Rewards (the client's reward table; EXP from its row, or the level-band estimate)
-REWARD_EXP			= 500;
 
 -- Sequence Numbers
 SEQ_000	= 0;  -- Talk to the ??? in Shposhae.
@@ -95,8 +94,8 @@ function onTalk(player, quest, npc, eventName)
 			local monsterChoice = callClientFunction(player, "delegateEvent", player, quest, "processEvent_020");
 			
 			if (monsterChoice == 1) then
-				callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-				player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+				callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+				player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 				player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(RING_ITEMID, 1);
 				player:CompleteQuest(quest);
 			end

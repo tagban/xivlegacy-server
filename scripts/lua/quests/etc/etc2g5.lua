@@ -45,7 +45,6 @@ MRKR_HONGA_VUNGA	= 11066902;
 FIGHT				= {154, 870.0, -12.12, 1092.0, 1.57};
 
 -- Rewards
-REWARD_EXP			= 1500;
 REWARD_CLOTH		= 10005001;
 REWARD_CLOTH_QTY	= 10;
 
@@ -87,9 +86,9 @@ function onTalk(player, quest, npc)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_NEEDLE_BOX, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_CLOTH, REWARD_CLOTH_QTY, 1);
 		player:EndEvent();
 		player:CompleteQuest(quest);

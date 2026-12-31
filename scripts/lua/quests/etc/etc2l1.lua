@@ -45,7 +45,6 @@ MRKR_INAIROH		= 11064402;
 FIGHT				= {130, 820.0, 55.15, -1080.0, 0.0};
 
 -- Rewards
-REWARD_EXP			= 1280;
 REWARD_JACKET		= 8030920;
 
 function onStart(player, quest)
@@ -86,8 +85,8 @@ function onTalk(player, quest, npc)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_JACKET, 1, 1);
 		player:EndEvent();
 		player:CompleteQuest(quest);

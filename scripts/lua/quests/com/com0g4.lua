@@ -44,7 +44,6 @@ MAGITEK_DESIGNS			= 11000258;
 -- Places
 RITE_GROUND				= {150, -336.0, 6.0, -863.0, 0.0};
 
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 500;
 COMPANY					= 2;
 
@@ -99,8 +98,8 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_020 and classId == FULKE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(MAGITEK_DESIGNS, 1);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

@@ -13,7 +13,6 @@ Prereq: Level 17, Any Class
 ]]
 
 -- Rewards (the client's reward table; EXP from its row, or the level-band estimate)
-REWARD_EXP			= 500;
 
 -- Sequence Numbers
 SEQ_000	= 0;  -- Talk to Mumukiya.
@@ -79,8 +78,8 @@ function onTalk(player, quest, npc, eventName)
 				return;
 			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_020");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(8070809, 1, 1); -- Leather Mitts
             player:CompleteQuest(quest);
 		elseif (npcClassId == ABELARD) then

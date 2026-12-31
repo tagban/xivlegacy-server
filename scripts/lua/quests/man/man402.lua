@@ -145,8 +145,8 @@ function onTalk(player, quest, npc)
 		-- the report, and Minfilia's reproach; it fades in after a warp
 		callClientFunction(player, "delegateEvent", player, quest, "pE30", companionArgs(player));
 		-- Completion reward from the client's quest reward sheet: 50 EXP + REWARD_GIL.
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 50, 1, 1, 2);
-		player:AddExp(50, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 2);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:EndEvent();
 		player:CompleteQuest(quest);

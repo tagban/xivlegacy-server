@@ -38,7 +38,6 @@ MESA					= 1090345;
 MESA_FOOT				= {171, 1330.4, 258.2, -179.1, 0.0};	-- set down here, before Ryder, when the undead fall
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 700;
 COMPANY					= 3;
 
@@ -75,8 +74,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == RYDER and sequence == SEQ_010) then
 		-- the Mirage's game, and the reward for besting him
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

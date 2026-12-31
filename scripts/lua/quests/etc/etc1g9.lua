@@ -13,7 +13,6 @@ Prereq: Level 30, Any DoW/DoM
 ]]
 
 -- Rewards (items/gil: ZAM and the client's reward table; the EXP is an estimate)
-REWARD_EXP			= 2000;
 
 -- Sequence Numbers
 SEQ_000	= 0;  -- Kill Opo Opos.
@@ -73,8 +72,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_001) then
 		if (npcClassId == ENPC_LONSYGG) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(1000013, 20, 1); -- Lightning Crystal
             player:CompleteQuest(quest);
 		end

@@ -131,7 +131,6 @@ STRONGBOX_KEY			= 11000434;
 SCHEMATICS				= 11000433;
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 2000;
 
 local function nation()
@@ -318,9 +317,9 @@ function onTalk(player, quest, npc)
 		quest:StartSequence(SEQ_065);
 	elseif (classId == n.marshal and sequence == SEQ_065) then
 		callClientFunction(player, "delegateEvent", player, quest, n.marshalEvent);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(SCHEMATICS, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(n.company, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

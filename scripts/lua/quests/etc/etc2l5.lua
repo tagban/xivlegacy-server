@@ -52,7 +52,6 @@ MRKR_STRONGBOX		= 11064802;
 MRKR_SIZHA			= 11064803;
 
 -- Rewards
-REWARD_EXP			= 3500;
 REWARD_TURQUOISE	= 10004114;
 
 function onStart(player, quest)
@@ -96,9 +95,9 @@ function onTalk(player, quest, npc)
 				return;
 			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_MARBLE, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_TURQUOISE, 1, 1);
 			player:EndEvent();
 			player:CompleteQuest(quest);

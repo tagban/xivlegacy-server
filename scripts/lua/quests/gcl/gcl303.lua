@@ -42,7 +42,6 @@ CEDARWOOD_FIGHT			= {565.5, 53.17, 15.85, -1.57};	-- where the duty puts you, fa
 CEDARWOOD_FOOT			= {128, 572.5, 53.73, 17.9, -1.57};	-- set down here when Kikkiroon yields
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 1000;
 COMPANY					= 1;
 
@@ -84,8 +83,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == RHIKI and sequence == SEQ_010) then
 		-- the brig for Irongut, and the first batch clean after all
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

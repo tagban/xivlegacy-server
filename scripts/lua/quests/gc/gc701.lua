@@ -59,7 +59,6 @@ MERIT_GOAL				= 1000;
 -- experience; rows 2-5 are empty and read "-1 gil" in the reward window,
 -- and asking for a row past the last crashes the client (#654). The
 -- officer's lines name no stipend (Gc?702's do), so no seals here.
-REWARD_EXP				= 4400;
 
 NATIONS = {
 	[1] = {	-- the Maelstrom: the kobold encampment, Upper La Noscea
@@ -206,8 +205,8 @@ function onEmote(player, quest, npc, eventName)
 	local oldRank = GetGCRank(player, n.company);
 	event(player, quest, "promote", oldRank);
 	player:SetGCRank(n.company, RANK_SERGEANT_THIRD);
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-	player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:EndEvent();
 	player:CompleteQuest(quest);
 end

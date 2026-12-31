@@ -13,7 +13,6 @@ Prereq: Level 27, Any Class
 ]]
 
 -- Rewards (items/gil: ZAM and the client's reward table; the EXP is an estimate)
-REWARD_EXP			= 1500;
 
 -- Sequence Numbers
 SEQ_000	= 0;  -- Kill Amal'jaa Grunts
@@ -78,8 +77,8 @@ function onTalk(player, quest, npc, eventName)
 				return;
 			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(3010304, 12, 1); -- Blood Currant Tart
             player:CompleteQuest(quest);
 		end

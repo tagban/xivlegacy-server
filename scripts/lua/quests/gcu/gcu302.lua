@@ -49,7 +49,6 @@ COUNTER_HOUNDS			= 0;
 HOUNDS_NEEDED			= 3;
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 300;
 COMPANY					= 3;
 
@@ -89,8 +88,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == GALEREN and sequence == SEQ_020) then
 		-- a debt the Ul'dahns owe
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_020");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

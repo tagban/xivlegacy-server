@@ -433,8 +433,8 @@ function namePathCompanion(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "pE055", name, player:GetSNpcSkin(), player:GetSNpcPersonality(), player:GetSNpcCoordinate(), player:GetInitialTown());
 	callClientFunction(player, "delegateEvent", player, quest, "pE060", name, player:GetSNpcSkin(), player:GetSNpcPersonality(), player:GetSNpcCoordinate(), player:GetInitialTown());
 	-- Completion reward from the client's quest reward sheet: 50 EXP + 45,000 gil.
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 50, 1, 1, 2);
-	player:AddExp(50, player.charaWork.parameterSave.state_mainSkill[0], 0);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 2);
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:AddGil(45000);
 	player:EndEvent();
 	player:CompleteQuest(quest);

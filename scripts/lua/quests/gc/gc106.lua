@@ -105,7 +105,6 @@ ENTRY_LEVEL				= 45;
 RAID_CONTENT			= 13;		-- Castrum Novum in the client's raid list
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 5000;
 
 local function nation()
@@ -218,8 +217,8 @@ function onTalk(player, quest, npc)
 		quest:StartSequence(SEQ_040);
 	elseif (classId == n.marshal and sequence == SEQ_040) then
 		callClientFunction(player, "delegateEvent", player, quest, n.marshalEvent);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(n.company, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

@@ -13,7 +13,6 @@ Prereq: Level 20, Any DoW/DoM, Requires Etc1l5
 ]]
 
 -- Rewards (the client's reward table; EXP from its row, or the level-band estimate)
-REWARD_EXP			= 1280;
 
 -- Sequence Numbers
 SEQ_000	= 0;  -- Kill Beryl Crabs.
@@ -78,8 +77,8 @@ function onTalk(player, quest, npc, eventName)
 				return;
 			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(8090704, 1, 1); -- Tarred Velveteen Longsash
             player:CompleteQuest(quest);
 		end

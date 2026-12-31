@@ -44,7 +44,6 @@ RANGING					= 1090336;
 RANGING_GROUND			= {153, -1305.0, 0.0, -222.0, -2.36};	-- set down here when the machine falls
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 1500;
 COMPANY					= 2;
 
@@ -135,8 +134,8 @@ end
 -- The machine is down: Swethyna's count of the dead, and her thanks.
 function finishGcg103(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEventNQ02");
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-	player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:AddSeals(COMPANY, REWARD_SEALS);
 	player:CompleteQuest(quest);
 end

@@ -214,6 +214,22 @@ impl Catalogs {
         }
     }
 
+    /// Add one `gamedata_quests` row, for runners without a database (the
+    /// content-test walkthroughs need a quest's level for `QuestExp`).
+    pub fn install_quest(&self, id: u32, class_name: &str, min_level: u16) {
+        if let Ok(mut w) = self.quests.write() {
+            w.insert(
+                id,
+                QuestMeta {
+                    id,
+                    class_name: class_name.to_string(),
+                    min_level,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
     pub fn install_recipes(&self, resolver: RecipeResolver) {
         if let Ok(mut w) = self.recipes.write() {
             *w = Some(Arc::new(resolver));

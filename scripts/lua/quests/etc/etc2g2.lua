@@ -13,7 +13,6 @@ Prereq: Level 18, Any DoW/DoM
 ]]
 
 -- Rewards (the client's reward table; EXP from its row, or the level-band estimate)
-REWARD_EXP			= 500;
 REWARD_GIL			= 10000;
 
 -- Sequence Numbers
@@ -79,8 +78,8 @@ function onTalk(player, quest, npc, eventName)
 				return;
 			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:AddGil(REWARD_GIL);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(8030821, 1, 1); -- Cotton Acton
             player:CompleteQuest(quest);

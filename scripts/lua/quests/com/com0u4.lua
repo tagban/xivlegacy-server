@@ -54,7 +54,6 @@ FLAG_GIGAS_FORGE		= 2;
 HELLHOUND_ROAD			= {171, 1200.0, 266.0, -612.0, 3.14};
 
 -- Rewards (as the other companies' fourth missions)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 500;
 COMPANY					= 3;
 
@@ -130,12 +129,12 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_050 and classId == AUBREY) then
 		-- the contracts, the demilitarized road, and Lolorito's peace
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_050");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
 		for _, d in pairs(DEALERS) do
 			keyItems:RemoveItem(d[1], 1);
 		end
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

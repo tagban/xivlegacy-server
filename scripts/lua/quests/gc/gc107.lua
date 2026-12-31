@@ -104,7 +104,6 @@ RAID_CONTENT			= 15;		-- Rivenroad in the client's raid list
 BOARD					= 1;		-- Gregory's menu: board the Enterprise
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 6000;
 
 local function nation()
@@ -210,8 +209,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == KINNISON and sequence == SEQ_070) then
 		-- the Lotus Stand cheers its champion (gc010750); the quest is done
 		if (callClientFunction(player, "delegateEvent", player, quest, "processEventKinnison03", NATION) == 1) then
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:AddSeals(n.company, REWARD_SEALS);
 			player:EndEvent();
 			player:CompleteQuest(quest);

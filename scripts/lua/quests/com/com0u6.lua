@@ -48,7 +48,6 @@ FERRY_DOCKS				= 1090332;
 LANDING					= {209, -109.5, 271.0, 160.5, 0.0};
 
 -- Rewards (the client's reward sheet row: an EXP tier in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 300;
 COMPANY					= 3;
 
@@ -127,8 +126,8 @@ function onTalk(player, quest, npc)
 			heard = heard + 2;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_010", heard);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

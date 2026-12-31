@@ -60,7 +60,6 @@ MRKR_MYNADAEG		= 11074503;
 FIGHT				= {130, 1305.0, 1.32, -758.0, 3.14};
 
 -- Rewards
-REWARD_EXP			= 1500;
 REWARD_GIL			= 10000;
 
 function onStart(player, quest)
@@ -99,9 +98,9 @@ function onTalk(player, quest, npc)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent000");
 	elseif (classId == ENPC_MYNADAEG and seq == SEQ_010) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_FIREARM, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:EndEvent();
 		player:CompleteQuest(quest);
