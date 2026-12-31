@@ -2778,6 +2778,8 @@ async fn war_steel_cyclone_and_collusion() {
     // By id: a monster move shares the name.
     let cyclone = env.catalog.get(&27192).expect("steel_cyclone").clone();
     assert_eq!(cyclone.name, "steel_cyclone");
+    // The client's tooltip: "TP Cost: 1000" (the data had 2000).
+    assert_eq!(cyclone.tp_cost, 1000, "steel_cyclone TP cost");
     let mut sc = real_scene(&env, &cyclone, recipient(&cyclone)).await;
     sc.press_tp = cyclone.tp_cost as u16;
 
