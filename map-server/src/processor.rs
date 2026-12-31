@@ -10029,6 +10029,20 @@ impl PacketProcessor {
                 return;
             }
         };
+        // Esuna with nothing it can remove is refused before the cast, as
+        // pmeteor's `esuna.lua` onMagicPrepare did: no MP, no recast, no
+        // "removes your - effect" line (#929).
+        if command.name == "esuna" && !self.has_esuna_target(target_id).await {
+            tracing::debug!(
+                player = actor_id,
+                target = target_id,
+                "esuna refused: nothing to remove"
+            );
+            self.send_command_error_result(session_id, actor_id, command.id, 32547)
+                .await;
+            self.end_command_event(handle).await;
+            return;
+        }
         let target_is_enemy = requested.is_some_and(|r| {
             r.actor_id == target_id
                 && r.kind == crate::runtime::actor_registry::ActorKindTag::BattleNpc
@@ -12780,6 +12794,20 @@ pub(crate) struct HotbarTargetView {
     pub actor_id: u32,
     pub kind: crate::runtime::actor_registry::ActorKindTag,
     pub alive: bool,
+}
+
+impl PacketProcessor {
+    /// Whether `target_id` carries an effect Esuna removes (#929).
+    async fn has_esuna_target(&self, target_id: u32) -> bool {
+        let Some(t) = self.registry.get(target_id).await else {
+            return false;
+        };
+        let c = t.character.read().await;
+        c.status_effects.iter().any(|e| {
+            e.flags
+                .contains(crate::status::StatusEffectFlags::LOSE_ON_ESUNA)
+        })
+    }
 }
 
 /// Pick the actor a hotbar command lands on from the row's `mainTarget`
