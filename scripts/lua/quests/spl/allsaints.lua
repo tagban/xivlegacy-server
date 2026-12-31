@@ -87,6 +87,11 @@ function allSaintsExchange(player, quest, city, completeQuest)
 	-- traded; the cookies' slot counts when the payment empties it. The
 	-- first trade is the quest's turn-in, so it gets the reward line.
 	local message = (completeQuest ~= nil) and QUEST_BAG_FULL_REWARD or QUEST_BAG_FULL_ITEM;
+	-- A later trade for a head already held keeps the cookies (#931); the
+	-- turn-in goes on, so the quest can't stick.
+	if (completeQuest == nil and refuseHeldUnique(player, {prize})) then
+		return false;
+	end
 	if (not questBagHasRoom(player, {{prize, 1}}, {{S.COOKIE, price}}, message)) then
 		return false;
 	end

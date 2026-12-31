@@ -675,7 +675,8 @@ async fn dispatch_npc_event_started(
     match db.item_totals(snapshot.actor_id).await {
         Ok(items) => snapshot.inventory = items,
         Err(e) => {
-            tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: item totals failed")
+            tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: item totals failed");
+            snapshot.slots_unread = true;
         }
     }
     // Which item sits in which bag slot, for the shop sell windows: the
@@ -684,7 +685,8 @@ async fn dispatch_npc_event_started(
     match db.item_slots(snapshot.actor_id).await {
         Ok(slots) => snapshot.inventory_slots = slots,
         Err(e) => {
-            tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: item slots failed")
+            tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: item slots failed");
+            snapshot.slots_unread = true;
         }
     }
     // The party members by the player, for guides that check the whole

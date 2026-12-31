@@ -779,6 +779,8 @@ fn resolve_quest(code: &str) -> Option<(u32, u32)> {
         "Pgl306" => (110_062, 0),
         "Cnj306" => (110_262, 0),
         "Spl0i2" => (110_800, 230),
+        "Etc5l2" => (110_840, 0), // Hildibrand: the memorandum
+        "Etc5l3" => (110_841, 0),
         "Spl0u2" => (110_790, 0), // Dreamer's Dilemma, Ul'dah
         "Blm0j2" => (111_262, 209),
         "Blm0j3" => (111_263, 209),
@@ -1033,6 +1035,15 @@ impl UserData for Walkthrough {
                 Ok(this)
             },
         );
+        // `unique({ids})` marks catalog ids Unique (`isRare`) in the
+        // engine's item catalog, which is empty in the runner (#931).
+        methods.add_function("unique", |_, (this, ids): (AnyUserData, Vec<u32>)| {
+            {
+                let w = this.borrow::<Walkthrough>()?;
+                w.engine.catalogs().install_unique_items(&ids);
+            }
+            Ok(this)
+        });
         methods.add_function("freeSlot", |_, this: AnyUserData| {
             {
                 let mut w = this.borrow_mut::<Walkthrough>()?;

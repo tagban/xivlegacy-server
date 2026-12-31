@@ -178,8 +178,8 @@ function giveWantedItem(player)
         -- Your inventory is full.
         player:SendGameMessage(GetWorldMaster(), 60022, MESSAGE_TYPE_SYSTEM_ERROR);
     elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
-        -- You cannot have more than one <itemId> <quality> in your possession at any given time.
-        player:SendGameMessage(GetWorldMaster(), 40279, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_WANTED_GAUWYN, 1);
+        -- The notice is Unique and the other cities' quests hand out the
+        -- same one: the player already has it, so nothing to say (#931).
     elseif (invCheck == INV_ERROR_SYSTEM_ERROR) then
         player:SendMessage(MESSAGE_TYPE_SYSTEM, "", "[DEBUG] Server Error on adding item.");
     elseif (invCheck == INV_ERROR_SUCCESS) then

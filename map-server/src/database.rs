@@ -1261,7 +1261,8 @@ impl Database {
                              e.paramBonusType10, e.paramBonusValue10,
                              w.damageInterval, w.damageAttributeType1, w.frequency,
                              w.damagePower,    w.attack,               w.parry,
-                             ar.defense
+                             ar.defense,
+                             i.isRare
                       FROM gamedata_items i
                       LEFT JOIN gamedata_items_equipment      e ON i.catalogID = e.catalogID
                       LEFT JOIN gamedata_items_accessory      a ON i.catalogID = a.catalogID
@@ -1365,6 +1366,11 @@ impl Database {
                                     .unwrap_or(0)
                                     .clamp(0, i32::from(u16::MAX))
                                     as u16,
+                                // Unique (#931). isExclusive (Untradable)
+                                // stays unloaded: ItemPackage::add would
+                                // read it as Unique.
+                                is_rare: r.get::<_, Option<i32>>(40).ok().flatten().unwrap_or(0)
+                                    != 0,
                                 ..Default::default()
                             },
                         ))
@@ -7375,6 +7381,19 @@ mod battle_npc_spawn_tests {
 
     fn tempdb(_label: &str) -> String {
         common::test_db::fresh_blocking()
+    }
+
+    /// #931: the item catalog carries `isRare` (Unique), which Lua's
+    /// AddItem reads to refuse a second copy.
+    #[tokio::test]
+    async fn item_gamedata_loads_the_unique_flag() {
+        let db = Database::open(&tempdb("item_unique"))
+            .await
+            .expect("open db");
+        let items = db.get_item_gamedata().await.expect("items");
+        assert!(items[&7_030_002].is_rare, "Weathered Fishing Rod is Unique");
+        assert!(items[&8_012_805].is_rare, "Chocobo Egg Cap is Unique");
+        assert!(!items[&1_000_001].is_rare, "gil isn't");
     }
 
     /// `load_battle_npc_spawn` joins the four `server_battlenpc_*`

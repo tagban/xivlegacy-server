@@ -222,3 +222,57 @@ describe("Quest gives with a full bag", function()
             :expectCompleted(110800)
     end)
 end)
+
+-- Unique items (#931): the Unsealed Memorandum (10011252) is Unique and
+-- both Etc5l3 and Etc5l2 hand it out. Already holding it must not stop
+-- Etc5l2 from completing.
+describe("Quests that give a Unique item the player already has", function()
+    local MEMO, PUSH = 10011252, 1090253
+
+    it("Etc5l2 completes when the memorandum from Etc5l3 is already held", function()
+        local w = walkthrough.start("Etc5l2", 5)
+        w:unique({MEMO})
+        w:give(MEMO, 1)
+        w:push(PUSH):expectDelegate("processEvent005_NQ"):ack()
+            :expectDelegate("sqrwa"):ack()
+            :expectNoAddItem()
+            :expectCompleted(110840)
+    end)
+
+    it("Etc5l2 gives the memorandum and completes when it isn't held", function()
+        local w = walkthrough.start("Etc5l2", 5)
+        w:unique({MEMO})
+        w:push(PUSH):expectDelegate("processEvent005_NQ"):ack()
+            :expectDelegate("sqrwa"):ack()
+            :expectAddItem(MEMO, 1)
+            :expectCompleted(110840)
+    end)
+end)
+
+-- A trade whose prize is Unique and already held keeps the payment (#931).
+describe("Trades for a Unique prize the player already has", function()
+    local WADARD, ZIGGY = 1001585, 1001999
+    local CAP_EGGS = {10012001, 10012006, 10012008, 10012010}
+    local FANCY = {10012001, 10012002, 10012003, 10012004}
+    local PRISTINE_CAP, CHOCOBO_CAP = 8012801, 8012805
+
+    it("Spl0u2: a held egg cap shows as traded and keeps the eggs", function()
+        local w = walkthrough.start("Spl0u2", 0)
+        w:unique({PRISTINE_CAP, CHOCOBO_CAP})
+        w:setFlag(0)
+        for _, egg in ipairs(CAP_EGGS) do w:give(egg, 1) end
+        w:give(PRISTINE_CAP, 1)
+        w:talk(WADARD):expectDelegate("eventBricotExchange"):answer(1)
+            :expectNoAddItem():expectNoRemoveItem()
+        w:expectSequence(0)
+    end)
+
+    it("Spl0u2: the thief won't trade for a Chocobo Egg Cap already held", function()
+        local w = walkthrough.start("Spl0u2", 0)
+        w:unique({PRISTINE_CAP, CHOCOBO_CAP})
+        for _, egg in ipairs(FANCY) do w:give(egg, 1) end
+        w:give(CHOCOBO_CAP, 1)
+        w:talk(ZIGGY):expectDelegate("eventTwiggyResist"):ack()
+            :expectNoAddItem():expectNoRemoveItem()
+    end)
+end)

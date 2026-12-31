@@ -266,6 +266,22 @@ end
 QUEST_BAG_FULL_ITEM = 60022;   -- "Your inventory is full."
 QUEST_BAG_FULL_REWARD = 40228; -- "Unable to receive reward. Make room in your inventory and try again."
 
+-- Unique items (#931): true, after the "You cannot have more than one"
+-- line, when any of `items` (catalog ids) is Unique and the player already
+-- has one anywhere (bag, equipped, key items, or given earlier this turn).
+-- A trade asks this before it takes anything, since AddItem would refuse
+-- the item after the payment was gone.
+function refuseHeldUnique(player, items)
+    local bag = player:GetItemPackage(INVENTORY_NORMAL);
+    for _, id in ipairs(items) do
+        if (bag:HoldsUnique(id)) then
+            player:SendGameMessage(GetWorldMaster(), 40279, MESSAGE_TYPE_SYSTEM, id, 1);
+            return true;
+        end
+    end
+    return false;
+end
+
 function questBagHasRoom(player, gives, takes, message)
 	if (player:GetItemPackage(INVENTORY_NORMAL):HasRoomFor(gives, takes)) then
 		return true;

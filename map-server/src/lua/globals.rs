@@ -146,6 +146,7 @@ pub fn install_globals(
                     sell_price: item.sell_price,
                     icon: item.icon,
                     rarity: item.rarity,
+                    is_unique: item.is_rare,
                 })
             }))
         })?;

@@ -495,12 +495,19 @@ function closeCraftStartWidget(player, craftJudge, commandactor)
 	craftStartWidgetOpen = false;
 end
 
--- Can the player start this recipe? Checks the level gap and the crystals; materials are the
--- ones the player placed in the start widget, so they are on hand.
+-- Can the player start this recipe? Checks the level gap, a Unique result already held and
+-- the crystals; materials are the ones the player placed in the start widget, so they are on hand.
 function canStartSynthesis(player, recipe)
 	local level = player:GetHighestLevel(); -- level of the current class
 	if (recipe.level ~= nil and recipe.level > level + SYNTH_MAX_LEVEL_GAP) then
 		player:SendGameMessage(GetWorldMaster(), 40205, 0x20); -- You decide to wait until you are more skilled...
+		return false;
+	end
+	-- A Unique result the player already has would be refused at the end,
+	-- after the materials are gone: stop here instead (#931).
+	if (recipe.resultItemID ~= nil and player:GetItemPackage(INVENTORY_NORMAL):HoldsUnique(recipe.resultItemID)) then
+		-- You cannot have more than one <item> in your possession at any given time.
+		player:SendGameMessage(GetWorldMaster(), 40279, 0x20, recipe.resultItemID, 1);
 		return false;
 	end
 	local bag = player:GetItemPackage(INVENTORY_CURRENCY);

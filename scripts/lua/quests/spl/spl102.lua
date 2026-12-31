@@ -75,7 +75,8 @@ local function chaperoneTalk(player, quest, city)
 		return false;
 	end
 	local item = gearItem(player, pick);
-	if (pick ~= M.BLOOM and moonfireBag(player):HasItem(item, 1)) then
+	-- HoldsUnique: Unique gear held anywhere counts too (#931).
+	if ((pick ~= M.BLOOM and moonfireBag(player):HasItem(item, 1)) or moonfireBag(player):HoldsUnique(item)) then
 		event(player, quest, "processEventItemPossession", city);
 	elseif (not moonfireBag(player):HasItem(M.BOMBARD_ASH, row[3])) then
 		event(player, quest, "processEventNotEnough", city);

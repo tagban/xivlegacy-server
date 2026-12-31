@@ -206,8 +206,12 @@ function moonfireGive(player, items)
 	end
 end
 
+-- Bag, or (Unique items) anywhere, worn included (#931).
 function moonfireHasAny(player, items)
 	for _, item in ipairs(items) do
+		if (bag(player):HoldsUnique(item)) then
+			return true;
+		end
 		if (bag(player):HasItem(item, 1)) then
 			return true;
 		end

@@ -278,6 +278,10 @@ local function tradeSet(player, quest, ev, data)
 		event(player, quest, "processEvent005_2" .. ev.sfx, -1);
 		return;
 	end
+	-- A Unique gift already held keeps the eggs (#931).
+	if (refuseHeldUnique(player, {set.item})) then
+		return;
+	end
 	takeSet(player, set);
 	event(player, quest, "processEvent005" .. ev.sfx);
 	if (set.kind == "ring") then
@@ -318,6 +322,8 @@ end
 local function helperTalk(player, quest, ev, data)
 	local given = data:GetFlag(FLAG_RING + FLAG_CHOCOBO_RING);
 	if (not given and bag(player):HasItem(ODD_EGG, ODD_EGGS_FOR_RING)) then
+		-- A ring already held keeps the eggs (#931).
+		if (refuseHeldUnique(player, {CHOCOBO_RING})) then return; end
 		-- Room first (#918): a full bag changes nothing; make room and talk again.
 		if (not questBagHasRoom(player, {{CHOCOBO_RING, 1}}, {{ODD_EGG, ODD_EGGS_FOR_RING}})) then return; end
 		for i = 1, ODD_EGGS_FOR_RING do

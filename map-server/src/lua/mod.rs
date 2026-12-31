@@ -1855,16 +1855,13 @@ mod tests {
             run("PartyTargetCommand", vec![int(100), int(1)]),
             vec![(WM, 30422, vec![me, 296])]
         );
-        // 30412 and 30413 stay silent (player-owned) until their params
-        // are right: "You is marked with", and icon 0 is a broken icon.
+        // 30412 stays silent (player-owned) until its actor param is right
+        // ("You is marked with"); clearing a mark sends nothing.
         assert_eq!(
             run("PartyTargetCommand", vec![int(100), int(2)]),
             vec![(ME, 30412, vec![me, 296])]
         );
-        assert_eq!(
-            run("PartyTargetCommand", vec![int(0), int(1)]),
-            vec![(ME, 30413, vec![me, 0])]
-        );
+        assert_eq!(run("PartyTargetCommand", vec![int(0), int(1)]), vec![]);
         // Not the party's leader: "That command can only be executed by
         // the party leader."
         for name in [
@@ -1885,9 +1882,170 @@ mod tests {
         );
     }
 
-    /// A unique override handles only the functions it defines: the blank
-    /// Limsa aetheryte override and a shop salesman's stock-only override
-    /// leave `onEventStarted` to their base classes.
+    /// #931: a Unique item (`isRare`) can't be had twice.
+    #[test]
+    fn unique_items_are_refused_when_already_held() {
+        use crate::packets::send::WORLD_MASTER_ACTOR_ID as WM;
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        const ROD: u32 = 7_030_002; // Weathered Fishing Rod, Unique
+        const CHOKER: u32 = 9_040_001; // not Unique
+        const GIL: u32 = 1_000_001;
+        let mut items = std::collections::HashMap::new();
+        for (id, unique) in [(ROD, true), (CHOKER, false)] {
+            items.insert(
+                id,
+                crate::data::ItemData {
+                    id,
+                    stack_size: 1,
+                    is_rare: unique,
+                    ..Default::default()
+                },
+            );
+        }
+        engine.catalogs().install_items(items);
+        const ME: u32 = 931_001;
+        let player_with = |lua: &mlua::Lua, queue: &_, held: Vec<(u32, i32)>| {
+            lua.create_userdata(userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: ME,
+                    inventory: held,
+                    ..Default::default()
+                },
+                queue: std::sync::Arc::clone(queue),
+            })
+            .unwrap()
+        };
+        let adds = |cmds: &[LuaCommand], id: u32| {
+            cmds.iter()
+                .filter(|c| matches!(c, LuaCommand::AddItem { item_id, .. } if *item_id == id))
+                .count()
+        };
+        let took_gil = |cmds: &[LuaCommand]| {
+            cmds.iter().any(
+                |c| matches!(c, LuaCommand::RemoveItem { catalog_id, .. } if *catalog_id == GIL),
+            )
+        };
+        let said = |cmds: &[LuaCommand], id: u32| {
+            cmds.iter().any(|c| {
+                matches!(c, LuaCommand::SendGameMessage { text_owner_id, text_id, .. }
+                    if *text_owner_id == WM && *text_id == id)
+            })
+        };
+
+        // Shop: a held rod is refused before any gil is taken (40279).
+        let (lua, queue) = engine.load_script(&root.join("shop.lua")).unwrap();
+        // shop.lua leaves the constants to its callers' `require ("global")`.
+        lua.load(r#"require ("global")"#).exec().unwrap();
+        let buy: mlua::Function = lua.globals().get("purchaseItem").unwrap();
+        let p = player_with(&lua, &queue, vec![(ROD, 1), (GIL, 10_000)]);
+        buy.call::<()>((p, 0, ROD, 1, 1, 660, GIL)).unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert_eq!(adds(&cmds, ROD), 0, "{cmds:?}");
+        assert!(!took_gil(&cmds), "gil taken: {cmds:?}");
+        assert!(said(&cmds, 40279), "no 40279: {cmds:?}");
+
+        // Two at once is refused too, even with none held.
+        let p = player_with(&lua, &queue, vec![(GIL, 10_000)]);
+        buy.call::<()>((p, 0, ROD, 2, 1, 1320, GIL)).unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert_eq!(adds(&cmds, ROD), 0, "{cmds:?}");
+        assert!(!took_gil(&cmds), "gil taken: {cmds:?}");
+
+        // None held: the first sells; a second in the same turn doesn't.
+        let p = player_with(&lua, &queue, vec![(GIL, 10_000)]);
+        buy.call::<()>((p.clone(), 0, ROD, 1, 1, 660, GIL)).unwrap();
+        buy.call::<()>((p, 0, ROD, 1, 1, 660, GIL)).unwrap();
+        let cmds = CommandQueue::drain(&queue);
+        assert_eq!(adds(&cmds, ROD), 1, "{cmds:?}");
+        assert_eq!(
+            cmds.iter()
+                .filter(
+                    |c| matches!(c, LuaCommand::RemoveItem { catalog_id, .. } if *catalog_id == GIL)
+                )
+                .count(),
+            1,
+            "{cmds:?}"
+        );
+
+        // Two adds in one script, an ordinary item twice, and a rod held as
+        // a key item (any package counts).
+        lua.load(
+            r#"
+            function twoAdds(player)
+                local bag = player:GetItemPackage(INVENTORY_NORMAL);
+                return bag:AddItem(7030002, 1, 1), bag:AddItem(7030002, 1, 1),
+                    bag:AddItem(9040001, 1, 1), bag:AddItem(9040001, 1, 1);
+            end
+            function roomForRod(player)
+                return player:GetItemPackage(INVENTORY_NORMAL):HasRoomFor({{7030002, 1}});
+            end
+            "#,
+        )
+        .exec()
+        .unwrap();
+        let two: mlua::Function = lua.globals().get("twoAdds").unwrap();
+        let p = player_with(&lua, &queue, Vec::new());
+        let (a, b, c, d): (i64, i64, i64, i64) = two.call(p).unwrap();
+        assert_eq!((a, b, c, d), (0, 2, 0, 0));
+        let cmds = CommandQueue::drain(&queue);
+        assert_eq!((adds(&cmds, ROD), adds(&cmds, CHOKER)), (1, 2), "{cmds:?}");
+
+        // A held Unique item needs no slot: a full bag still has "room".
+        let room: mlua::Function = lua.globals().get("roomForRod").unwrap();
+        let full: Vec<userdata::SlotItem> = (0..userdata::bag_capacity())
+            .map(|s| (0, s, CHOKER, 1, 1))
+            .collect();
+        let held = lua
+            .create_userdata(userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: ME,
+                    inventory: vec![(ROD, 1)],
+                    inventory_slots: full.clone(),
+                    ..Default::default()
+                },
+                queue: std::sync::Arc::clone(&queue),
+            })
+            .unwrap();
+        assert!(room.call::<bool>(held).unwrap());
+        let not_held = lua
+            .create_userdata(userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: ME,
+                    inventory_slots: full,
+                    ..Default::default()
+                },
+                queue: std::sync::Arc::clone(&queue),
+            })
+            .unwrap();
+        assert!(!room.call::<bool>(not_held).unwrap());
+        CommandQueue::drain(&queue);
+
+        // Crafting: a Unique result already held stops the synthesis before
+        // any material or crystal is taken; one not held may start.
+        let (lua, queue) = engine
+            .load_script(&root.join("commands/CraftCommand.lua"))
+            .unwrap();
+        let can: mlua::Function = lua.globals().get("canStartSynthesis").unwrap();
+        let recipe = lua
+            .load("{ resultItemID = 7030002, level = 1, crystalId1 = 0, crystalQuantity1 = 0, crystalId2 = 0, crystalQuantity2 = 0 }")
+            .eval::<mlua::Table>()
+            .unwrap();
+        let p = player_with(&lua, &queue, vec![(ROD, 1)]);
+        assert!(!can.call::<bool>((p, recipe.clone())).unwrap());
+        let cmds = CommandQueue::drain(&queue);
+        assert!(said(&cmds, 40279), "no 40279: {cmds:?}");
+        assert!(
+            !cmds
+                .iter()
+                .any(|c| matches!(c, LuaCommand::RemoveItem { .. })),
+            "{cmds:?}"
+        );
+        let p = player_with(&lua, &queue, Vec::new());
+        assert!(can.call::<bool>((p, recipe)).unwrap());
+        CommandQueue::drain(&queue);
+    }
+
     /// #932: a Monster Points trade with a full bag takes no points; with
     /// room it gives the item, then takes the points, and says so.
     #[test]
@@ -1963,6 +2121,65 @@ mod tests {
         );
     }
 
+    /// When the bag's slots couldn't be read, the normal bag refuses adds
+    /// instead of reading as empty; currency and crystals still go, and a
+    /// hook that never loads slots answers as before.
+    #[test]
+    fn add_item_refuses_when_bag_slots_were_unread() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        let (lua, queue) = engine.load_script(&root.join("shop.lua")).unwrap();
+        lua.load(
+            r#"
+            function adds(player)
+                local bag = player:GetItemPackage(INVENTORY_NORMAL);
+                return bag:AddItem(9040001, 1, 1),
+                    bag:HasRoomFor({{9040001, 1}}),
+                    player:GetItemPackage(INVENTORY_CURRENCY):AddItem(1000001, 5, 1),
+                    bag:AddItem(1000003, 1, 1);
+            end
+            require ("global")
+            "#,
+        )
+        .exec()
+        .unwrap();
+        let f: mlua::Function = lua.globals().get("adds").unwrap();
+        let player = |unread: bool| {
+            lua.create_userdata(userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: 933_002,
+                    slots_unread: unread,
+                    ..Default::default()
+                },
+                queue: std::sync::Arc::clone(&queue),
+            })
+            .unwrap()
+        };
+        let r: (i64, bool, i64, i64) = f.call(player(true)).unwrap();
+        assert_eq!(
+            r,
+            (3, false, 0, 0),
+            "unread: bag refused, currency and crystal go"
+        );
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            !cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem {
+                    item_id: 9_040_001,
+                    ..
+                }
+            )),
+            "{cmds:?}"
+        );
+        let r: (i64, bool, i64, i64) = f.call(player(false)).unwrap();
+        assert_eq!(r, (0, true, 0, 0), "slots not loaded: as before");
+        CommandQueue::drain(&queue);
+    }
+
+    /// A unique override handles only the functions it defines: the blank
+    /// Limsa aetheryte override and a shop salesman's stock-only override
+    /// leave `onEventStarted` to their base classes.
     #[test]
     fn unique_override_defines_only_its_own_functions() {
         let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
@@ -6850,11 +7067,6 @@ end
                 "commands/PartyTargetCommand.lua",
                 "30412",
                 "\"You is marked with\": wrong actor param",
-            ),
-            (
-                "commands/PartyTargetCommand.lua",
-                "30413",
-                "icon 0 shows as a broken icon",
             ),
             (
                 "base/chara/npc/object/MarketEntrance.lua",

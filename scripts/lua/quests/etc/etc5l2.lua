@@ -147,5 +147,9 @@ function giveWantedItem(player)
     if (invCheck == nil or invCheck == INV_ERROR_SUCCESS) then
         player:SendGameMessage(GetWorldMaster(), 25246, MESSAGE_TYPE_SYSTEM_ERROR, ITEM_HIDLIBRAND_DOSSIER, 1);
         return true;
+    elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
+        -- The memorandum is Unique and etc5l3 hands out the same one: the
+        -- player already has it, so the quest goes on as if given (#931).
+        return true;
     end
 end

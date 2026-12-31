@@ -43,7 +43,8 @@ local function chaperoneTalk(player, quest, city)
 	local pick = type(choice) == "number" and choice - M.REWARD_PICK_BASE or nil;
 	local reward = pick ~= nil and M.FIREWORKS[pick] or nil;
 	if (reward ~= nil) then
-		if (moonfireBag(player):HasItem(reward.item, 1) and pick > 3) then
+		-- HoldsUnique: a Unique firework held anywhere counts too (#931).
+		if ((moonfireBag(player):HasItem(reward.item, 1) and pick > 3) or moonfireBag(player):HoldsUnique(reward.item)) then
 			event(player, quest, "processEventSUMFES005", city);
 		elseif (not moonfireHasAll(player, reward.cost)) then
 			event(player, quest, "processEventSUMFES002", city);

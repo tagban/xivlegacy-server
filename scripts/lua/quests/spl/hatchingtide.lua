@@ -228,7 +228,8 @@ end
 function hatchCapExchange(player, quest, given)
 	local args = {};
 	for i, c in ipairs(H.CAPS) do
-		if (given(i) or bag(player):HasItem(c.cap, 1)) then
+		-- HoldsUnique: a cap worn counts too (#931).
+		if (given(i) or bag(player):HasItem(c.cap, 1) or bag(player):HoldsUnique(c.cap)) then
 			args[i] = 2;
 		elseif (hatchHasEggs(player, c.eggs)) then
 			args[i] = 1;
@@ -239,6 +240,10 @@ function hatchCapExchange(player, quest, given)
 	local pick = callClientFunction(player, "delegateEvent", player, quest, "eventBricotExchange",
 		args[1], args[2], args[3], args[4]);
 	if (type(pick) ~= "number" or H.CAPS[pick] == nil or args[pick] ~= 1) then
+		return nil;
+	end
+	-- A cap already held (it's Unique) keeps the eggs (#931).
+	if (refuseHeldUnique(player, {H.CAPS[pick].cap})) then
 		return nil;
 	end
 	-- Room first (#933): no room, no trade.
@@ -254,7 +259,8 @@ end
 -- true when it did.
 function hatchThiefTalk(player, quest, firstMeeting)
 	local b = bag(player);
-	if (b:HasItem(H.CHOCOBO_CAP, 1)) then
+	-- HoldsUnique: the cap counts when worn too (#931).
+	if (b:HasItem(H.CHOCOBO_CAP, 1) or b:HoldsUnique(H.CHOCOBO_CAP)) then
 		callClientFunction(player, "delegateEvent", player, quest, "eventTwiggyResist");
 	elseif (hatchHasEggs(player, H.FANCY_EGGS)) then
 		-- Room first (#933): no room, no trade.
