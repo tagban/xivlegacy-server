@@ -1956,6 +1956,9 @@ pub(crate) fn apply_combo_cast_time(
 /// songs on one target replace each other (pmeteor's song scripts take
 /// the caster's old song off the target before the new one lands).
 const BARD_SONGS: [u32; 4] = [223224, 223254, 223255, 223256];
+/// Battle Voice's song-doubling marker on the bard, and how long it lasts.
+const STATUS_BATTLE_VOICE: u32 = 223253;
+const BATTLE_VOICE_SONG_SECONDS: u32 = 30;
 
 /// Take `bard`'s other songs off `target` before `song` lands. Another
 /// bard's songs stay.
@@ -3406,6 +3409,19 @@ async fn resolve_action(
                 hit.status_roll = false;
             }
         }
+    }
+
+    // Battle Voice: the bard's own marker that doubles the songs they sing
+    // while it lasts ("enhances effect of all songs sung while active",
+    // client text). pmeteor `battle_voice.lua` adds it in onSkillFinish,
+    // for 30 s; the songs' scripts read it when they start.
+    if command.name == "battle_voice" {
+        setup_added.push(crate::status::script::SetupAddedStatus {
+            status_id: STATUS_BATTLE_VOICE,
+            tier: 1,
+            magnitude: 0.0,
+            duration: BATTLE_VOICE_SONG_SECONDS,
+        });
     }
 
     if MONK_STANCES.contains(&command.status_id) {
