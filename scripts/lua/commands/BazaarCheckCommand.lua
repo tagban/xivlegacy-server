@@ -9,6 +9,8 @@ Handles what happens when you examine a player's bazaar
 require ("global")
 
 function onEventStarted(player, actor, triggerName, name, arg1, arg2, arg3, bazaarActorId)	
+	-- Not built yet (#914): tell the player and stop here.
+	do notYetAvailable(player, BAZAAR_NOT_AVAILABLE); return; end
 
 	local bazaarActor = nil;
 

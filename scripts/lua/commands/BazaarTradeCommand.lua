@@ -10,7 +10,11 @@ All bazaar args have a Reward (The item the person who fufills the request gets)
 
 --TODO REFACTOR
 
+require ("global")
+
 function onEventStarted(player, actor, triggerName, rewardItem, seekItemOrCost, seekAmount, arg1, bazaarActorId, rewardAmount, rewardItemId, nameIndex, arg2, type9ItemIds)
+	-- Not built yet (#914): tell the player and stop here.
+	do notYetAvailable(player, BAZAAR_NOT_AVAILABLE); return; end
 
 	local originalReward = nil;
 	local originalSeek = nil;

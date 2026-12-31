@@ -1762,6 +1762,48 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// Until player trade and the bazaar exist (#914), every trade and
+    /// bazaar command says so and ends the event, and does nothing else:
+    /// no item, gil or trade group is touched.
+    #[test]
+    fn trade_and_bazaar_commands_say_not_yet_and_end() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        for (name, text) in [
+            ("BazaarCheckCommand", "The bazaar isn't available yet."),
+            ("BazaarDealCommand", "The bazaar isn't available yet."),
+            ("BazaarTradeCommand", "The bazaar isn't available yet."),
+            ("BazaarUndealCommand", "The bazaar isn't available yet."),
+            ("TradeOfferCommand", "Trading isn't available yet."),
+            ("TradeExecuteCommand", "Trading isn't available yet."),
+            ("TradeOfferCancelCommand", "Trading isn't available yet."),
+            ("ConfirmTradeCommand", "Trading isn't available yet."),
+        ] {
+            let path = root.join(format!("commands/{name}.lua"));
+            let (lua, queue) = engine.load_script(&path).unwrap();
+            let player = userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: 7,
+                    ..Default::default()
+                },
+                queue: queue.clone(),
+            };
+            let f: mlua::Function = lua.globals().get("onEventStarted").unwrap();
+            f.call::<()>((player, mlua::Value::Nil, "trigger"))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let cmds = CommandQueue::drain(&queue);
+            assert_eq!(cmds.len(), 2, "{name}: {cmds:?}");
+            assert!(
+                matches!(&cmds[0], LuaCommand::SendMessage { text: t, .. } if t == text),
+                "{name}: {cmds:?}"
+            );
+            assert!(
+                matches!(cmds[1], LuaCommand::EndEvent { .. }),
+                "{name}: {cmds:?}"
+            );
+        }
+    }
+
     /// A unique override handles only the functions it defines: the blank
     /// Limsa aetheryte override and a shop salesman's stock-only override
     /// leave `onEventStarted` to their base classes.
