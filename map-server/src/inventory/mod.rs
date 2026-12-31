@@ -413,6 +413,7 @@ impl ItemPackage {
             let new_qty = item.quantity;
             if !self.is_temporary {
                 outbox.push(InventoryEvent::DbQuantity {
+                    owner_actor_id: self.owner_actor_id,
                     server_item_id: unique_id,
                     quantity: new_qty,
                 });
@@ -536,6 +537,7 @@ impl ItemPackage {
                 self.is_dirty[i] = true;
                 if !self.is_temporary {
                     outbox.push(InventoryEvent::DbQuantity {
+                        owner_actor_id: self.owner_actor_id,
                         server_item_id: unique_id,
                         quantity: new_qty,
                     });
@@ -587,6 +589,7 @@ impl ItemPackage {
             self.is_dirty[slot] = true;
             if !self.is_temporary {
                 outbox.push(InventoryEvent::DbQuantity {
+                    owner_actor_id: self.owner_actor_id,
                     server_item_id: unique_id,
                     quantity: new_qty,
                 });
@@ -638,6 +641,7 @@ impl ItemPackage {
             self.is_dirty[idx] = true;
             if !self.is_temporary {
                 outbox.push(InventoryEvent::DbQuantity {
+                    owner_actor_id: self.owner_actor_id,
                     server_item_id: unique_id,
                     quantity: remaining,
                 });
@@ -721,6 +725,8 @@ impl ItemPackage {
         }
         if !position_updates.is_empty() && !self.is_temporary {
             outbox.push(InventoryEvent::DbPositions {
+                owner_actor_id: self.owner_actor_id,
+                item_package: self.code,
                 updates: position_updates,
             });
         }

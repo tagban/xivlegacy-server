@@ -4072,15 +4072,26 @@ pub async fn dispatch_inventory_event(
             }
         }
         InventoryEvent::DbQuantity {
+            owner_actor_id,
             server_item_id,
             quantity,
         } => {
-            if let Err(e) = db.set_quantity(*server_item_id, *quantity).await {
+            if let Err(e) = db
+                .set_quantity(*owner_actor_id, *server_item_id, *quantity)
+                .await
+            {
                 tracing::warn!(iid = server_item_id, err = %e, "inventory: set_quantity failed");
             }
         }
-        InventoryEvent::DbPositions { updates } => {
-            if let Err(e) = db.update_item_positions(updates).await {
+        InventoryEvent::DbPositions {
+            owner_actor_id,
+            item_package,
+            updates,
+        } => {
+            if let Err(e) = db
+                .update_item_positions(*owner_actor_id, *item_package, updates)
+                .await
+            {
                 tracing::warn!(err = %e, "inventory: update_item_positions failed");
             }
         }

@@ -118,11 +118,29 @@ pub async fn use_tackle_for_class(
         }
     };
     if tackle.quantity > 1 {
-        let left = tackle.quantity - 1;
-        if let Err(e) = db.set_quantity(tackle.server_item_id, left).await {
-            tracing::warn!(player = player_id, err = %e, "fishing tackle: set_quantity failed");
-            return TackleUse::NotEquipped;
-        }
+        // One taken in one transaction, from the player's own row (#946).
+        let left = match db
+            .remove_items(
+                player_id,
+                tackle.package,
+                crate::database::RemoveTarget::Row {
+                    server_item_id: tackle.server_item_id,
+                    quantity: 1,
+                    allow_equipped: true,
+                },
+            )
+            .await
+        {
+            Ok(Ok(_)) => tackle.quantity - 1,
+            Ok(Err(why)) => {
+                tracing::warn!(player = player_id, ?why, "fishing tackle: nothing taken");
+                return TackleUse::NotEquipped;
+            }
+            Err(e) => {
+                tracing::warn!(player = player_id, err = %e, "fishing tackle: taking one failed");
+                return TackleUse::NotEquipped;
+            }
+        };
         if let Some(world) = world {
             let rows = db
                 .get_item_package(player_id, tackle.package as u32)
@@ -155,10 +173,6 @@ pub async fn use_tackle_for_class(
     }
 
     // The last one: equipment rows first, then the bag row.
-    let rows = db
-        .get_item_package(player_id, tackle.package as u32)
-        .await
-        .unwrap_or_default();
     if let Err(e) = db
         .unequip_item_everywhere(player_id, tackle.server_item_id)
         .await
@@ -166,16 +180,33 @@ pub async fn use_tackle_for_class(
         tracing::warn!(player = player_id, err = %e, "fishing tackle: unequip failed");
         return TackleUse::NotEquipped;
     }
-    if let Err(e) = db.remove_item(player_id, tackle.server_item_id).await {
-        tracing::warn!(player = player_id, err = %e, "fishing tackle: remove_item failed");
-    }
-    let packed =
-        crate::runtime::quest_apply::realign_after_remove(&rows, &[], &[tackle.server_item_id]);
-    if !packed.moved.is_empty()
-        && let Err(e) = db.update_item_positions(&packed.moved).await
+    // The row goes and the bag is packed in one transaction (#946).
+    let packed = match db
+        .remove_items(
+            player_id,
+            tackle.package,
+            crate::database::RemoveTarget::Row {
+                server_item_id: tackle.server_item_id,
+                quantity: 1,
+                allow_equipped: true,
+            },
+        )
+        .await
     {
-        tracing::warn!(player = player_id, err = %e, "fishing tackle: packing the bag failed");
-    }
+        Ok(Ok(done)) => done.packed,
+        Ok(Err(why)) => {
+            tracing::warn!(
+                player = player_id,
+                ?why,
+                "fishing tackle: the last one wasn't taken"
+            );
+            return TackleUse::NotEquipped;
+        }
+        Err(e) => {
+            tracing::warn!(player = player_id, err = %e, "fishing tackle: removing the last one failed");
+            return TackleUse::NotEquipped;
+        }
+    };
     if let Some(world) = world {
         let links =
             crate::runtime::quest_apply::load_initial_equipment_pairs(db, player_id, class_id)

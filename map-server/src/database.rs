@@ -4702,56 +4702,9 @@ impl Database {
         owner_id: u32,
         item_package: u32,
     ) -> Result<Vec<InventoryItem>> {
-        let rows = self.conn
-            .call_db(move |c| {
-                let mut stmt = c.prepare(
-                    r"SELECT
-                        ci.serverItemId, si.itemId, sm.id AS modifierId,
-                        si.quantity, si.quality,
-                        sd.dealingValue, sd.dealingMode, sd.dealingAttached1,
-                        sd.dealingAttached2, sd.dealingAttached3, sd.dealingTag, sd.bazaarMode,
-                        sm.durability, sm.mainQuality, sm.subQuality1, sm.subQuality2, sm.subQuality3,
-                        sm.param1, sm.param2, sm.param3, sm.spiritbind,
-                        sm.materia1, sm.materia2, sm.materia3, sm.materia4, sm.materia5,
-                        ci.slot
-                      FROM characters_inventory ci
-                      INNER JOIN server_items si ON ci.serverItemId = si.id
-                      LEFT JOIN server_items_modifiers sm ON si.id = sm.id
-                      LEFT JOIN server_items_dealing   sd ON si.id = sd.id
-                      WHERE ci.characterId = :cid AND ci.itemPackage = :pkg
-                      ORDER BY ci.slot ASC",
-                )?;
-                let rows: Vec<InventoryItem> = stmt
-                    .query_map(named_params! { ":cid": owner_id, ":pkg": item_package }, |r| {
-                        Ok(InventoryItem {
-                            unique_id: r.get::<_, u64>(0).unwrap_or_default(),
-                            item_id: r.get::<_, u32>(1).unwrap_or_default(),
-                            quantity: r.get::<_, i32>(3).unwrap_or(1),
-                            quality: r.get::<_, u8>(4).unwrap_or(1),
-                            // ci.slot is the authoritative in-package
-                            // position; `link_slot = 0xFFFF` (not-linked)
-                            // makes `encode_item` render `slot` on the wire
-                            // rather than a stale 0. `item_package` echoes
-                            // the queried package so downstream builders can
-                            // read it back off the row.
-                            slot: r.get::<_, u16>(26).unwrap_or_default(),
-                            link_slot: 0xFFFF,
-                            item_package: item_package as u16,
-                            tag: ItemTag {
-                                durability: r.get::<_, u32>(12).unwrap_or_default(),
-                                main_quality: r.get::<_, u8>(13).unwrap_or_default(),
-                                param1: r.get::<_, u32>(17).unwrap_or_default(),
-                                param2: r.get::<_, u32>(18).unwrap_or_default(),
-                                param3: r.get::<_, u32>(19).unwrap_or_default(),
-                                spiritbind: r.get::<_, u16>(20).unwrap_or_default(),
-                                materia_id: r.get::<_, u32>(21).unwrap_or_default(),
-                                ..Default::default()
-                            },
-                        })
-                    })?
-                    .collect::<common::sql::Result<_>>()?;
-                Ok(rows)
-            })
+        let rows = self
+            .conn
+            .call_db(move |c| read_package_rows(c, owner_id, item_package, false))
             .await?;
         Ok(rows)
     }
@@ -4848,17 +4801,31 @@ impl Database {
         Ok(())
     }
 
-    pub async fn update_item_positions(&self, updates: &[InventoryItem]) -> Result<()> {
+    /// Save new slots for `owner_id`'s rows in `item_package`. Only rows the
+    /// owner still has in that package move (#946): a row that changed
+    /// owner since the slots were worked out is left where it is.
+    pub async fn update_item_positions(
+        &self,
+        owner_id: u32,
+        item_package: u16,
+        updates: &[InventoryItem],
+    ) -> Result<()> {
         let updates: Vec<(u16, u64)> = updates.iter().map(|i| (i.slot, i.unique_id)).collect();
         self.conn
             .call_db(move |c| {
                 let tx = c.transaction()?;
                 {
                     let mut stmt = tx.prepare(
-                        "UPDATE characters_inventory SET slot = :slot WHERE serverItemId = :iid",
+                        "UPDATE characters_inventory SET slot = :slot \
+                         WHERE serverItemId = :iid AND characterId = :cid AND itemPackage = :pkg",
                     )?;
                     for (slot, iid) in updates {
-                        stmt.execute(named_params! { ":slot": slot, ":iid": iid as i64 })?;
+                        stmt.execute(named_params! {
+                            ":slot": slot,
+                            ":iid": iid as i64,
+                            ":cid": owner_id,
+                            ":pkg": item_package,
+                        })?;
                     }
                 }
                 tx.commit()?;
@@ -4868,15 +4835,24 @@ impl Database {
         Ok(())
     }
 
-    pub async fn set_quantity(&self, server_item_id: u64, quantity: i32) -> Result<()> {
+    /// Set the quantity of `owner_id`'s row `server_item_id`, only while
+    /// the owner still has it (#946).
+    pub async fn set_quantity(
+        &self,
+        owner_id: u32,
+        server_item_id: u64,
+        quantity: i32,
+    ) -> Result<()> {
         self.conn
             .call_db(move |c| {
                 let before = activity::item_row(c, server_item_id);
                 c.execute(
-                    "UPDATE server_items SET quantity = :q WHERE id = :iid",
-                    named_params! { ":q": quantity, ":iid": server_item_id as i64 },
+                    "UPDATE server_items SET quantity = :q WHERE id = :iid AND EXISTS \
+                     (SELECT 1 FROM characters_inventory ci \
+                      WHERE ci.serverItemId = :iid AND ci.characterId = :cid)",
+                    named_params! { ":q": quantity, ":iid": server_item_id as i64, ":cid": owner_id },
                 )?;
-                if let Some((chara, item_id, pkg, old)) = before {
+                if let Some((chara, item_id, pkg, old)) = before.filter(|b| b.0 == owner_id) {
                     activity::item(
                         c,
                         chara,
@@ -4891,6 +4867,197 @@ impl Database {
             })
             .await?;
         Ok(())
+    }
+
+    /// Take items out of one of `owner_id`'s packages in one transaction
+    /// (#946): the package's rows are locked, checked and written together,
+    /// with the owner and package in every WHERE, quantities subtracted
+    /// (never set), and the package packed again before the commit. A row
+    /// that changed owner, package or size since the caller looked is left
+    /// alone. `Ok(Err(..))` says why nothing was taken.
+    pub async fn remove_items(
+        &self,
+        owner_id: u32,
+        item_package: u16,
+        target: RemoveTarget,
+    ) -> Result<std::result::Result<RemoveDone, RemoveRefusal>> {
+        self.conn
+            .call_db(move |c| {
+                let tx = c.transaction()?;
+                let rows = read_package_rows(&tx, owner_id, u32::from(item_package), true)?;
+                let equipped_by = |iid: u64| -> common::sql::Result<Vec<u8>> {
+                    let mut stmt = tx.prepare(
+                        r"SELECT DISTINCT classId FROM characters_inventory_equipment
+                          WHERE characterId = :c AND itemId = :i ORDER BY classId",
+                    )?;
+                    let ids = stmt
+                        .query_map(
+                            named_params! { ":c": owner_id, ":i": iid as i64 },
+                            |r| r.get::<_, i64>(0),
+                        )?
+                        .collect::<common::sql::Result<Vec<_>>>()?;
+                    Ok(ids.into_iter().map(|v| v as u8).collect())
+                };
+                // (row, how many to take from it)
+                let mut plan: Vec<(InventoryItem, i32)> = Vec::new();
+                match target {
+                    RemoveTarget::Catalog {
+                        catalog_id,
+                        quantity,
+                    } => {
+                        if quantity <= 0 {
+                            return Ok(Err(RemoveRefusal::NotEnough { have: 0 }));
+                        }
+                        // Back to front: the lowest slot's stack goes last.
+                        let mut left = quantity;
+                        for row in rows.iter().rev() {
+                            if left <= 0 {
+                                break;
+                            }
+                            if row.item_id != catalog_id || row.quantity <= 0 {
+                                continue;
+                            }
+                            let take = row.quantity.min(left);
+                            plan.push((row.clone(), take));
+                            left -= take;
+                        }
+                        if plan.is_empty() {
+                            return Ok(Err(RemoveRefusal::NoMatch));
+                        }
+                    }
+                    RemoveTarget::Slot {
+                        slot,
+                        quantity,
+                        expected,
+                    } => {
+                        let Some(row) = rows.iter().find(|r| r.slot == slot) else {
+                            return Ok(Err(RemoveRefusal::Empty));
+                        };
+                        if let Some(expected) = expected
+                            && expected != row.unique_id
+                        {
+                            return Ok(Err(RemoveRefusal::Moved {
+                                found: row.unique_id,
+                            }));
+                        }
+                        let classes = equipped_by(row.unique_id)?;
+                        if !classes.is_empty() {
+                            return Ok(Err(RemoveRefusal::Equipped(classes)));
+                        }
+                        let take = quantity.unwrap_or(row.quantity);
+                        if take <= 0 || take > row.quantity {
+                            return Ok(Err(RemoveRefusal::NotEnough { have: row.quantity }));
+                        }
+                        plan.push((row.clone(), take));
+                    }
+                    RemoveTarget::Row {
+                        server_item_id,
+                        quantity,
+                        allow_equipped,
+                    } => {
+                        let Some(row) = rows.iter().find(|r| r.unique_id == server_item_id)
+                        else {
+                            return Ok(Err(RemoveRefusal::Empty));
+                        };
+                        if !allow_equipped {
+                            let classes = equipped_by(row.unique_id)?;
+                            if !classes.is_empty() {
+                                return Ok(Err(RemoveRefusal::Equipped(classes)));
+                            }
+                        }
+                        if quantity <= 0 || quantity > row.quantity {
+                            return Ok(Err(RemoveRefusal::NotEnough { have: row.quantity }));
+                        }
+                        plan.push((row.clone(), quantity));
+                    }
+                }
+                let mut updated: Vec<InventoryItem> = Vec::new();
+                let mut removed_ids: Vec<u64> = Vec::new();
+                let mut removed = 0;
+                for (row, take) in &plan {
+                    if *take < row.quantity {
+                        let n = tx.execute(
+                            "UPDATE server_items SET quantity = quantity - :t \
+                             WHERE id = :iid AND quantity > :t AND EXISTS \
+                             (SELECT 1 FROM characters_inventory ci WHERE ci.serverItemId = :iid \
+                              AND ci.characterId = :cid AND ci.itemPackage = :pkg)",
+                            named_params! {
+                                ":t": *take,
+                                ":iid": row.unique_id as i64,
+                                ":cid": owner_id,
+                                ":pkg": item_package,
+                            },
+                        )?;
+                        if n != 1 {
+                            // Dropping `tx` rolls back what was written.
+                            return Ok(Err(RemoveRefusal::Changed));
+                        }
+                        activity::item(
+                            &tx,
+                            owner_id,
+                            row.item_id,
+                            row.unique_id,
+                            -i64::from(*take),
+                            item_package,
+                            "quantity",
+                        );
+                        let mut r = row.clone();
+                        r.quantity -= take;
+                        updated.push(r);
+                    } else {
+                        let n = tx.execute(
+                            "DELETE FROM characters_inventory \
+                             WHERE characterId = :cid AND itemPackage = :pkg AND serverItemId = :iid",
+                            named_params! {
+                                ":iid": row.unique_id as i64,
+                                ":cid": owner_id,
+                                ":pkg": item_package,
+                            },
+                        )?;
+                        if n != 1 {
+                            return Ok(Err(RemoveRefusal::Changed));
+                        }
+                        activity::item(
+                            &tx,
+                            owner_id,
+                            row.item_id,
+                            row.unique_id,
+                            -i64::from(row.quantity),
+                            item_package,
+                            "remove",
+                        );
+                        removed_ids.push(row.unique_id);
+                    }
+                    removed += take;
+                }
+                let packed =
+                    crate::runtime::quest_apply::realign_after_remove(&rows, &updated, &removed_ids);
+                {
+                    let mut stmt = tx.prepare(
+                        "UPDATE characters_inventory SET slot = :slot \
+                         WHERE serverItemId = :iid AND characterId = :cid AND itemPackage = :pkg",
+                    )?;
+                    for r in &packed.moved {
+                        stmt.execute(named_params! {
+                            ":slot": r.slot,
+                            ":iid": r.unique_id as i64,
+                            ":cid": owner_id,
+                            ":pkg": item_package,
+                        })?;
+                    }
+                }
+                #[cfg(test)]
+                if REMOVE_FAIL_BEFORE_COMMIT.load(std::sync::atomic::Ordering::SeqCst) == owner_id {
+                    return Err(common::sql::Error::Other("forced failure before commit".into()));
+                }
+                tx.commit()?;
+                Ok(Ok(RemoveDone {
+                    removed,
+                    item_id: plan[0].0.item_id,
+                    packed,
+                }))
+            })
+            .await
     }
 
     pub async fn set_dealing_info(
@@ -8141,6 +8308,282 @@ mod key_item_tests {
 /// row with a deterministic `stackSize` so the cap is not the 99 default,
 /// then asserts fill-partials-then-spill slotting and the total-owned
 /// return contract.
+/// #946: removals read, check and write in one transaction, and a row
+/// that changed owner or size in between is never overwritten.
+#[cfg(test)]
+mod remove_items_tests {
+    use super::*;
+    use common::db::ConnCallExt;
+
+    const A: u32 = 946_001;
+    const B: u32 = 946_002;
+    /// Owner for the rollback test only: its failure hook is process-wide
+    /// and keyed by owner, and the tests run in parallel, so no other test
+    /// may remove from this owner's bag while the hook is on.
+    const C: u32 = 946_003;
+    const X: u32 = 90_946_001;
+    const Y: u32 = 90_946_002;
+
+    async fn open() -> Database {
+        Database::open(&common::test_db::fresh_blocking())
+            .await
+            .expect("open db")
+    }
+
+    async fn sql(db: &Database, q: &'static str, a: i64, b: i64) {
+        db.conn_for_test()
+            .call_db(move |c| {
+                c.execute(q, named_params! { ":a": a, ":b": b })?;
+                Ok(())
+            })
+            .await
+            .expect("sql");
+    }
+
+    /// (catalog id, quantity, slot) per NORMAL row of `owner`.
+    async fn bag(db: &Database, owner: u32) -> Vec<(u32, i32, u16)> {
+        db.get_item_package(owner, 0)
+            .await
+            .expect("bag")
+            .into_iter()
+            .map(|r| (r.item_id, r.quantity, r.slot))
+            .collect()
+    }
+
+    async fn id_at(db: &Database, owner: u32, slot: u16) -> u64 {
+        db.get_item_package(owner, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.slot == slot)
+            .expect("row at slot")
+            .unique_id
+    }
+
+    #[tokio::test]
+    async fn catalog_removal_takes_the_last_stacks_and_packs_the_bag() {
+        let db = open().await;
+        sql(
+            &db,
+            "INSERT INTO gamedata_items (catalogID, maxStack) VALUES (:a, :b)",
+            i64::from(X),
+            5,
+        )
+        .await;
+        db.add_harvest_item(A, X, 12, 1).await.unwrap(); // [5, 5, 2]
+        db.add_harvest_item(A, Y, 1, 1).await.unwrap();
+        assert_eq!(
+            bag(&db, A).await,
+            vec![(X, 5, 0), (X, 5, 1), (X, 2, 2), (Y, 1, 3)]
+        );
+        let done = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Catalog {
+                    catalog_id: X,
+                    quantity: 7,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.removed, 7);
+        assert_eq!(bag(&db, A).await, vec![(X, 5, 0), (Y, 1, 1)]);
+        // Less than asked for: takes what there is.
+        let done = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Catalog {
+                    catalog_id: X,
+                    quantity: 9,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.removed, 5);
+        assert_eq!(bag(&db, A).await, vec![(Y, 1, 0)]);
+        assert_eq!(
+            db.remove_items(
+                A,
+                0,
+                RemoveTarget::Catalog {
+                    catalog_id: X,
+                    quantity: 1
+                }
+            )
+            .await
+            .unwrap()
+            .unwrap_err(),
+            RemoveRefusal::NoMatch
+        );
+    }
+
+    /// A stack the caller saw is traded to B before the removal: nothing
+    /// of B's changes, through any of the write paths.
+    #[tokio::test]
+    async fn a_row_that_changed_owner_is_left_alone() {
+        let db = open().await;
+        db.add_harvest_item(A, X, 10, 1).await.unwrap();
+        let seen = id_at(&db, A, 0).await;
+        sql(
+            &db,
+            "UPDATE characters_inventory SET characterId = :b WHERE serverItemId = :a",
+            seen as i64,
+            i64::from(B),
+        )
+        .await;
+        let r = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Slot {
+                    slot: 0,
+                    quantity: Some(2),
+                    expected: Some(seen),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.unwrap_err(), RemoveRefusal::Empty);
+        let r = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Row {
+                    server_item_id: seen,
+                    quantity: 1,
+                    allow_equipped: true,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.unwrap_err(), RemoveRefusal::Empty);
+        // The old two-step writes, from a stale read of A's bag.
+        db.set_quantity(A, seen, 8).await.unwrap();
+        let mut moved = db.get_item_package(B, 0).await.unwrap();
+        moved[0].slot = 5;
+        db.update_item_positions(A, 0, &moved).await.unwrap();
+        assert_eq!(bag(&db, B).await, vec![(X, 10, 0)]);
+    }
+
+    /// 5 of a stack of 10 leave between the caller's look and its removal
+    /// of 2: 3 are left, not 8 (the old absolute write duplicated 3).
+    #[tokio::test]
+    async fn a_stack_that_shrank_is_subtracted_not_overwritten() {
+        let db = open().await;
+        db.add_harvest_item(A, X, 10, 1).await.unwrap();
+        let seen = id_at(&db, A, 0).await;
+        sql(
+            &db,
+            "UPDATE server_items SET quantity = :b WHERE id = :a",
+            seen as i64,
+            5,
+        )
+        .await;
+        let done = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Slot {
+                    slot: 0,
+                    quantity: Some(2),
+                    expected: Some(seen),
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.removed, 2);
+        assert_eq!(bag(&db, A).await, vec![(X, 3, 0)]);
+        let r = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Slot {
+                    slot: 0,
+                    quantity: Some(9),
+                    expected: Some(seen),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.unwrap_err(), RemoveRefusal::NotEnough { have: 3 });
+        assert_eq!(bag(&db, A).await, vec![(X, 3, 0)]);
+    }
+
+    #[tokio::test]
+    async fn a_failure_before_commit_changes_nothing() {
+        let db = open().await;
+        db.add_harvest_item(C, X, 10, 1).await.unwrap();
+        db.add_harvest_item(C, Y, 1, 1).await.unwrap();
+        let before = bag(&db, C).await;
+        REMOVE_FAIL_BEFORE_COMMIT.store(C, std::sync::atomic::Ordering::SeqCst);
+        let r = db
+            .remove_items(
+                C,
+                0,
+                RemoveTarget::Catalog {
+                    catalog_id: X,
+                    quantity: 10,
+                },
+            )
+            .await;
+        REMOVE_FAIL_BEFORE_COMMIT.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(bag(&db, C).await, before);
+    }
+
+    #[tokio::test]
+    async fn equipped_and_moved_items_are_refused() {
+        let db = open().await;
+        db.add_harvest_item(A, X, 1, 1).await.unwrap();
+        db.add_harvest_item(A, Y, 1, 1).await.unwrap();
+        let x = id_at(&db, A, 0).await;
+        db.conn_for_test()
+            .call_db(move |c| {
+                c.execute(
+                    "INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId) \
+                     VALUES (:c, 2, 10, :i), (:c, 8, 10, :i)",
+                    named_params! { ":c": A, ":i": x as i64 },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let r = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Slot {
+                    slot: 0,
+                    quantity: None,
+                    expected: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.unwrap_err(), RemoveRefusal::Equipped(vec![2, 8]));
+        let y = id_at(&db, A, 1).await;
+        let r = db
+            .remove_items(
+                A,
+                0,
+                RemoveTarget::Slot {
+                    slot: 0,
+                    quantity: None,
+                    expected: Some(y),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.unwrap_err(), RemoveRefusal::Moved { found: x });
+        assert_eq!(bag(&db, A).await, vec![(X, 1, 0), (Y, 1, 1)]);
+    }
+}
+
 #[cfg(test)]
 mod add_harvest_item_stack_cap_tests {
     use super::*;
@@ -8428,7 +8871,7 @@ mod activity_log_tests {
         );
 
         db.add_item(7001, 880001, 0, 3).await.unwrap();
-        db.set_quantity(880001, 10).await.unwrap();
+        db.set_quantity(7001, 880001, 10).await.unwrap();
         db.remove_item(7001, 880001).await.unwrap();
         assert_eq!(
             rows(
@@ -8820,3 +9263,118 @@ mod quest_scenario_load_tests {
         assert_eq!(kept, 2, "the bad row is not deleted");
     }
 }
+
+/// Every row of one of `owner_id`'s packages, in slot order. With `lock`,
+/// the rows are locked (`FOR UPDATE`) until the caller's transaction ends,
+/// so nothing else can change them between its read and its writes.
+fn read_package_rows(
+    c: &common::sql::Conn,
+    owner_id: u32,
+    item_package: u32,
+    lock: bool,
+) -> common::sql::Result<Vec<InventoryItem>> {
+    let lock = if lock { " FOR UPDATE" } else { "" };
+    let mut stmt = c.prepare(&format!(
+        r"SELECT
+            ci.serverItemId, si.itemId, sm.id AS modifierId,
+            si.quantity, si.quality,
+            sd.dealingValue, sd.dealingMode, sd.dealingAttached1,
+            sd.dealingAttached2, sd.dealingAttached3, sd.dealingTag, sd.bazaarMode,
+            sm.durability, sm.mainQuality, sm.subQuality1, sm.subQuality2, sm.subQuality3,
+            sm.param1, sm.param2, sm.param3, sm.spiritbind,
+            sm.materia1, sm.materia2, sm.materia3, sm.materia4, sm.materia5,
+            ci.slot
+          FROM characters_inventory ci
+          INNER JOIN server_items si ON ci.serverItemId = si.id
+          LEFT JOIN server_items_modifiers sm ON si.id = sm.id
+          LEFT JOIN server_items_dealing   sd ON si.id = sd.id
+          WHERE ci.characterId = :cid AND ci.itemPackage = :pkg
+          ORDER BY ci.slot ASC{lock}"
+    ))?;
+    let rows: Vec<InventoryItem> = stmt
+        .query_map(
+            named_params! { ":cid": owner_id, ":pkg": item_package },
+            |r| {
+                Ok(InventoryItem {
+                    unique_id: r.get::<_, u64>(0).unwrap_or_default(),
+                    item_id: r.get::<_, u32>(1).unwrap_or_default(),
+                    quantity: r.get::<_, i32>(3).unwrap_or(1),
+                    quality: r.get::<_, u8>(4).unwrap_or(1),
+                    // ci.slot is the authoritative in-package
+                    // position; `link_slot = 0xFFFF` (not-linked)
+                    // makes `encode_item` render `slot` on the wire
+                    // rather than a stale 0. `item_package` echoes
+                    // the queried package so downstream builders can
+                    // read it back off the row.
+                    slot: r.get::<_, u16>(26).unwrap_or_default(),
+                    link_slot: 0xFFFF,
+                    item_package: item_package as u16,
+                    tag: ItemTag {
+                        durability: r.get::<_, u32>(12).unwrap_or_default(),
+                        main_quality: r.get::<_, u8>(13).unwrap_or_default(),
+                        param1: r.get::<_, u32>(17).unwrap_or_default(),
+                        param2: r.get::<_, u32>(18).unwrap_or_default(),
+                        param3: r.get::<_, u32>(19).unwrap_or_default(),
+                        spiritbind: r.get::<_, u16>(20).unwrap_or_default(),
+                        materia_id: r.get::<_, u32>(21).unwrap_or_default(),
+                        ..Default::default()
+                    },
+                })
+            },
+        )?
+        .collect::<common::sql::Result<_>>()?;
+    Ok(rows)
+}
+
+/// What [`Database::remove_items`] takes out.
+#[derive(Debug, Clone)]
+pub enum RemoveTarget {
+    /// `quantity` of a catalog id, from the last stacks first; takes what
+    /// there is when there's less (Lua `RemoveItem`).
+    Catalog { catalog_id: u32, quantity: i32 },
+    /// The stack at `slot`, all of it or `quantity`; `expected` is the
+    /// server item id the caller saw there (`RemoveItemAtSlot`, sales).
+    Slot {
+        slot: u16,
+        quantity: Option<i32>,
+        expected: Option<u64>,
+    },
+    /// `quantity` of one row by server item id (fishing tackle, which is
+    /// equipped in the Pack slot: `allow_equipped`).
+    Row {
+        server_item_id: u64,
+        quantity: i32,
+        allow_equipped: bool,
+    },
+}
+
+/// Why [`Database::remove_items`] took nothing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RemoveRefusal {
+    /// No row at that slot, or the row isn't the owner's in that package.
+    Empty,
+    /// Another item sits at the slot now.
+    Moved { found: u64 },
+    /// Equipped by these classes.
+    Equipped(Vec<u8>),
+    /// The row holds fewer than asked for (or the amount was 0 or less).
+    NotEnough { have: i32 },
+    /// No stack of that catalog id.
+    NoMatch,
+    /// A write found its row changed after all; everything rolled back.
+    Changed,
+}
+
+/// What [`Database::remove_items`] did.
+#[derive(Debug)]
+pub struct RemoveDone {
+    pub removed: i32,
+    pub item_id: u32,
+    pub packed: crate::runtime::quest_apply::PackedAfterRemove,
+}
+
+/// Test hook: `remove_items` for this owner id fails after its writes,
+/// before the commit, to show the rollback. 0 = off.
+#[cfg(test)]
+pub(crate) static REMOVE_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
