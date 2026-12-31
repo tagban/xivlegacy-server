@@ -65,6 +65,9 @@ pub struct EconomySection {
     pub shop_price_percent: i64,
     pub chocobo_price_percent: i64,
     pub gil_drop_percent: i64,
+    /// Player-to-player trading (#914). On by default; off refuses every
+    /// trade request with the client's own "Your trade request fails."
+    pub player_trade: bool,
 }
 
 impl Default for EconomySection {
@@ -73,6 +76,7 @@ impl Default for EconomySection {
             shop_price_percent: SHOP_PRICE.retail,
             chocobo_price_percent: CHOCOBO_PRICE.retail,
             gil_drop_percent: GIL_DROP.retail,
+            player_trade: true,
         }
     }
 }
@@ -443,6 +447,8 @@ pub struct Gameplay {
     pub boss_damage_percent: u32,
     /// Marks per shard traded in at a guild counter, 0..=19.
     pub shard_trade_in_marks: u32,
+    /// Players may trade with each other (#914).
+    pub player_trade: bool,
 }
 
 impl Gameplay {
@@ -469,6 +475,7 @@ impl Gameplay {
         normal_damage_percent: 100,
         boss_damage_percent: 100,
         shard_trade_in_marks: 0,
+        player_trade: true,
     };
 
     /// What a server runs with no settings file: retail, except the quest
@@ -513,6 +520,7 @@ impl Gameplay {
             normal_damage_percent: NORMAL_DAMAGE.apply(m.normal_percent) as u32,
             boss_damage_percent: BOSS_DAMAGE.apply(m.boss_percent) as u32,
             shard_trade_in_marks: SHARD_TRADE_IN.apply(gm.shard_trade_in) as u32,
+            player_trade: e.player_trade,
         }
     }
 
@@ -616,6 +624,7 @@ pub fn install(g: Gameplay) {
         normal_damage_percent = g.normal_damage_percent,
         boss_damage_percent = g.boss_damage_percent,
         shard_trade_in_marks = g.shard_trade_in_marks,
+        player_trade = g.player_trade,
         "gameplay settings",
     );
 }
@@ -673,6 +682,7 @@ mod tests {
                 shop_price_percent: 5000,
                 chocobo_price_percent: -1,
                 gil_drop_percent: 20_000,
+                player_trade: false,
             },
             drops: DropsSection {
                 drop_rate_percent: 99_999,

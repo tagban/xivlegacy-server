@@ -66,6 +66,9 @@ chocobo_price_percent = 100
 # Gil from monsters, leves and treasure chests, percent (quest rewards and
 # sales to NPCs don't change). Retail 100; safe 0-1000, hard 0-10000.
 gil_drop_percent = 100
+# Players trading items and gil with each other. Retail true; false refuses
+# every trade request ("Your trade request fails.").
+player_trade = true
 
 [drops]
 # The chance of each monster item drop, percent; a chance never goes past

@@ -450,8 +450,16 @@ pub(crate) async fn send_relation(
     invitee: u32,
     command: u32,
 ) {
-    send_relation_of_type(world, registry, db, inv, invitee, command, GROUP_TYPE_INVITATION)
-        .await;
+    send_relation_of_type(
+        world,
+        registry,
+        db,
+        inv,
+        invitee,
+        command,
+        GROUP_TYPE_INVITATION,
+    )
+    .await;
 }
 
 /// As `send_relation`, for another relation group type (Meteor

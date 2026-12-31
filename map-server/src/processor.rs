@@ -976,6 +976,15 @@ impl PacketProcessor {
         if let Some(handle) = self.registry.by_session(session_id).await {
             self.world.detach_player(handle.actor_id, session_id).await;
             crate::parties::on_logout(&self.registry, &self.world, &self.db, handle.actor_id).await;
+            // A trade ends with its player: nothing has moved (#914).
+            crate::runtime::trade_apply::end(
+                &self.registry,
+                &self.world,
+                &self.db,
+                handle.actor_id,
+                None,
+            )
+            .await;
         }
         self.registry.remove_session(session_id).await;
         self.world.remove_session(session_id).await;
@@ -11229,12 +11238,7 @@ impl PacketProcessor {
             }
         };
         // The trade as it is now, for a trade window's loop (#914).
-        let trade = self
-            .world
-            .trades
-            .lock()
-            .ok()
-            .and_then(|t| t.view(actor_id));
+        let trade = self.world.trades.lock().ok().and_then(|t| t.view(actor_id));
         let resumed = self
             .lua
             .as_ref()

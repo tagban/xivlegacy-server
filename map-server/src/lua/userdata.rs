@@ -2335,14 +2335,23 @@ impl UserData for LuaPlayer {
         });
         methods.add_method(
             "TradeOffer",
-            |_, this, (trade_slot, item_package, item_slot, quantity): (i64, i64, i64, i64)| {
+            |_, this, (trade_slot, item, quantity): (i64, mlua::Value, i64)| {
+                // The window's item table: {actorId, itemPackage, slot} in
+                // server numbering. Anything else is passed on as missing.
+                let field = |k: &str| -> Option<i64> {
+                    match &item {
+                        mlua::Value::Table(t) => t.get::<Option<i64>>(k).ok().flatten(),
+                        _ => None,
+                    }
+                };
                 push(
                     &this.queue,
                     LuaCommand::TradeOffer {
                         player_id: this.snapshot.actor_id,
                         trade_slot: trade_slot.clamp(0, 255) as u8,
-                        item_package: item_package.clamp(0, 0xFFFF) as u16,
-                        item_slot: item_slot.clamp(0, 0xFFFF) as u16,
+                        owner_actor: field("actorId").and_then(|v| u32::try_from(v).ok()),
+                        item_package: field("itemPackage").and_then(|v| u16::try_from(v).ok()),
+                        item_slot: field("slot").and_then(|v| u16::try_from(v).ok()),
                         quantity: quantity.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
                     },
                 );
@@ -2359,11 +2368,12 @@ impl UserData for LuaPlayer {
             );
             Ok(())
         });
-        methods.add_method("TradeOk", |_, this, _: ()| {
+        methods.add_method("TradeOk", |_, this, window_current: bool| {
             push(
                 &this.queue,
                 LuaCommand::TradeOk {
                     player_id: this.snapshot.actor_id,
+                    window_current,
                 },
             );
             Ok(())
@@ -2373,30 +2383,6 @@ impl UserData for LuaPlayer {
                 &this.queue,
                 LuaCommand::TradeReEdit {
                     player_id: this.snapshot.actor_id,
-                },
-            );
-            Ok(())
-        });
-        methods.add_method("TradeLogPoll", |_, this, values: mlua::MultiValue| {
-            let values = values
-                .iter()
-                .map(|v| match v {
-                    mlua::Value::Table(t) => {
-                        let mut kv = Vec::new();
-                        for (k, v) in t.clone().pairs::<mlua::Value, mlua::Value>().flatten() {
-                            kv.push(format!("{k:?}={v:?}"));
-                        }
-                        format!("{{{}}}", kv.join(" "))
-                    }
-                    v => format!("{v:?}"),
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            push(
-                &this.queue,
-                LuaCommand::TradeLogPoll {
-                    player_id: this.snapshot.actor_id,
-                    values,
                 },
             );
             Ok(())

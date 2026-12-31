@@ -49,6 +49,9 @@ pub struct Trade {
     /// The window is open (the invitee accepted).
     pub open: bool,
     pub revision: u64,
+    /// Both accepted and the swap is running: no change is taken until it
+    /// ends ([`TradeManager::swap_refused`] or `end`).
+    pub swapping: bool,
     sides: [Side; 2],
 }
 
@@ -127,6 +130,13 @@ impl Trade {
             .unwrap_or_default()
     }
 
+    /// `player`'s four trade slots.
+    pub fn slots_of(&self, player: u32) -> [Option<Offer>; TRADE_SLOTS] {
+        self.side_index(player)
+            .map(|i| self.sides[i].offers.clone())
+            .unwrap_or_default()
+    }
+
     fn changed(&mut self) {
         self.revision += 1;
         for s in &mut self.sides {
@@ -171,6 +181,7 @@ impl TradeManager {
                 invitee,
                 open: false,
                 revision: 0,
+                swapping: false,
                 sides: Default::default(),
             },
         );
@@ -222,17 +233,21 @@ impl TradeManager {
         if !t.open {
             return None;
         }
+        if t.swapping {
+            return None;
+        }
         let i = t.side_index(player)?;
         Some((t, i))
     }
 
     /// Put `offer` in trade slot `slot` (0-based), replacing what was there.
+    /// Returns the new revision and the offer it replaced.
     pub fn set_offer(
         &mut self,
         player: u32,
         slot: usize,
         offer: Offer,
-    ) -> Result<u64, OfferRefusal> {
+    ) -> Result<(u64, Option<Offer>), OfferRefusal> {
         let (t, i) = self.open_trade_mut(player).ok_or(OfferRefusal::NoTrade)?;
         if slot >= TRADE_SLOTS {
             return Err(OfferRefusal::BadSlot);
@@ -248,21 +263,29 @@ impl TradeManager {
         if dup {
             return Err(OfferRefusal::AlreadyOffered);
         }
-        t.sides[i].offers[slot] = Some(offer);
+        let old = t.sides[i].offers[slot].replace(offer);
         t.changed();
-        Ok(t.revision)
+        Ok((t.revision, old))
     }
 
-    /// Clear trade slot `slot`, or all slots with `None`.
-    pub fn clear_offer(&mut self, player: u32, slot: Option<usize>) -> Result<u64, OfferRefusal> {
+    /// Clear trade slot `slot`, or all slots with `None`. Returns the new
+    /// revision and the offers taken out.
+    pub fn clear_offer(
+        &mut self,
+        player: u32,
+        slot: Option<usize>,
+    ) -> Result<(u64, Vec<Offer>), OfferRefusal> {
         let (t, i) = self.open_trade_mut(player).ok_or(OfferRefusal::NoTrade)?;
-        match slot {
+        let removed: Vec<Offer> = match slot {
             Some(s) if s >= TRADE_SLOTS => return Err(OfferRefusal::BadSlot),
-            Some(s) => t.sides[i].offers[s] = None,
-            None => t.sides[i].offers = Default::default(),
-        }
+            Some(s) => t.sides[i].offers[s].take().into_iter().collect(),
+            None => std::mem::take(&mut t.sides[i].offers)
+                .into_iter()
+                .flatten()
+                .collect(),
+        };
         t.changed();
-        Ok(t.revision)
+        Ok((t.revision, removed))
     }
 
     /// A window poll went out to `player` at `revision`.
@@ -286,6 +309,7 @@ impl TradeManager {
         }
         t.sides[i].accepted_at = Some(rev);
         if t.sides[1 - i].accepted_at == Some(rev) {
+            t.swapping = true;
             AcceptOutcome::Both
         } else {
             AcceptOutcome::Waiting
@@ -299,17 +323,16 @@ impl TradeManager {
         }
     }
 
-    /// Both accepts are cleared (a swap was refused); offers stay.
-    pub fn clear_accepts(&mut self, player: u32) {
-        if let Some((t, _)) = self.open_trade_mut(player) {
+    /// The swap was refused or failed with nothing changed: the trade goes
+    /// on with both accepts cleared (a new revision) and the offers kept.
+    pub fn swap_refused(&mut self, player: u32) {
+        let Some(id) = self.by_player.get(&player).copied() else {
+            return;
+        };
+        if let Some(t) = self.trades.get_mut(&id) {
+            t.swapping = false;
             t.changed();
         }
-    }
-
-    /// Every trade `player` is part of with its partner, for lifecycle
-    /// cancels.
-    pub fn partner_of(&self, player: u32) -> Option<u32> {
-        self.trade_of(player)?.partner_of(player)
     }
 }
 

@@ -553,7 +553,7 @@ pub fn install_exclusive_items(ids: std::collections::HashSet<u32>) {
     }
 }
 
-fn is_exclusive_item(item_id: u32) -> bool {
+pub(crate) fn is_exclusive_item(item_id: u32) -> bool {
     EXCLUSIVE_ITEMS
         .read()
         .ok()
@@ -579,9 +579,14 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     // dealingVal + dealingMode bytes + three dealingAttached u32 — left zero
     // until trade/bazaar plumbing lights up. (1 + 1 + 4 + 4 + 4 = 14 bytes,
     // landing at offset 0x20.)
-    for _ in 0..(1 + 1 + 4 + 4 + 4) {
-        c.write_u8(0).unwrap();
-    }
+    // A trade offer carries its quantity in dealingAttached3 (Meteor's
+    // `SetTradeQuantity`); everything else is zero (#914).
+    c.write_u8(0).unwrap(); // dealingVal
+    c.write_u8(0).unwrap(); // dealingMode
+    c.write_u32::<LittleEndian>(0).unwrap(); // dealingAttached1
+    c.write_u32::<LittleEndian>(0).unwrap(); // dealingAttached2
+    c.write_i32::<LittleEndian>(item.tag.trade_quantity)
+        .unwrap(); // dealingAttached3
     // tags[4] + tagValues[4] — 8 bytes total. NOTE: pmeteor's
     // `InventoryItem.cs:57-58` declares these as `byte[4]`, NOT `byte[8]`.
     // Earlier this function wrote 16 zero bytes (8+8), which shifted
@@ -663,6 +668,7 @@ mod tests {
                 spiritbind: 0,
                 materia_type: [0; 5],
                 materia_grade: [0; 5],
+                trade_quantity: 0,
             },
             ..InventoryItem::default()
         };

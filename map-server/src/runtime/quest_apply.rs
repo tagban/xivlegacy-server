@@ -396,39 +396,44 @@ pub async fn apply_runtime_lua_command(
             true
         }
         LC::TradeInvite { player_id, target } => {
-            crate::runtime::trade_apply::invite(registry, world, db, player_id, &target).await;
+            crate::runtime::trade_apply::invite(registry, world, db, lua, player_id, &target).await;
             true
         }
         LC::TradeAnswer { player_id, accept } => {
-            crate::runtime::trade_apply::answer(registry, world, db, player_id, accept).await;
+            crate::runtime::trade_apply::answer(registry, world, db, lua, player_id, accept).await;
             true
         }
         LC::TradeCancel { player_id } => {
-            crate::runtime::trade_apply::end(registry, world, db, player_id, Some(player_id))
-                .await;
+            crate::runtime::trade_apply::end(registry, world, db, player_id, Some(player_id)).await;
             true
         }
         LC::TradePollSent {
             player_id,
             revision,
         } => {
-            crate::runtime::trade_apply::poll_sent(world, player_id, revision);
+            crate::runtime::trade_apply::poll_sent(registry, world, db, lua, player_id, revision)
+                .await;
             true
         }
         LC::TradeOffer {
             player_id,
             trade_slot,
+            owner_actor,
             item_package,
             item_slot,
             quantity,
         } => {
             crate::runtime::trade_apply::offer(
+                registry,
                 world,
                 db,
                 player_id,
                 trade_slot,
-                item_package,
-                item_slot,
+                crate::runtime::trade_apply::ItemRef {
+                    owner_actor,
+                    item_package,
+                    item_slot,
+                },
                 quantity,
             )
             .await;
@@ -438,19 +443,19 @@ pub async fn apply_runtime_lua_command(
             player_id,
             trade_slot,
         } => {
-            crate::runtime::trade_apply::clear(world, player_id, trade_slot);
+            crate::runtime::trade_apply::clear(registry, world, db, player_id, trade_slot).await;
             true
         }
-        LC::TradeOk { player_id } => {
-            crate::runtime::trade_apply::ok(world, player_id);
+        LC::TradeOk {
+            player_id,
+            window_current,
+        } => {
+            crate::runtime::trade_apply::ok(registry, world, db, lua, player_id, window_current)
+                .await;
             true
         }
         LC::TradeReEdit { player_id } => {
             crate::runtime::trade_apply::re_edit(world, player_id);
-            true
-        }
-        LC::TradeLogPoll { player_id, values } => {
-            tracing::info!(player = player_id, %values, "trade: window poll answer");
             true
         }
         LC::PartyInvite { player_id, target } => {
@@ -7320,7 +7325,7 @@ pub(crate) async fn send_after_remove(
 
 /// What `apply_remove_item` has to tell the DB and the client once the
 /// emptied stacks are gone.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct PackedAfterRemove {
     /// Stacks that changed slot: their new positions for the DB.
     pub moved: Vec<crate::data::InventoryItem>,

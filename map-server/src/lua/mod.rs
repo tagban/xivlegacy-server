@@ -1785,11 +1785,11 @@ mod tests {
         assert!(result.is_err());
     }
 
-    /// Until player trade and the bazaar exist (#914), every trade and
-    /// bazaar command says so and ends the event, and does nothing else:
-    /// no item, gil or trade group is touched.
+    /// Until the bazaar exists (#914), every bazaar command says so and
+    /// ends the event, and does nothing else: no item or gil is touched.
+    /// (Trading works; its commands are tested in `runtime::trade_apply`.)
     #[test]
-    fn trade_and_bazaar_commands_say_not_yet_and_end() {
+    fn bazaar_commands_say_not_yet_and_end() {
         let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
         let engine = LuaEngine::new(root);
         for (name, text) in [
@@ -1797,10 +1797,6 @@ mod tests {
             ("BazaarDealCommand", "The bazaar isn't available yet."),
             ("BazaarTradeCommand", "The bazaar isn't available yet."),
             ("BazaarUndealCommand", "The bazaar isn't available yet."),
-            ("TradeOfferCommand", "Trading isn't available yet."),
-            ("TradeExecuteCommand", "Trading isn't available yet."),
-            ("TradeOfferCancelCommand", "Trading isn't available yet."),
-            ("ConfirmTradeCommand", "Trading isn't available yet."),
         ] {
             let path = root.join(format!("commands/{name}.lua"));
             let (lua, queue) = engine.load_script(&path).unwrap();

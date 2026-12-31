@@ -480,6 +480,10 @@ pub struct ItemTag {
     /// Up to 5 materia slots: type id at index `i`, grade at index `i`.
     pub materia_type: [u8; 5],
     pub materia_grade: [u8; 5],
+    /// How many of the stack are offered in a trade window; goes out in
+    /// the item's third dealing field (Meteor's `SetTradeQuantity`). 0
+    /// everywhere but the trade package (#914).
+    pub trade_quantity: i32,
 }
 
 /// Mainhand/offhand weapon stats ported from `gamedata_items_weapon`.

@@ -920,13 +920,16 @@ pub enum LuaCommand {
         player_id: u32,
         revision: u64,
     },
-    /// Put `quantity` of the stack at (`item_package`, `item_slot`) in
-    /// trade slot `trade_slot` (0-based).
+    /// Put `quantity` of a stack in trade slot `trade_slot` (0-based). The
+    /// stack is the item table the client's window returned: its owner
+    /// actor, package and slot in server numbering. `None` where the table
+    /// lacked one; the server checks all of it against the sender's bag.
     TradeOffer {
         player_id: u32,
         trade_slot: u8,
-        item_package: u16,
-        item_slot: u16,
+        owner_actor: Option<u32>,
+        item_package: Option<u16>,
+        item_slot: Option<u16>,
         quantity: i32,
     },
     /// Clear one trade slot, or all with `None`.
@@ -934,18 +937,16 @@ pub enum LuaCommand {
         player_id: u32,
         trade_slot: Option<u8>,
     },
-    /// OK pressed (op 12).
+    /// OK pressed (op 12). `window_current`: the script saw the poll that
+    /// returned the OK and the one before both sent at the current
+    /// revision. The server checks the same itself.
     TradeOk {
         player_id: u32,
+        window_current: bool,
     },
     /// Re-edit pressed (op 13): the OK is taken back.
     TradeReEdit {
         player_id: u32,
-    },
-    /// Log the raw window poll answer while the window is being mapped.
-    TradeLogPoll {
-        player_id: u32,
-        values: String,
     },
     /// The party commands (crate::parties). `target` is a character name
     /// or, from the target menu, an actor id.
