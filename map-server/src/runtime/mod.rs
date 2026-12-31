@@ -47,6 +47,7 @@ pub mod quest_apply;
 pub mod quest_hook;
 pub mod summon;
 pub mod ticker;
+pub mod trade_apply;
 
 #[cfg(test)]
 mod gear_stats_tests;

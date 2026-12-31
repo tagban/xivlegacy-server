@@ -21,7 +21,9 @@
 //! Each runs inside the same `call_db` closure as the change it records, on
 //! the same connection, so the log row lands right after the change. A log
 //! write that fails is warned about and otherwise ignored: losing a log row
-//! must never lose the player's change.
+//! must never lose the player's change. The `_checked` variants return the
+//! error instead, for transactions that must not go on after a failed
+//! statement (trades, item removal before a sale pays).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -64,19 +66,45 @@ pub fn item(
     item_package: u16,
     reason: &str,
 ) {
-    if quantity == 0 {
-        return;
-    }
-    write(
+    if let Err(e) = item_checked(
         c,
-        "log_items",
+        chara_id,
+        item_id,
+        server_item_id,
+        quantity,
+        item_package,
+        reason,
+    ) {
+        tracing::warn!(table = "log_items", error = %e, "activity log write failed");
+    }
+}
+
+/// [`item`] that returns the error. For a write inside a transaction that
+/// must not commit without it: if the INSERT fails (a deadlock victim, say),
+/// InnoDB may already have rolled the whole transaction back, and going on
+/// would commit the statements after it one by one.
+#[allow(clippy::too_many_arguments)]
+pub fn item_checked(
+    c: &Conn,
+    chara_id: u32,
+    item_id: u32,
+    server_item_id: u64,
+    quantity: i64,
+    item_package: u16,
+    reason: &str,
+) -> crate::sql::Result<()> {
+    if quantity == 0 {
+        return Ok(());
+    }
+    c.execute(
         "INSERT INTO log_items (at, characterId, itemId, serverItemId, quantity, itemPackage, reason) \
          VALUES (:at, :c, :i, :s, :q, :p, :r)",
         named_params! {
             ":at": now(), ":c": chara_id, ":i": item_id, ":s": server_item_id as i64,
             ":q": quantity, ":p": item_package, ":r": truncate(reason, 32),
         },
-    );
+    )?;
+    Ok(())
 }
 
 /// Owner, item id, bag and quantity of a `server_items` row that sits in an
@@ -92,15 +120,27 @@ pub fn item_row(c: &Conn, server_item_id: u64) -> Option<(u32, u32, u16, i64)> {
 }
 
 pub fn gil(c: &Conn, chara_id: u32, delta: i64, balance: i64, reason: &str) {
-    if delta == 0 {
-        return;
+    if let Err(e) = gil_checked(c, chara_id, delta, balance, reason) {
+        tracing::warn!(table = "log_gil", error = %e, "activity log write failed");
     }
-    write(
-        c,
-        "log_gil",
+}
+
+/// [`gil`] that returns the error; see [`item_checked`].
+pub fn gil_checked(
+    c: &Conn,
+    chara_id: u32,
+    delta: i64,
+    balance: i64,
+    reason: &str,
+) -> crate::sql::Result<()> {
+    if delta == 0 {
+        return Ok(());
+    }
+    c.execute(
         "INSERT INTO log_gil (at, characterId, delta, balance, reason) VALUES (:at, :c, :d, :b, :r)",
         named_params! { ":at": now(), ":c": chara_id, ":d": delta, ":b": balance, ":r": truncate(reason, 32) },
-    );
+    )?;
+    Ok(())
 }
 
 /// `kind` is `exp`, `level`, `class` or `job`.

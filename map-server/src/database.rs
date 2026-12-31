@@ -25,7 +25,7 @@
 //! the `chara_id` and returns a DTO so call sites can do the mutation.
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use common::activity;
@@ -342,6 +342,24 @@ impl Database {
     }
 
     #[cfg(test)]
+    /// Test helper: link a server item into `chara`'s bag (package 0) at
+    /// the next slot, as gear must be to be equipped.
+    #[cfg(test)]
+    pub(crate) async fn put_in_bag_for_test(&self, chara: u32, server_item_id: u64) {
+        self.conn
+            .call_db(move |c| {
+                c.execute(
+                    "INSERT IGNORE INTO characters_inventory (characterId, serverItemId, itemPackage, slot) \
+                     SELECT :c, :id, 0, COUNT(*) FROM characters_inventory \
+                     WHERE characterId = :c AND itemPackage = 0",
+                    named_params! { ":c": chara, ":id": server_item_id as i64 },
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("bag row");
+    }
+
     pub fn conn_for_test(&self) -> &Connection {
         &self.conn
     }
@@ -3999,18 +4017,37 @@ impl Database {
         is_undergarment: bool,
     ) -> Result<()> {
         let effective_class: u8 = if is_undergarment { 0 } else { class_id };
-        self.conn
+        let in_bag = self
+            .conn
             .call_db(move |c| {
+                // The link is written only while the row is still in this
+                // character's bag, checked and written in one transaction
+                // (the row locked): a trade or sale that took it after the
+                // caller looked leaves nothing equipped (#914).
+                let tx = c.transaction()?;
+                let held = tx
+                    .query_row(
+                        r"SELECT 1 FROM characters_inventory
+                          WHERE characterId = :cid AND serverItemId = :iid AND itemPackage = 0
+                          FOR UPDATE",
+                        named_params! { ":cid": chara_id, ":iid": unique_item_id as i64 },
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                if !held {
+                    return Ok(false);
+                }
                 // Older builds stored some gear (legs) under class 0 by a
                 // wrong slot number; drop that row so it can't shadow this one.
                 if !is_undergarment {
-                    c.execute(
+                    tx.execute(
                         r"DELETE FROM characters_inventory_equipment
                           WHERE characterId = :cid AND classId = 0 AND equipSlot = :slot",
                         named_params! { ":cid": chara_id, ":slot": equip_slot },
                     )?;
                 }
-                c.execute(
+                tx.execute(
                     r"INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId)
                       VALUES (:cid, :class, :slot, :iid)
                       ON DUPLICATE KEY UPDATE itemId = VALUES(itemId)",
@@ -4021,9 +4058,15 @@ impl Database {
                         ":iid": unique_item_id as i64,
                     },
                 )?;
-                Ok(())
+                tx.commit()?;
+                Ok(true)
             })
             .await?;
+        if !in_bag {
+            anyhow::bail!(
+                "server item {unique_item_id} is not in character {chara_id}'s bag; nothing equipped"
+            );
+        }
         Ok(())
     }
 
@@ -5011,7 +5054,7 @@ impl Database {
                             // Dropping `tx` rolls back what was written.
                             return Ok(Err(RemoveRefusal::Changed));
                         }
-                        activity::item(
+                        activity::item_checked(
                             &tx,
                             owner_id,
                             row.item_id,
@@ -5019,7 +5062,7 @@ impl Database {
                             -i64::from(*take),
                             item_package,
                             "quantity",
-                        );
+                        )?;
                         let mut r = row.clone();
                         r.quantity -= take;
                         updated.push(r);
@@ -5036,7 +5079,7 @@ impl Database {
                         if n != 1 {
                             return Ok(Err(RemoveRefusal::Changed));
                         }
-                        activity::item(
+                        activity::item_checked(
                             &tx,
                             owner_id,
                             row.item_id,
@@ -5044,7 +5087,7 @@ impl Database {
                             -i64::from(row.quantity),
                             item_package,
                             "remove",
-                        );
+                        )?;
                         removed_ids.push(row.unique_id);
                     }
                     removed += take;
@@ -5075,6 +5118,376 @@ impl Database {
                     item_id: plan[0].0.item_id,
                     packed,
                 }))
+            })
+            .await
+    }
+
+    /// The trade swap (#914), all of it in one transaction: both players'
+    /// bags and currency rows are locked (lower character id first, so two
+    /// trades can't deadlock), the offers are checked against those rows
+    /// and planned by [`crate::trade_swap::plan_swap`] (everything out of
+    /// both bags first, then topped-up stacks, then new slots; both bags
+    /// packed), every write checks the row it changes, and both sides are
+    /// logged with reason "trade". `Ok(Err(Refused))` changed nothing.
+    /// `Ok(Err(CommitUnclear))`: the COMMIT itself failed, so whether it
+    /// happened is unknown. The caller must not retry; it re-reads both
+    /// bags.
+    pub async fn complete_trade(
+        &self,
+        a: (u32, Vec<crate::trade::Offer>),
+        b: (u32, Vec<crate::trade::Offer>),
+    ) -> Result<std::result::Result<TradeDone, TradeFailure>> {
+        use crate::trade_swap::{CatalogInfo, GilWrite, Place, SideState, Take, plan_swap};
+        let bag_slots = crate::gameplay::current()
+            .bag_slots
+            .min(crate::inventory::CAP_NORMAL);
+        self.conn
+            .call_db(move |c| {
+                let tx = c.transaction()?;
+                let mut states: Vec<SideState> = Vec::with_capacity(2);
+                let mut order = [a.clone(), b.clone()];
+                order.sort_by_key(|(owner, _)| *owner);
+                // Lock both players' bag and currency rows first, lower id
+                // first, before any plain read. At REPEATABLE READ the first
+                // plain SELECT fixes the snapshot: taken before the second
+                // player's lock, it would miss an equip (or a new unique
+                // item) that committed while this trade waited for it.
+                let mut locked: Vec<(Vec<InventoryItem>, Vec<InventoryItem>)> = Vec::with_capacity(2);
+                for (owner, _) in &order {
+                    let bag = read_package_rows(&tx, *owner, 0, true)?;
+                    let currency = read_package_rows(
+                        &tx,
+                        *owner,
+                        u32::from(crate::inventory::PKG_CURRENCY_CRYSTALS),
+                        true,
+                    )?;
+                    locked.push((bag, currency));
+                }
+                for ((owner, offers), (bag, currency)) in order.iter().zip(locked) {
+                    let owner = *owner;
+                    let mut equipped: HashMap<u64, Vec<u8>> = HashMap::new();
+                    {
+                        let mut stmt = tx.prepare(
+                            r"SELECT DISTINCT classId FROM characters_inventory_equipment
+                              WHERE characterId = :c AND itemId = :i ORDER BY classId",
+                        )?;
+                        for o in offers {
+                            let classes = stmt
+                                .query_map(
+                                    named_params! { ":c": owner, ":i": o.server_item_id as i64 },
+                                    |r| r.get::<_, i64>(0),
+                                )?
+                                .collect::<common::sql::Result<Vec<_>>>()?;
+                            if !classes.is_empty() {
+                                equipped.insert(
+                                    o.server_item_id,
+                                    classes.into_iter().map(|v| v as u8).collect(),
+                                );
+                            }
+                        }
+                    }
+                    let has_modifiers: HashSet<u64> = {
+                        let mut stmt = tx.prepare(
+                            r"SELECT sm.id FROM server_items_modifiers sm
+                              INNER JOIN characters_inventory ci ON ci.serverItemId = sm.id
+                              WHERE ci.characterId = :c AND ci.itemPackage = 0",
+                        )?;
+                        stmt.query_map(named_params! { ":c": owner }, |r| r.get::<_, i64>(0))?
+                            .collect::<common::sql::Result<Vec<_>>>()?
+                            .into_iter()
+                            .map(|v| v as u64)
+                            .collect()
+                    };
+                    let holds: HashSet<u32> = {
+                        let mut stmt = tx.prepare(
+                            r"SELECT DISTINCT si.itemId FROM characters_inventory ci
+                              INNER JOIN server_items si ON si.id = ci.serverItemId
+                              WHERE ci.characterId = :c",
+                        )?;
+                        stmt.query_map(named_params! { ":c": owner }, |r| r.get::<_, i64>(0))?
+                            .collect::<common::sql::Result<Vec<_>>>()?
+                            .into_iter()
+                            .map(|v| v as u32)
+                            .collect()
+                    };
+                    states.push(SideState {
+                        owner,
+                        bag,
+                        currency,
+                        offers: offers.clone(),
+                        equipped,
+                        has_modifiers,
+                        holds,
+                    });
+                }
+                // Back to the callers' order (a, b).
+                if states[0].owner != a.0 {
+                    states.swap(0, 1);
+                }
+                let mut info: HashMap<u32, CatalogInfo> = HashMap::new();
+                {
+                    let mut stmt = tx.prepare(
+                        r"SELECT GREATEST(maxStack, 1), isRare, isExclusive
+                          FROM gamedata_items WHERE catalogID = :i",
+                    )?;
+                    let ids: HashSet<u32> = states
+                        .iter()
+                        .flat_map(|s| s.offers.iter().map(|o| o.item_id))
+                        .chain([crate::trade::GIL_ITEM_ID])
+                        .collect();
+                    for id in ids {
+                        let row = stmt
+                            .query_row(named_params! { ":i": id }, |r| {
+                                Ok(CatalogInfo {
+                                    max_stack: r.get::<_, i64>(0)?,
+                                    unique: r.get::<_, i64>(1)? != 0,
+                                    exclusive: r.get::<_, i64>(2)? != 0,
+                                })
+                            })
+                            .optional()?;
+                        if let Some(row) = row {
+                            info.insert(id, row);
+                        }
+                    }
+                }
+                let plan = match plan_swap(&states[0], &states[1], &info, bag_slots) {
+                    Ok(p) => p,
+                    Err(why) => return Ok(Err(TradeFailure::Refused(why))),
+                };
+                let changed = || common::sql::Error::Other("trade: a row changed under the lock".into());
+                // Everything out of both bags.
+                for side in &plan.sides {
+                    let owner = side.owner;
+                    for t in &side.takes {
+                        let n = match t {
+                            Take::Whole { server_item_id } => tx.execute(
+                                "DELETE FROM characters_inventory \
+                                 WHERE characterId = :o AND itemPackage = 0 AND serverItemId = :id",
+                                named_params! { ":o": owner, ":id": *server_item_id as i64 },
+                            )?,
+                            Take::Part {
+                                server_item_id,
+                                quantity,
+                            } => tx.execute(
+                                "UPDATE server_items SET quantity = quantity - :t \
+                                 WHERE id = :id AND quantity > :t AND EXISTS \
+                                 (SELECT 1 FROM characters_inventory ci WHERE ci.serverItemId = :id \
+                                  AND ci.characterId = :o AND ci.itemPackage = 0)",
+                                named_params! {
+                                    ":t": *quantity,
+                                    ":id": *server_item_id as i64,
+                                    ":o": owner,
+                                },
+                            )?,
+                        };
+                        if n != 1 {
+                            return Err(changed());
+                        }
+                    }
+                    let mut stmt = tx.prepare(
+                        "UPDATE characters_inventory SET slot = :slot \
+                         WHERE serverItemId = :id AND characterId = :o AND itemPackage = 0",
+                    )?;
+                    for r in &side.packed.moved {
+                        stmt.execute(named_params! {
+                            ":slot": r.slot,
+                            ":id": r.unique_id as i64,
+                            ":o": owner,
+                        })?;
+                    }
+                    for (item_id, sid, q) in &side.gave {
+                        activity::item_checked(&tx, owner, *item_id, *sid, -i64::from(*q), 0, "trade")?;
+                    }
+                }
+                // Then into each receiver's bag.
+                for side in &plan.sides {
+                    let owner = side.owner;
+                    for p in &side.places {
+                        match p {
+                            Place::TopUp {
+                                server_item_id,
+                                add,
+                            } => {
+                                let n = tx.execute(
+                                    "UPDATE server_items SET quantity = quantity + :a \
+                                     WHERE id = :id AND EXISTS \
+                                     (SELECT 1 FROM characters_inventory ci WHERE ci.serverItemId = :id \
+                                      AND ci.characterId = :o AND ci.itemPackage = 0)",
+                                    named_params! {
+                                        ":a": *add,
+                                        ":id": *server_item_id as i64,
+                                        ":o": owner,
+                                    },
+                                )?;
+                                if n != 1 {
+                                    return Err(changed());
+                                }
+                            }
+                            Place::MoveRow {
+                                server_item_id,
+                                slot,
+                                quantity,
+                            } => {
+                                tx.execute(
+                                    "UPDATE server_items SET quantity = :q WHERE id = :id",
+                                    named_params! { ":q": *quantity, ":id": *server_item_id as i64 },
+                                )?;
+                                tx.execute(
+                                    "DELETE FROM server_items_dealing WHERE id = :id",
+                                    named_params! { ":id": *server_item_id as i64 },
+                                )?;
+                                tx.execute(
+                                    "INSERT INTO characters_inventory \
+                                     (characterId, serverItemId, itemPackage, slot) \
+                                     VALUES (:o, :id, 0, :slot)",
+                                    named_params! {
+                                        ":o": owner,
+                                        ":id": *server_item_id as i64,
+                                        ":slot": *slot,
+                                    },
+                                )?;
+                            }
+                            Place::DeleteRow { server_item_id } => {
+                                for t in ["server_items", "server_items_modifiers", "server_items_dealing"] {
+                                    tx.execute(
+                                        &format!("DELETE FROM {t} WHERE id = :id"),
+                                        named_params! { ":id": *server_item_id as i64 },
+                                    )?;
+                                }
+                            }
+                            Place::NewRow {
+                                item_id,
+                                quality,
+                                quantity,
+                                slot,
+                            } => {
+                                tx.execute(
+                                    "INSERT INTO server_items (itemId, quantity, quality) \
+                                     VALUES (:i, :q, :ql)",
+                                    named_params! {
+                                        ":i": *item_id,
+                                        ":q": *quantity,
+                                        ":ql": *quality,
+                                    },
+                                )?;
+                                let sid = tx.last_insert_rowid();
+                                tx.execute(
+                                    "INSERT INTO characters_inventory \
+                                     (characterId, serverItemId, itemPackage, slot) \
+                                     VALUES (:o, :id, 0, :slot)",
+                                    named_params! { ":o": owner, ":id": sid, ":slot": *slot },
+                                )?;
+                            }
+                        }
+                    }
+                    for (item_id, sid, q) in &side.got {
+                        activity::item_checked(&tx, owner, *item_id, *sid, i64::from(*q), 0, "trade")?;
+                    }
+                }
+                // Gil.
+                let gil_cap = info
+                    .get(&crate::trade::GIL_ITEM_ID)
+                    .map(|c| c.max_stack)
+                    .unwrap_or(999_999_999);
+                for (i, side) in plan.sides.iter().enumerate() {
+                    let owner = side.owner;
+                    let held: i64 = states[i]
+                        .currency
+                        .iter()
+                        .filter(|r| r.item_id == crate::trade::GIL_ITEM_ID)
+                        .map(|r| i64::from(r.quantity))
+                        .sum();
+                    for g in &side.gil {
+                        let delta = match g {
+                            GilWrite::Row {
+                                server_item_id,
+                                delta,
+                            } => {
+                                let n = tx.execute(
+                                    "UPDATE server_items SET quantity = quantity + :d \
+                                     WHERE id = :id AND quantity + :d >= 0 AND quantity + :d <= :cap \
+                                     AND EXISTS (SELECT 1 FROM characters_inventory ci \
+                                     WHERE ci.serverItemId = :id AND ci.characterId = :o \
+                                     AND ci.itemPackage = :pkg)",
+                                    named_params! {
+                                        ":d": *delta,
+                                        ":id": *server_item_id as i64,
+                                        ":cap": gil_cap,
+                                        ":o": owner,
+                                        ":pkg": crate::inventory::PKG_CURRENCY_CRYSTALS,
+                                    },
+                                )?;
+                                if n != 1 {
+                                    return Err(changed());
+                                }
+                                *delta
+                            }
+                            GilWrite::NewRow { amount, slot } => {
+                                tx.execute(
+                                    "INSERT INTO server_items (itemId, quantity, quality) \
+                                     VALUES (:i, :q, 1)",
+                                    named_params! {
+                                        ":i": crate::trade::GIL_ITEM_ID,
+                                        ":q": *amount,
+                                    },
+                                )?;
+                                let sid = tx.last_insert_rowid();
+                                tx.execute(
+                                    "INSERT INTO characters_inventory \
+                                     (characterId, serverItemId, itemPackage, slot) \
+                                     VALUES (:o, :id, :pkg, :slot)",
+                                    named_params! {
+                                        ":o": owner,
+                                        ":id": sid,
+                                        ":pkg": crate::inventory::PKG_CURRENCY_CRYSTALS,
+                                        ":slot": *slot,
+                                    },
+                                )?;
+                                *amount
+                            }
+                        };
+                        activity::gil_checked(&tx, owner, delta, held + delta, "trade")?;
+                    }
+                }
+                #[cfg(test)]
+                if TRADE_FAIL_BEFORE_COMMIT.load(std::sync::atomic::Ordering::SeqCst) == a.0 {
+                    return Err(common::sql::Error::Other("forced failure before commit".into()));
+                }
+                if let Err(e) = tx.commit() {
+                    return Ok(Err(TradeFailure::CommitUnclear(e.to_string())));
+                }
+                #[cfg(test)]
+                if TRADE_REPORT_COMMIT_UNCLEAR.load(std::sync::atomic::Ordering::SeqCst) == a.0 {
+                    return Ok(Err(TradeFailure::CommitUnclear("test: reply lost".into())));
+                }
+                // Committed: from here nothing may turn this into an error,
+                // or the caller would report a done swap as rolled back. A
+                // bag that can't be re-read is left out (logged); the caller
+                // reads it again or skips sending it.
+                let mut bags = Vec::with_capacity(2);
+                for (i, side) in plan.sides.iter().enumerate() {
+                    let read = |pkg: u32| {
+                        #[cfg(test)]
+                        if TRADE_FAIL_REREAD.load(std::sync::atomic::Ordering::SeqCst) == side.owner {
+                            return Err(common::sql::Error::Other("test: re-read failed".into()));
+                        }
+                        read_package_rows(c, side.owner, pkg, false)
+                    };
+                    match (read(0), read(u32::from(crate::inventory::PKG_CURRENCY_CRYSTALS))) {
+                        (Ok(bag), Ok(currency)) => bags.push(TradeBag {
+                            owner: side.owner,
+                            bag,
+                            currency,
+                            old_bag_len: states[i].bag.len(),
+                        }),
+                        (Err(e), _) | (_, Err(e)) => tracing::error!(
+                            owner = side.owner,
+                            error = %e,
+                            "trade: committed, but the bag couldn't be re-read"
+                        ),
+                    }
+                }
+                Ok(Ok(TradeDone { plan, bags }))
             })
             .await
     }
@@ -6018,6 +6431,21 @@ impl Database {
 
     /// The classes of the character that have this item (by server item
     /// id) in a gear slot, lowest class id first; empty when none do.
+    /// Whether a `server_items_modifiers` row exists for the item (its
+    /// condition, materia and the like live there).
+    pub async fn item_has_modifiers(&self, server_item_id: u64) -> Result<bool> {
+        self.conn
+            .call_db(move |c| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM server_items_modifiers WHERE id = :id",
+                    named_params! { ":id": server_item_id as i64 },
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n > 0)
+            })
+            .await
+    }
+
     pub async fn classes_equipping_item(
         &self,
         character_id: u32,
@@ -8169,6 +8597,7 @@ mod equip_from_package_tests {
         );
 
         // Equip a weapon into main-hand under class 3.
+        db.put_in_bag_for_test(42, 1001).await;
         db.equip_item(42, 3, crate::actor::player::SLOT_MAINHAND, 1001, false)
             .await
             .expect("equip");
@@ -8189,6 +8618,7 @@ mod equip_from_package_tests {
 
         // Undergarments are written under class 0; the occupancy check
         // includes class 0 regardless of the queried class.
+        db.put_in_bag_for_test(42, 2002).await;
         db.equip_item(42, 3, crate::actor::player::SLOT_UNDERSHIRT, 2002, true)
             .await
             .expect("equip undergarment");
@@ -9433,6 +9863,47 @@ pub enum RemoveRefusal {
     Changed,
 }
 
+/// Why [`Database::complete_trade`] didn't swap.
+#[derive(Debug, Clone)]
+pub enum TradeFailure {
+    /// Nothing changed; every reason found.
+    Refused(Vec<crate::trade_swap::SwapRefusal>),
+    /// The COMMIT failed: whether the swap happened is unknown.
+    CommitUnclear(String),
+}
+
+/// One player's packages after a swap.
+#[derive(Debug, Clone)]
+pub struct TradeBag {
+    pub owner: u32,
+    pub bag: Vec<InventoryItem>,
+    pub currency: Vec<InventoryItem>,
+    /// Rows the bag had before (for clearing the slots past the new end).
+    pub old_bag_len: usize,
+}
+
+/// What [`Database::complete_trade`] did.
+#[derive(Debug, Clone)]
+pub struct TradeDone {
+    pub plan: crate::trade_swap::SwapPlan,
+    /// Both bags as committed; a bag that couldn't be re-read is missing.
+    pub bags: Vec<TradeBag>,
+}
+
+/// Test hooks for `complete_trade`, keyed by the first player's id (0 =
+/// off): fail after the writes, before the commit; or commit and then
+/// report the commit as unclear (a lost reply).
+#[cfg(test)]
+pub(crate) static TRADE_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+/// Test hook: after the commit, fail re-reading this player's bag.
+#[cfg(test)]
+pub(crate) static TRADE_FAIL_REREAD: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+#[cfg(test)]
+pub(crate) static TRADE_REPORT_COMMIT_UNCLEAR: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
 /// What [`Database::remove_items`] did.
 #[derive(Debug)]
 pub struct RemoveDone {
@@ -9446,3 +9917,674 @@ pub struct RemoveDone {
 #[cfg(test)]
 pub(crate) static REMOVE_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(test)]
+mod complete_trade_tests {
+    use super::*;
+    use crate::trade::{GIL_ITEM_ID, Offer};
+    use crate::trade_swap::SwapRefusal;
+    use common::db::ConnCallExt;
+
+    const A: u32 = 947_001;
+    const B: u32 = 947_002;
+    const C: u32 = 947_003;
+    /// Only the re-read test uses D: the test hooks are global.
+    const D: u32 = 947_004;
+    /// Stacks to 10.
+    const ORE: u32 = 90_947_001;
+    /// Gear: stacks to 1.
+    const HELM: u32 = 90_947_002;
+    /// Unique.
+    const RING: u32 = 90_947_003;
+    /// Untradable.
+    const BADGE: u32 = 90_947_004;
+
+    async fn open() -> Database {
+        open_url().await.0
+    }
+
+    /// The database and its URL, for a second connection to it.
+    async fn open_url() -> (Database, String) {
+        let url = common::test_db::fresh_blocking();
+        let db = Database::open(&url).await.expect("open db");
+        exec(
+            &db,
+            format!(
+                "INSERT INTO gamedata_items (catalogID, maxStack, isRare, isExclusive) VALUES \
+                 ({ORE}, 10, 0, 0), ({HELM}, 1, 0, 0), ({RING}, 1, 1, 0), ({BADGE}, 1, 0, 1)"
+            ),
+        )
+        .await;
+        (db, url)
+    }
+
+    async fn exec(db: &Database, q: String) {
+        db.conn_for_test()
+            .call_db(move |c| {
+                c.execute(&q, named_params! {})?;
+                Ok(())
+            })
+            .await
+            .expect("sql");
+    }
+
+    async fn give_gil(db: &Database, owner: u32, amount: i64) {
+        exec(
+            db,
+            format!("INSERT INTO server_items (itemId, quantity, quality) VALUES ({GIL_ITEM_ID}, {amount}, 1)"),
+        )
+        .await;
+        exec(
+            db,
+            format!(
+                "INSERT INTO characters_inventory (characterId, serverItemId, itemPackage, slot) \
+                 VALUES ({owner}, LAST_INSERT_ID(), 99, 0)"
+            ),
+        )
+        .await;
+    }
+
+    async fn bag(db: &Database, owner: u32) -> Vec<InventoryItem> {
+        db.get_item_package(owner, 0).await.expect("bag")
+    }
+
+    async fn gil(db: &Database, owner: u32) -> i64 {
+        db.get_item_package(owner, 99)
+            .await
+            .expect("currency")
+            .iter()
+            .filter(|r| r.item_id == GIL_ITEM_ID)
+            .map(|r| i64::from(r.quantity))
+            .sum()
+    }
+
+    fn offer(r: &InventoryItem, quantity: i32) -> Offer {
+        Offer {
+            server_item_id: r.unique_id,
+            item_id: r.item_id,
+            quality: r.quality,
+            quantity,
+            item_package: r.item_package,
+            slot: r.slot,
+        }
+    }
+
+    async fn gil_offer(db: &Database, owner: u32, amount: i32) -> Offer {
+        let row = db
+            .get_item_package(owner, 99)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.item_id == GIL_ITEM_ID)
+            .expect("gil row");
+        offer(&row, amount)
+    }
+
+    /// Per catalog id, everything `owners` hold in their bags, plus gil.
+    async fn totals(db: &Database, owners: &[u32]) -> (HashMap<u32, i64>, i64) {
+        let mut t: HashMap<u32, i64> = HashMap::new();
+        let mut g = 0;
+        for &o in owners {
+            for r in bag(db, o).await {
+                *t.entry(r.item_id).or_default() += i64::from(r.quantity);
+            }
+            g += gil(db, o).await;
+        }
+        (t, g)
+    }
+
+    /// Slots run 0..n with no hole.
+    fn packed(rows: &[InventoryItem]) -> bool {
+        let mut s: Vec<u16> = rows.iter().map(|r| r.slot).collect();
+        s.sort_unstable();
+        s.iter().enumerate().all(|(i, v)| *v == i as u16)
+    }
+
+    async fn trade_log_rows(db: &Database, owner: u32) -> i64 {
+        db.conn_for_test()
+            .call_db(move |c| {
+                c.query_row(
+                    "SELECT COUNT(*) FROM log_items WHERE characterId = :c AND reason = 'trade'",
+                    named_params! { ":c": owner },
+                    |r| r.get::<_, i64>(0),
+                )
+            })
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn items_and_gil_change_hands_and_both_bags_pack() {
+        let db = open().await;
+        db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+        db.add_harvest_item(A, ORE, 7, 1).await.unwrap();
+        db.add_harvest_item(B, ORE, 6, 1).await.unwrap();
+        give_gil(&db, A, 500).await;
+        let before = totals(&db, &[A, B]).await;
+        let a = bag(&db, A).await;
+        let b = bag(&db, B).await;
+        let done = db
+            .complete_trade(
+                (A, vec![offer(&a[0], 1), gil_offer(&db, A, 200).await]),
+                (B, vec![offer(&b[0], 4)]),
+            )
+            .await
+            .unwrap()
+            .expect("swap");
+        assert_eq!(totals(&db, &[A, B]).await, before);
+        let a = bag(&db, A).await;
+        let b = bag(&db, B).await;
+        // A: helm gone, ore 7 + 4 = 10 then 1 over... ore stacks to 10: 7+3
+        // fills A's stack, 1 more makes a new row.
+        let ore_a: Vec<i32> = a
+            .iter()
+            .filter(|r| r.item_id == ORE)
+            .map(|r| r.quantity)
+            .collect();
+        assert_eq!(ore_a, vec![10, 1]);
+        assert!(packed(&a) && packed(&b));
+        assert_eq!(b.iter().filter(|r| r.item_id == HELM).count(), 1);
+        assert_eq!(b.iter().find(|r| r.item_id == ORE).unwrap().quantity, 2);
+        assert_eq!((gil(&db, A).await, gil(&db, B).await), (300, 200));
+        assert_eq!(done.bags.len(), 2);
+        // Both sides logged: A gave helm + got ore (2) and paid gil (log_gil);
+        // B gave ore and got helm.
+        assert_eq!(trade_log_rows(&db, A).await, 2);
+        assert_eq!(trade_log_rows(&db, B).await, 2);
+    }
+
+    /// Two trades over the same row at once (A offers it to B and to C),
+    /// on two connections so the transactions really overlap: exactly one
+    /// gets it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_swaps_over_the_same_row_only_one_wins() {
+        let (db, url) = open_url().await;
+        let db2 = Database::open(&url).await.expect("second connection");
+        db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+        let helm = bag(&db, A).await[0].clone();
+        let mut both_tried = 0;
+        for _ in 0..20 {
+            let (r1, r2) = tokio::join!(
+                db.complete_trade((A, vec![offer(&helm, 1)]), (B, vec![])),
+                db2.complete_trade((A, vec![offer(&helm, 1)]), (C, vec![])),
+            );
+            // A lock wait that the database ends as a deadlock is an error
+            // with nothing written: it counts as not winning.
+            let wins = [r1, r2]
+                .into_iter()
+                .filter_map(|r| r.ok())
+                .filter(|r| r.is_ok())
+                .count();
+            assert_eq!(wins, 1);
+            both_tried += 1;
+            let held = bag(&db, B).await.len() + bag(&db, C).await.len();
+            assert_eq!(held, 1, "one helm, one owner");
+            // Put it back with A for the next round.
+            let owner = if bag(&db, B).await.is_empty() { C } else { B };
+            let h = bag(&db, owner).await[0].clone();
+            db.complete_trade((owner, vec![offer(&h, 1)]), (A, vec![]))
+                .await
+                .unwrap()
+                .expect("back");
+        }
+        assert_eq!(both_tried, 20);
+    }
+
+    /// The offered item sold, used, discarded or equipped after it was
+    /// offered: the swap refuses and nothing changes.
+    #[tokio::test]
+    async fn an_item_that_changed_after_the_offer_refuses() {
+        let db = open().await;
+        db.add_harvest_item(A, ORE, 5, 1).await.unwrap();
+        db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+        let a = bag(&db, A).await;
+        let ore = offer(&a[0], 5);
+        let helm = offer(&a[1], 1);
+        // Used/sold part of the stack: fewer than offered.
+        db.remove_items(
+            A,
+            0,
+            RemoveTarget::Catalog {
+                catalog_id: ORE,
+                quantity: 1,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let before = totals(&db, &[A, B]).await;
+        let r = db
+            .complete_trade((A, vec![ore.clone()]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(matches!(r, Err(TradeFailure::Refused(ref v))
+            if v == &vec![SwapRefusal::OfferGone { giver: A, server_item_id: ore.server_item_id }]));
+        // Equipped after the offer.
+        exec(
+            &db,
+            format!(
+                "INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId) \
+                 VALUES ({A}, 8, 0, {})",
+                helm.server_item_id
+            ),
+        )
+        .await;
+        let r = db
+            .complete_trade((A, vec![helm.clone()]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(matches!(r, Err(TradeFailure::Refused(ref v))
+            if matches!(v[0], SwapRefusal::Equipped { giver: A, .. })));
+        // Discarded: the row is gone.
+        exec(
+            &db,
+            format!("DELETE FROM characters_inventory_equipment WHERE characterId = {A}"),
+        )
+        .await;
+        db.remove_items(
+            A,
+            0,
+            RemoveTarget::Row {
+                server_item_id: helm.server_item_id,
+                quantity: 1,
+                allow_equipped: false,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let r = db
+            .complete_trade((A, vec![helm]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(matches!(r, Err(TradeFailure::Refused(_))));
+        let (mut t, g) = before;
+        *t.get_mut(&HELM).unwrap() -= 1;
+        t.retain(|_, v| *v != 0);
+        assert_eq!(totals(&db, &[A, B]).await, (t, g));
+        assert!(bag(&db, B).await.is_empty());
+    }
+
+    /// equip_item writes the equipment link only while the row is still
+    /// in the character's bag: a helm traded away first stays unequipped.
+    #[tokio::test]
+    async fn equip_after_the_row_left_writes_nothing() {
+        let db = open().await;
+        db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+        let helm = bag(&db, A).await[0].clone();
+        db.complete_trade((A, vec![offer(&helm, 1)]), (B, vec![]))
+            .await
+            .unwrap()
+            .expect("traded");
+        assert!(db.equip_item(A, 8, 8, helm.unique_id, false).await.is_err());
+        assert!(
+            db.classes_equipping_item(A, helm.unique_id)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        // The new owner can equip it.
+        db.equip_item(B, 8, 8, helm.unique_id, false).await.unwrap();
+        assert_eq!(
+            db.classes_equipping_item(B, helm.unique_id).await.unwrap(),
+            vec![8]
+        );
+    }
+
+    /// Equip and trade racing on two connections: either the helm is
+    /// equipped and stays (the swap refuses), or it moved and nothing of
+    /// A's points at it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn equip_and_trade_racing_never_leave_a_dangling_link() {
+        let (db, url) = open_url().await;
+        let db2 = Database::open(&url).await.expect("second connection");
+        for _ in 0..15 {
+            db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+            let helm = bag(&db, A)
+                .await
+                .into_iter()
+                .find(|r| r.item_id == HELM)
+                .unwrap();
+            let (traded, equipped) = tokio::join!(
+                db.complete_trade((A, vec![offer(&helm, 1)]), (B, vec![])),
+                db2.equip_item(A, 8, 8, helm.unique_id, false),
+            );
+            let traded = matches!(traded, Ok(Ok(_)));
+            let a_links = db.classes_equipping_item(A, helm.unique_id).await.unwrap();
+            let a_holds = bag(&db, A)
+                .await
+                .iter()
+                .any(|r| r.unique_id == helm.unique_id);
+            if traded {
+                assert!(!a_holds);
+                assert!(a_links.is_empty(), "A's gear points at a helm B now holds");
+                assert!(equipped.is_err());
+            } else {
+                assert!(a_holds);
+            }
+            // Clean up for the next round.
+            exec(
+                &db,
+                format!("DELETE FROM characters_inventory_equipment WHERE characterId = {A}"),
+            )
+            .await;
+            exec(
+                &db,
+                format!(
+                    "DELETE FROM characters_inventory WHERE serverItemId = {}",
+                    helm.unique_id
+                ),
+            )
+            .await;
+        }
+    }
+
+    /// The player locked second (B, the higher id) equips the offered item
+    /// while the trade waits for B's lock. The trade must see the equip
+    /// once it gets the lock: every plain read comes after both locks.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_equip_committed_while_waiting_on_the_second_lock_refuses() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (db, url) = open_url().await;
+        let db2 = Database::open(&url).await.expect("second connection");
+        db.add_harvest_item(A, ORE, 3, 1).await.unwrap();
+        db.add_harvest_item(B, HELM, 1, 1).await.unwrap();
+        let helm = bag(&db, B)
+            .await
+            .into_iter()
+            .find(|r| r.item_id == HELM)
+            .unwrap();
+        let ore = bag(&db, A)
+            .await
+            .into_iter()
+            .find(|r| r.item_id == ORE)
+            .unwrap();
+        let held = std::sync::Arc::new(AtomicBool::new(false));
+        let held2 = held.clone();
+        let sid = helm.unique_id as i64;
+        // Connection 2: an equip of B's helm, held open for a second.
+        let equip = tokio::spawn(async move {
+            db2.conn_for_test()
+                .call_db(move |c| {
+                    let tx = c.transaction()?;
+                    tx.query_row(
+                        "SELECT 1 FROM characters_inventory WHERE characterId = :c \
+                         AND serverItemId = :s AND itemPackage = 0 FOR UPDATE",
+                        named_params! { ":c": B, ":s": sid },
+                        |r| r.get::<_, i64>(0),
+                    )?;
+                    tx.execute(
+                        "INSERT INTO characters_inventory_equipment \
+                         (characterId, classId, equipSlot, itemId) VALUES (:c, 3, 8, :s)",
+                        named_params! { ":c": B, ":s": sid },
+                    )?;
+                    held2.store(true, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    tx.commit()?;
+                    Ok(())
+                })
+                .await
+        });
+        while !held.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // A (locked first) gives ore, B gives the helm being equipped.
+        let r = db
+            .complete_trade((A, vec![offer(&ore, 1)]), (B, vec![offer(&helm, 1)]))
+            .await
+            .unwrap();
+        equip.await.unwrap().unwrap();
+        assert!(
+            matches!(r, Err(TradeFailure::Refused(ref v)) if v.iter().any(|w| matches!(w, SwapRefusal::Equipped { .. }))),
+            "the trade took gear equipped while it waited: {r:?}"
+        );
+        assert!(
+            bag(&db, B)
+                .await
+                .iter()
+                .any(|r| r.unique_id == helm.unique_id)
+        );
+        assert_eq!(
+            bag(&db, A)
+                .await
+                .iter()
+                .find(|r| r.item_id == ORE)
+                .unwrap()
+                .quantity,
+            3
+        );
+    }
+
+    /// A re-read that fails after the commit doesn't turn the done swap
+    /// into an error: it comes back done, without that bag.
+    #[tokio::test]
+    async fn a_failed_reread_after_commit_is_still_done() {
+        let db = open().await;
+        db.add_harvest_item(D, ORE, 4, 1).await.unwrap();
+        let ore = bag(&db, D).await.into_iter().next().unwrap();
+        TRADE_FAIL_REREAD.store(D, std::sync::atomic::Ordering::SeqCst);
+        let r = db
+            .complete_trade((D, vec![offer(&ore, 4)]), (B, vec![]))
+            .await;
+        TRADE_FAIL_REREAD.store(0, std::sync::atomic::Ordering::SeqCst);
+        let done = match r {
+            Ok(Ok(done)) => done,
+            other => panic!("a committed swap must come back done: {other:?}"),
+        };
+        assert!(
+            done.bags.iter().all(|x| x.owner != D),
+            "D's bag couldn't be read"
+        );
+        assert!(done.bags.iter().any(|x| x.owner == B));
+        assert!(bag(&db, D).await.is_empty());
+        assert_eq!(bag(&db, B).await[0].quantity, 4);
+    }
+
+    #[tokio::test]
+    async fn untradable_unique_and_split_modifiers_refuse() {
+        let db = open().await;
+        db.add_harvest_item(A, BADGE, 1, 1).await.unwrap();
+        db.add_harvest_item(A, RING, 1, 1).await.unwrap();
+        db.add_harvest_item(B, RING, 1, 1).await.unwrap();
+        db.add_harvest_item(A, ORE, 6, 1).await.unwrap();
+        let a = bag(&db, A).await;
+        let ore = a.iter().find(|r| r.item_id == ORE).unwrap();
+        exec(
+            &db,
+            format!(
+                "INSERT INTO server_items_modifiers (id, durability) VALUES ({}, 1234)",
+                ore.unique_id
+            ),
+        )
+        .await;
+        let r = db
+            .complete_trade((A, vec![offer(&a[0], 1)]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(r, Err(TradeFailure::Refused(ref v)) if matches!(v[0], SwapRefusal::Untradable { .. }))
+        );
+        let r = db
+            .complete_trade((A, vec![offer(&a[1], 1)]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(r, Err(TradeFailure::Refused(ref v)) if matches!(v[0], SwapRefusal::Unique { receiver: B, .. }))
+        );
+        let r = db
+            .complete_trade((A, vec![offer(ore, 2)]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(r, Err(TradeFailure::Refused(ref v)) if matches!(v[0], SwapRefusal::SplitWithModifiers { .. }))
+        );
+        // The whole stack moves with its modifiers row.
+        db.complete_trade((A, vec![offer(ore, 6)]), (B, vec![]))
+            .await
+            .unwrap()
+            .expect("whole stack");
+        let got = bag(&db, B)
+            .await
+            .into_iter()
+            .find(|r| r.item_id == ORE)
+            .unwrap();
+        assert_eq!(
+            (got.unique_id, got.quantity, got.tag.durability),
+            (ore.unique_id, 6, 1234)
+        );
+    }
+
+    #[tokio::test]
+    async fn two_full_bags_swap_one_for_one() {
+        let db = open().await;
+        let slots = crate::gameplay::current().bag_slots;
+        for owner in [A, B] {
+            db.add_harvest_item(owner, ORE, 10 * i32::from(slots), 1)
+                .await
+                .unwrap();
+        }
+        // Make A's first stack gear-like: swap a whole full ore stack each way.
+        let a = bag(&db, A).await;
+        let b = bag(&db, B).await;
+        assert_eq!(a.len(), usize::from(slots));
+        db.complete_trade((A, vec![offer(&a[3], 10)]), (B, vec![offer(&b[9], 10)]))
+            .await
+            .unwrap()
+            .expect("one for one");
+        // One-sided into a full bag: refused, B's room named.
+        let a = bag(&db, A).await;
+        let r = db
+            .complete_trade((A, vec![offer(&a[0], 10)]), (B, vec![]))
+            .await
+            .unwrap();
+        assert!(
+            matches!(r, Err(TradeFailure::Refused(ref v)) if v == &vec![SwapRefusal::BagFull { receiver: B }])
+        );
+        assert!(packed(&bag(&db, A).await) && packed(&bag(&db, B).await));
+    }
+
+    #[tokio::test]
+    async fn a_failure_before_commit_changes_nothing() {
+        const D: u32 = 947_004;
+        let db = open().await;
+        db.add_harvest_item(D, HELM, 1, 1).await.unwrap();
+        db.add_harvest_item(B, ORE, 4, 1).await.unwrap();
+        let before = (bag(&db, D).await.len(), bag(&db, B).await.len());
+        let d = bag(&db, D).await;
+        let b = bag(&db, B).await;
+        TRADE_FAIL_BEFORE_COMMIT.store(D, std::sync::atomic::Ordering::SeqCst);
+        let r = db
+            .complete_trade((D, vec![offer(&d[0], 1)]), (B, vec![offer(&b[0], 2)]))
+            .await;
+        TRADE_FAIL_BEFORE_COMMIT.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(r.is_err());
+        assert_eq!((bag(&db, D).await.len(), bag(&db, B).await.len()), before);
+        assert_eq!(bag(&db, B).await[0].quantity, 4);
+        assert_eq!(trade_log_rows(&db, D).await, 0);
+    }
+
+    /// A commit whose reply is lost: the caller is told it's unclear; the
+    /// swap happened exactly once (no retry anywhere).
+    #[tokio::test]
+    async fn an_unclear_commit_is_reported_not_retried() {
+        const E: u32 = 947_005;
+        let db = open().await;
+        db.add_harvest_item(E, HELM, 1, 1).await.unwrap();
+        let e = bag(&db, E).await;
+        TRADE_REPORT_COMMIT_UNCLEAR.store(E, std::sync::atomic::Ordering::SeqCst);
+        let r = db
+            .complete_trade((E, vec![offer(&e[0], 1)]), (B, vec![]))
+            .await
+            .unwrap();
+        TRADE_REPORT_COMMIT_UNCLEAR.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(r, Err(TradeFailure::CommitUnclear(_))));
+        assert!(bag(&db, E).await.is_empty());
+        assert_eq!(bag(&db, B).await.len(), 1);
+    }
+
+    /// Random trades between three players with removals mixed in: every
+    /// catalog id's total and the gil sum only change by what was removed.
+    #[tokio::test]
+    async fn soak_random_trades_keep_totals() {
+        use rand::{Rng, SeedableRng};
+        let db = open().await;
+        let players = [A, B, C];
+        for &p in &players {
+            db.add_harvest_item(p, ORE, 35, 1).await.unwrap();
+            db.add_harvest_item(p, HELM, 3, 1).await.unwrap();
+            give_gil(&db, p, 10_000).await;
+        }
+        let rounds: usize = std::env::var("TRADE_SOAK_ROUNDS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(914);
+        let (mut want, mut want_gil) = totals(&db, &players).await;
+        let (mut ok, mut refused) = (0, 0);
+        for _ in 0..rounds {
+            let i = rng.random_range(0..3);
+            let j = (i + rng.random_range(1..3)) % 3;
+            let (p, q) = (players[i], players[j]);
+            let pick = async |who: u32, rng: &mut rand::rngs::StdRng| {
+                let rows = bag(&db, who).await;
+                let mut offers = Vec::new();
+                for _ in 0..rng.random_range(0..3) {
+                    if rows.is_empty() {
+                        break;
+                    }
+                    let r = &rows[rng.random_range(0..rows.len())];
+                    if offers
+                        .iter()
+                        .any(|o: &Offer| o.server_item_id == r.unique_id)
+                    {
+                        continue;
+                    }
+                    offers.push(offer(r, rng.random_range(1..=r.quantity)));
+                }
+                if rng.random_bool(0.3) {
+                    let held = gil(&db, who).await as i32;
+                    if held > 0 {
+                        offers.push(gil_offer(&db, who, rng.random_range(1..=held)).await);
+                    }
+                }
+                offers
+            };
+            let po = pick(p, &mut rng).await;
+            let qo = pick(q, &mut rng).await;
+            // Sometimes something leaves p's bag between the offer and the
+            // swap (sold, used, discarded).
+            if rng.random_bool(0.2) && !po.is_empty() {
+                let o = &po[0];
+                if o.item_id != GIL_ITEM_ID
+                    && let Ok(Ok(d)) = db
+                        .remove_items(
+                            p,
+                            0,
+                            RemoveTarget::Row {
+                                server_item_id: o.server_item_id,
+                                quantity: 1,
+                                allow_equipped: false,
+                            },
+                        )
+                        .await
+                {
+                    *want.get_mut(&o.item_id).unwrap() -= i64::from(d.removed);
+                }
+            }
+            match db.complete_trade((p, po), (q, qo)).await.unwrap() {
+                Ok(_) => ok += 1,
+                Err(TradeFailure::Refused(_)) => refused += 1,
+                Err(TradeFailure::CommitUnclear(e)) => panic!("unclear commit: {e}"),
+            }
+            want.retain(|_, v| *v != 0);
+            let (have, have_gil) = totals(&db, &players).await;
+            assert_eq!((&have, have_gil), (&want, want_gil));
+            for &pl in &players {
+                assert!(packed(&bag(&db, pl).await), "bag of {pl} has a hole");
+            }
+            want = have;
+            want_gil = have_gil;
+        }
+        assert!(ok > rounds / 4, "ok {ok} refused {refused}");
+    }
+}

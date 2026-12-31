@@ -912,6 +912,11 @@ impl PlayerSnapshot {
 #[derive(Default)]
 pub struct FreshBags(pub std::collections::HashMap<u32, BagView>);
 
+/// Each trading player's view of their trade as the resume read it
+/// (#914); `player:GetTradeView()` answers from it.
+#[derive(Default)]
+pub struct TradeViews(pub std::collections::HashMap<u32, crate::trade::TradeView>);
+
 /// `(item totals, one [`SlotItem`] per occupied slot)`.
 pub type BagView = (Vec<(u32, i32)>, Vec<SlotItem>);
 
@@ -2301,6 +2306,87 @@ impl UserData for LuaPlayer {
         // right before `QuitGame` / `Logout`; the processor snaps the
         // character's transform to the bed coord of whichever inn
         // room they're in (1/2/3). No-ops outside an inn zone.
+        // Trading (#914). The window's view of the trade, as the resume
+        // read it; nil when not trading.
+        methods.add_method("GetTradeView", |lua, this, _: ()| {
+            let Some(v) = lua
+                .app_data_ref::<TradeViews>()
+                .and_then(|t| t.0.get(&this.snapshot.actor_id).cloned())
+            else {
+                return Ok(mlua::Value::Nil);
+            };
+            let t = lua.create_table()?;
+            t.set("open", v.open)?;
+            t.set("revision", v.revision)?;
+            t.set("partner", v.partner)?;
+            t.set("iAccepted", v.i_accepted)?;
+            t.set("partnerAccepted", v.partner_accepted)?;
+            Ok(mlua::Value::Table(t))
+        });
+        methods.add_method("TradePollSent", |_, this, revision: u64| {
+            push(
+                &this.queue,
+                LuaCommand::TradePollSent {
+                    player_id: this.snapshot.actor_id,
+                    revision,
+                },
+            );
+            Ok(())
+        });
+        methods.add_method(
+            "TradeOffer",
+            |_, this, (trade_slot, item, quantity): (i64, mlua::Value, i64)| {
+                // The window's item table: {actorId, itemPackage, slot} in
+                // server numbering. Anything else is passed on as missing.
+                let field = |k: &str| -> Option<i64> {
+                    match &item {
+                        mlua::Value::Table(t) => t.get::<Option<i64>>(k).ok().flatten(),
+                        _ => None,
+                    }
+                };
+                push(
+                    &this.queue,
+                    LuaCommand::TradeOffer {
+                        player_id: this.snapshot.actor_id,
+                        trade_slot: trade_slot.clamp(0, 255) as u8,
+                        owner_actor: field("actorId").and_then(|v| u32::try_from(v).ok()),
+                        item_package: field("itemPackage").and_then(|v| u16::try_from(v).ok()),
+                        item_slot: field("slot").and_then(|v| u16::try_from(v).ok()),
+                        quantity: quantity.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+                    },
+                );
+                Ok(())
+            },
+        );
+        methods.add_method("TradeClear", |_, this, trade_slot: Option<i64>| {
+            push(
+                &this.queue,
+                LuaCommand::TradeClear {
+                    player_id: this.snapshot.actor_id,
+                    trade_slot: trade_slot.map(|s| s.clamp(0, 255) as u8),
+                },
+            );
+            Ok(())
+        });
+        methods.add_method("TradeOk", |_, this, window_current: bool| {
+            push(
+                &this.queue,
+                LuaCommand::TradeOk {
+                    player_id: this.snapshot.actor_id,
+                    window_current,
+                },
+            );
+            Ok(())
+        });
+        methods.add_method("TradeReEdit", |_, this, _: ()| {
+            push(
+                &this.queue,
+                LuaCommand::TradeReEdit {
+                    player_id: this.snapshot.actor_id,
+                },
+            );
+            Ok(())
+        });
         methods.add_method("SetSleeping", |_, this, _: ()| {
             push(
                 &this.queue,
@@ -4952,12 +5038,47 @@ impl UserData for LuaWorldManager {
                 Ok(())
             },
         );
-        for stub in [
+        // Trading (#914).
+        methods.add_method(
             "CreateTradeGroup",
-            "AcceptTrade",
-            "CancelTrade",
-            "CompleteTrade",
-            "RefuseTrade",
+            |_, this, (player, target): (mlua::AnyUserData, mlua::Value)| {
+                let p = player.borrow::<LuaPlayer>()?;
+                if let Some(target) = party_target(&target) {
+                    push(
+                        &this.queue,
+                        LuaCommand::TradeInvite {
+                            player_id: p.snapshot.actor_id,
+                            target,
+                        },
+                    );
+                }
+                Ok(())
+            },
+        );
+        for (name, accept) in [("AcceptTrade", true), ("RefuseTrade", false)] {
+            methods.add_method(name, move |_, this, player: mlua::AnyUserData| {
+                let p = player.borrow::<LuaPlayer>()?;
+                push(
+                    &this.queue,
+                    LuaCommand::TradeAnswer {
+                        player_id: p.snapshot.actor_id,
+                        accept,
+                    },
+                );
+                Ok(())
+            });
+        }
+        methods.add_method("CancelTrade", |_, this, player: mlua::AnyUserData| {
+            let p = player.borrow::<LuaPlayer>()?;
+            push(
+                &this.queue,
+                LuaCommand::TradeCancel {
+                    player_id: p.snapshot.actor_id,
+                },
+            );
+            Ok(())
+        });
+        for stub in [
             "ReloadZone",
             "AddToBazaar",
             "RemoveFromBazaar",

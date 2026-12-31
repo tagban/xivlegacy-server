@@ -229,6 +229,14 @@ impl CoroutineScheduler {
             .map(|p| p.event_owner_actor_id)
     }
 
+    /// [`Self::parked_event_owner`] without the player-id → 0 fallback:
+    /// only a coroutine parked on this player's own event channel.
+    pub fn parked_event_owner_exact(&self, player_id: u32) -> Option<u32> {
+        self.sleeping_on_player_event
+            .get(&player_id)
+            .map(|p| p.event_owner_actor_id)
+    }
+
     /// Drop the player's parked `_WAIT_EVENT` coroutine (same
     /// player-id → 0 fallback as [`Self::parked_event_owner`]) without
     /// resuming it. The EventStart gate calls this when a NEW event

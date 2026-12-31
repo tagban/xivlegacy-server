@@ -1355,6 +1355,8 @@ pub struct WorldManager {
     seasonal_running: std::sync::Mutex<Option<Vec<String>>>,
     /// Special event work 9 at the last `refresh_special_event_work`.
     special_event_work: std::sync::Mutex<Option<u16>>,
+    /// Player-to-player trades in progress (#914).
+    pub trades: std::sync::Mutex<crate::trade::TradeManager>,
 
     zones: RwLock<HashMap<u32, Arc<RwLock<Zone>>>>,
 
@@ -1420,6 +1422,7 @@ impl WorldManager {
             world_settings: WorldSettings::default(),
             weather_override: std::sync::atomic::AtomicU16::new(0),
             seasonal_running: std::sync::Mutex::new(None),
+            trades: std::sync::Mutex::new(crate::trade::TradeManager::new()),
             special_event_work: std::sync::Mutex::new(None),
             zones: RwLock::new(HashMap::new()),
             zone_entrances: RwLock::new(HashMap::new()),

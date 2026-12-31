@@ -565,6 +565,8 @@ async fn equip_event_writes_db_row_and_sends_bracket_packets() {
     world.register_client(42, ClientHandle::new(42, tx)).await;
 
     // Drive a single equip through ReferencedItemPackage::set → outbox.
+    // Equipping needs the row in the player's bag (#914).
+    db.put_in_bag_for_test(1, 9001).await;
     let mut eq = ReferencedItemPackage::new(1, 35, PKG_EQUIPMENT);
     let mut outbox = InventoryOutbox::new();
     eq.set(
@@ -813,6 +815,8 @@ async fn equip_event_triggers_stat_recalc() {
     let (tx, _rx) = mpsc::channel::<Vec<u8>>(32);
     world.register_client(42, ClientHandle::new(42, tx)).await;
 
+    // Equipping needs the row in the player's bag (#914).
+    db.put_in_bag_for_test(1, 9001).await;
     let mut eq = ReferencedItemPackage::new(1, 35, PKG_EQUIPMENT);
     let mut outbox = InventoryOutbox::new();
     eq.set(

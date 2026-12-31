@@ -292,6 +292,7 @@ async fn real_scene_at(
         .create_item(weapon_for(class, level), 1, 1, None)
         .await
         .unwrap();
+    env.db.put_in_bag_for_test(PLAYER, w.unique_id).await;
     env.db
         .equip_item(
             PLAYER,
@@ -304,6 +305,7 @@ async fn real_scene_at(
         .unwrap();
     if class == 3 {
         let s = env.db.create_item(SHIELD, 1, 1, None).await.unwrap();
+        env.db.put_in_bag_for_test(PLAYER, s.unique_id).await;
         env.db
             .equip_item(
                 PLAYER,
