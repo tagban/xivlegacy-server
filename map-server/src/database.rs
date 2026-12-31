@@ -4486,9 +4486,10 @@ impl Database {
 
     /// Give class `to` the gear class `from` is wearing (all but the
     /// weapons), when `to` has none of its own yet. A first switch to a
-    /// class then keeps the outfit instead of stripping it. Pieces with a
-    /// required level above `to_level` (the new class's level) stay behind,
-    /// as `equip_gear` would refuse them for that class (#875).
+    /// class then keeps the outfit instead of stripping it. A piece the new
+    /// class couldn't put on itself stays behind (#884): one with a required
+    /// level above `to_level` (#875), or one whose "Requires" list doesn't
+    /// hold `to` (see `actor::gear_rule`).
     pub async fn copy_class_equipment(
         &self,
         chara_id: u32,
@@ -4506,17 +4507,50 @@ impl Database {
                 if has > 0 || from == to {
                     return Ok(0);
                 }
-                let n = c.execute(
-                    r"INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId)
-                      SELECT cie.characterId, :to, cie.equipSlot, cie.itemId
-                      FROM characters_inventory_equipment cie
-                      JOIN server_items si ON si.id = cie.itemId
-                      LEFT JOIN gamedata_items gi ON gi.catalogID = si.itemId AND gi.levelType = 1
-                      WHERE cie.characterId = :cid AND cie.classId = :from AND cie.equipSlot > 1
-                        AND (gi.catalogID IS NULL OR gi.level <= :lvl)",
-                    named_params! { ":cid": chara_id, ":from": from, ":to": to, ":lvl": to_level },
-                )?;
+                let rows: Vec<(i64, i64, i64, Option<i64>)> = {
+                    let mut st = c.prepare(
+                        r"SELECT cie.equipSlot, cie.itemId, COALESCE(gi.compatibility, 0),
+                                 CASE WHEN gi.levelType = 1 THEN gi.level END
+                          FROM characters_inventory_equipment cie
+                          JOIN server_items si ON si.id = cie.itemId
+                          LEFT JOIN gamedata_items gi ON gi.catalogID = si.itemId
+                          WHERE cie.characterId = :cid AND cie.classId = :from AND cie.equipSlot > 1",
+                    )?;
+                    st.query_map(named_params! { ":cid": chara_id, ":from": from }, |r| {
+                        Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                    })?
+                    .collect::<std::result::Result<_, _>>()?
+                };
+                let mut n = 0;
+                for (slot, item, compat, required) in rows {
+                    let level_ok = required.is_none_or(|r| i64::from(to_level) >= r);
+                    if !level_ok || !crate::actor::gear_rule::class_can_wear(compat as u32, to) {
+                        continue;
+                    }
+                    n += c.execute(
+                        r"INSERT INTO characters_inventory_equipment (characterId, classId, equipSlot, itemId)
+                          VALUES (:cid, :to, :slot, :item)",
+                        named_params! { ":cid": chara_id, ":to": to, ":slot": slot, ":item": item },
+                    )?;
+                }
                 Ok(n)
+            })
+            .await
+    }
+
+    /// The item's `compatibility` id (the client's "Requires" / "Favors" /
+    /// "Suits" line; see `actor::gear_rule`), 0 if unknown.
+    pub async fn item_compatibility(&self, catalog_id: u32) -> Result<u32> {
+        self.conn
+            .call_db(move |c| {
+                let row = c
+                    .query_row(
+                        "SELECT compatibility FROM gamedata_items WHERE catalogID = :id",
+                        named_params! { ":id": catalog_id },
+                        |r| r.get::<_, i64>(0),
+                    )
+                    .optional()?;
+                Ok(row.unwrap_or(0) as u32)
             })
             .await
     }
@@ -7321,11 +7355,10 @@ mod battle_npc_spawn_tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// A first switch to a class copies the outfit, but not a piece whose
-    /// required level the new class hasn't reached: a level 50 Warrior in
-    /// the Fighter's Cuirass (requires 50) who picks up a level 15
-    /// Gladiator's sword keeps the Steel Sallet (optimal level only) and
-    /// leaves the cuirass on the Marauder.
+    /// A first switch to a class copies the outfit, but not a piece the new
+    /// class couldn't put on: a level 15 Gladiator keeps the Steel Sallet
+    /// (Discipline of War, optimal level only) and leaves the Fighter's
+    /// Cuirass (Warrior only, requires 50) behind (#884).
     #[tokio::test]
     async fn class_copy_skips_gear_above_the_new_class_level() {
         let path = tempdb("class_copy_level");
@@ -7361,11 +7394,67 @@ mod battle_npc_spawn_tests {
             .await
             .expect("read");
         assert_eq!(copied, vec![9002]);
-        // At 50 the cuirass comes along.
+        // As a level 50 Warrior both come along; a Conjurer can wear
+        // neither (the cuirass is WAR only, the sallet Discipline of War).
         assert_eq!(
-            db.copy_class_equipment(77, 4, 2, 50).await.expect("copy"),
+            db.copy_class_equipment(77, 4, 17, 50).await.expect("copy"),
             2
         );
+        assert_eq!(
+            db.copy_class_equipment(77, 4, 23, 50).await.expect("copy"),
+            0
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// Nobody is left without clothes (#884): every class's starter kit
+    /// (`player.lua` `initClassItems`) and every race's undergarments pass
+    /// the class rule for the class and its job, and so does every
+    /// all-class ("Suits: All Classes") piece.
+    #[tokio::test]
+    async fn starter_kits_and_all_class_gear_pass_the_class_rule() {
+        use crate::actor::gear_rule::class_can_wear;
+        let path = tempdb("starter_kits");
+        let db = Database::open(&path).await.expect("open db");
+        let kits: &[(u8, &[u32])] = &[
+            (2, &[4020001, 8030701, 8050728, 8080601, 8090307]),
+            (3, &[4030010, 8031120, 8050245, 8080601, 8090307]),
+            (4, &[4040001, 8011001, 8050621, 8070346, 8090307]),
+            (7, &[4070001, 8030601, 8050622, 8080601, 8090307]),
+            (8, &[4080201, 8030801, 8051015, 8080501, 8090307]),
+            (22, &[5020001, 8030245, 8050346, 8080346, 8090208]),
+            (23, &[5030101, 8030445, 8050031, 8080246, 8090208]),
+            (29, &[6010001, 8050621, 8070511, 8080709, 8090007]),
+            (30, &[6020001, 8050031, 8070019, 8080016, 8090007]),
+            (31, &[6030001, 8031215, 8050030, 8080017, 8090007]),
+            (32, &[6040001, 8030032, 8050150, 8080501, 8090007]),
+            (33, &[6050003, 8010545, 8030446, 8080816, 8090007]),
+            (34, &[6060006, 8030547, 8050347, 8080347, 8090007]),
+            (35, &[6070001, 8010838, 8030546, 8050031, 8090007]),
+            (36, &[6080001, 8010646, 8031415, 8080602, 8090007]),
+            (39, &[7010005, 8050032, 8070401, 8080426, 8090907]),
+            (40, &[7020002, 8012009, 8031020, 8050450, 8090907]),
+            (41, &[7030002, 8012010, 8050622, 8080425, 8090907]),
+        ];
+        let under: Vec<u32> = (1..=16)
+            .flat_map(|i| [8_040_000 + i, 8_060_000 + i])
+            .collect();
+        for &(class, kit) in kits {
+            let job = crate::actor::job::job_of_class(class).map(|(j, _)| j);
+            for &item in kit.iter().chain(under.iter()) {
+                let compat = db.item_compatibility(item).await.expect("compat");
+                assert!(
+                    class_can_wear(compat, class),
+                    "{item} ({compat}) on class {class}"
+                );
+                if let Some(job) = job {
+                    assert!(
+                        class_can_wear(compat, job),
+                        "{item} ({compat}) on job {job}"
+                    );
+                }
+            }
+        }
         let _ = std::fs::remove_file(&path);
     }
 

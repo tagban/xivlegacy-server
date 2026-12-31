@@ -31,6 +31,7 @@ pub mod aetheryte;
 pub mod chara;
 pub mod event_conditions;
 pub mod gc;
+pub mod gear_rule;
 pub mod job;
 pub use job::job_of_class;
 pub mod inn;

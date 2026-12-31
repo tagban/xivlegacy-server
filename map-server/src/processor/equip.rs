@@ -88,6 +88,18 @@ pub(crate) fn gear_level_class(current: u8, equip_slot: u16, catalog_id: u32) ->
     }
 }
 
+/// Who wears gear put on in `equip_slot` while worn as `current` (the
+/// class, or the job while one is on): the new class when a main hand
+/// switches class, else `current` itself.
+pub(crate) fn gear_wearer(current: u8, equip_slot: u16, catalog_id: u32) -> u8 {
+    match weapon_class(catalog_id) {
+        Some(new_class) if equip_slot == SLOT_MAINHAND && is_class_change(current, new_class) => {
+            new_class
+        }
+        _ => current,
+    }
+}
+
 /// The class a main hand makes you (Meteor `ItemData.Is*Weapon`).
 pub(crate) fn weapon_class(catalog_id: u32) -> Option<u8> {
     Some(match catalog_id / 10_000 {
@@ -279,6 +291,20 @@ impl PacketProcessor {
                 level_class,
                 level,
                 "EquipCommand: below the item's required level"
+            );
+            return;
+        }
+        // Gear whose "Requires" line doesn't hold the class or job stays in
+        // the bag too; "Favors" and "Suits" lines never stop it (#884).
+        let wearer = gear_wearer(class_id, equip_slot, catalog_id);
+        let compatibility = self.db.item_compatibility(catalog_id).await.unwrap_or(0);
+        if !crate::actor::gear_rule::class_can_wear(compatibility, wearer) {
+            tracing::warn!(
+                player = player_id,
+                item = catalog_id,
+                compatibility,
+                wearer,
+                "EquipCommand: the item's class line doesn't hold this class"
             );
             return;
         }
