@@ -1413,6 +1413,27 @@ const STATUS_BERSERK2: u32 = 223207;
 const STATUS_RAMPAGE2: u32 = 223208;
 /// Gallant Gauntlets (PLD AF hands).
 const GALLANT_GAUNTLETS: u32 = 8_071_401;
+/// Freeze's enmity off the caster on the foe it hits (pmeteor
+/// `freeze.lua`: `UpdateHate(caster, -720)`).
+const FREEZE_ENMITY_SHED: u32 = 720;
+/// Flare's damage at the edge of its area, as a share of what a foe
+/// beside the caster takes (ours, unsourced).
+const FLARE_EDGE_SHARE: f64 = 0.5;
+/// Burst's combo damage at 0 HP, as a multiple (ours, unsourced): x1 at
+/// full HP, rising evenly to this.
+const BURST_LOW_HP_MULT: f64 = 1.5;
+
+fn flare_proximity_scale(distance: f64, radius: f64) -> f64 {
+    if radius <= 0.0 {
+        return 1.0;
+    }
+    1.0 - (1.0 - FLARE_EDGE_SHARE) * (distance / radius).clamp(0.0, 1.0)
+}
+
+fn burst_combo_scale(hp_share: f64) -> f64 {
+    1.0 + (BURST_LOW_HP_MULT - 1.0) * (1.0 - hp_share.clamp(0.0, 1.0))
+}
+
 /// War Drum's enmity on top of its damage (pmeteor `war_drum.lua`).
 const WAR_DRUM_EXTRA_ENMITY: i32 = 400;
 /// "You recover [amount] HP." (pmeteor `holy_succor.lua`).
@@ -2835,6 +2856,19 @@ async fn resolve_action(
         targets[0] = id;
     }
 
+    // Flare: "Damage dealt increases with proximity" (client text). Its
+    // area is around the caster, so foes farther from the black mage take
+    // less. Burst's combo bonus: "Increased damage with lesser current
+    // HP" (the caster's).
+    let flare_center =
+        (command.name == "flare" && command.aoe_range > 0.0).then_some((atk_pos.x, atk_pos.z));
+    let burst_scale = if command.name == "burst" && combo.continues {
+        let a = attacker_handle.character.read().await;
+        burst_combo_scale(f64::from(a.chara.hp.max(0)) / f64::from(a.chara.max_hp.max(1)))
+    } else {
+        1.0
+    };
+
     let mut rng = ThreadRng;
     let mut container = CommandResultContainer::new();
     let mut hits: Vec<ActionHit> = Vec::new();
@@ -2916,6 +2950,18 @@ async fn resolve_action(
             && atk_equipped.get(&crate::actor::player::SLOT_HANDS) == Some(&GALLANT_GAUNTLETS)
         {
             result.amount = (f64::from(result.amount) * 1.10)
+                .round()
+                .min(f64::from(u16::MAX)) as u16;
+        }
+        if let Some((cx, cz)) = flare_center {
+            let (dx, dz) = (d_write.base.position_x - cx, d_write.base.position_z - cz);
+            let d = f64::from((dx * dx + dz * dz).sqrt());
+            result.amount = (f64::from(result.amount)
+                * flare_proximity_scale(d, f64::from(command.aoe_range)))
+            .round() as u16;
+        }
+        if burst_scale != 1.0 {
+            result.amount = (f64::from(result.amount) * burst_scale)
                 .round()
                 .min(f64::from(u16::MAX)) as u16;
         }
@@ -3223,9 +3269,18 @@ async fn resolve_action(
             } else {
                 0
             };
-            d_write
-                .hate
-                .update_hate(attacker_actor_id, dr.enmity as i32 + extra);
+            if command.name == "freeze" {
+                // Freeze "Reduces enmity" (client text): none for its
+                // damage, and pmeteor's flat 720 off.
+                d_write.hate.add_base_hate(attacker_actor_id);
+                if let Some(e) = d_write.hate.get_mut(attacker_actor_id) {
+                    e.cumulative_enmity = e.cumulative_enmity.saturating_sub(FREEZE_ENMITY_SHED);
+                }
+            } else {
+                d_write
+                    .hate
+                    .update_hate(attacker_actor_id, dr.enmity as i32 + extra);
+            }
             wake_on_damage(&mut d_write, &mut wake_outbox);
             hit.damage = dr.amount;
             // #28 S3.3 — defender TP on damage taken, same formula as

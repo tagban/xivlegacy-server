@@ -3169,3 +3169,151 @@ async fn enemy_hate(sc: &Scene) -> i64 {
         i64::from(e.cumulative_enmity) + i64::from(e.volatile_enmity)
     })
 }
+
+/// Black Mage spells against the client's texts: Freeze "Reduces enmity",
+/// Flare's "Damage dealt increases with proximity" and its damage over
+/// time, and Burst's combo bonus "Increased damage with lesser current HP".
+#[tokio::test]
+async fn blm_freeze_flare_burst() {
+    use super::battle_audit_tests::ENEMY2;
+    const FLARE_DOT: u32 = 223262;
+    let env = env().await;
+    let median = |mut v: Vec<i32>| {
+        v.sort_unstable();
+        v[v.len() / 2]
+    };
+    async fn set_pos(sc: &Scene, id: u32, x: f32, z: f32) {
+        let h = sc.registry.get(id).await.unwrap();
+        let mut c = h.character.write().await;
+        c.base.position_x = x;
+        c.base.position_z = z;
+    }
+    async fn pos(sc: &Scene, id: u32) -> (f32, f32) {
+        let h = sc.registry.get(id).await.unwrap();
+        let c = h.character.read().await;
+        (c.base.position_x, c.base.position_z)
+    }
+    async fn heal_all(sc: &Scene) {
+        for id in [ENEMY, ENEMY2] {
+            let h = sc.registry.get(id).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.max_hp = 30000;
+            c.chara.hp = 30000;
+        }
+    }
+    let blm = |sc: &Scene| {
+        let reg = sc.registry.clone();
+        async move {
+            let h = reg.get(PLAYER).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.class = 22;
+            c.chara.current_job = 26;
+            c.chara.mods.set(Modifier::RawHitRate, 100.0);
+        }
+    };
+
+    // Freeze: 720 enmity off, none added for its damage.
+    let freeze = env.catalog.get(&27319).expect("freeze").clone();
+    let mut sc = real_scene(&env, &freeze, recipient(&freeze)).await;
+    blm(&sc).await;
+    let mut checked = 0;
+    for _ in 0..6 {
+        heal_all(&sc).await;
+        {
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            let mut c = h.character.write().await;
+            c.hate.clear_hate(None);
+            c.hate.update_hate(PLAYER, 1000);
+        }
+        let o = press(&mut sc, &freeze).await;
+        if o.damage_main > 0 {
+            checked += 1;
+            let left = enemy_hate(&sc).await;
+            assert!((280..=281).contains(&left), "enmity after freeze: {left}");
+        }
+    }
+    assert!(checked > 0, "freeze never landed");
+
+    // Flare (an area around the caster): a foe 7 yalms from the black mage
+    // takes less than the main target at 3; the DoT lands at pmeteor's 20
+    // a tick.
+    let flare = env.catalog.get(&27318).expect("flare").clone();
+    let mut sc = real_scene(&env, &flare, recipient(&flare)).await;
+    blm(&sc).await;
+    let (px, pz) = pos(&sc, PLAYER).await;
+    set_pos(&sc, ENEMY, px + 3.0, pz).await;
+    let mut ratios = Vec::new();
+    let mut dot = None;
+    for d in [3.0f32, 7.0] {
+        set_pos(&sc, ENEMY2, px + d, pz + 0.5).await;
+        let mut r = Vec::new();
+        for _ in 0..9 {
+            heal_all(&sc).await;
+            clear_status(&sc, ENEMY, FLARE_DOT).await;
+            let o = press(&mut sc, &flare).await;
+            if o.damage_main > 0 && o.damage_splash > 0 {
+                r.push(o.damage_splash * 1000 / o.damage_main);
+            }
+            let h = sc.registry.get(ENEMY).await.unwrap();
+            if let Some(e) = h.character.read().await.status_effects.get(FLARE_DOT) {
+                dot = Some(e.magnitude);
+            }
+        }
+        assert!(!r.is_empty(), "flare never hit both foes at {d} yalms");
+        ratios.push(median(r));
+    }
+    println!(
+        "flare splash/main per mille: at 3 yalms {}, at 7 {}",
+        ratios[0], ratios[1]
+    );
+    // x0.81 at 3 of 8 yalms, x0.56 at 7: 7 against 3 is about x0.69.
+    assert!(
+        ratios[0] > 850,
+        "flare, both foes at 3 yalms: {}",
+        ratios[0]
+    );
+    assert!(
+        (580..=800).contains(&ratios[1]),
+        "flare, 7 against 3 yalms: {}",
+        ratios[1]
+    );
+    assert_eq!(dot, Some(20.0), "flare dot magnitude");
+
+    // Burst after Thunder -> Thundara: more damage at a quarter HP than
+    // at full.
+    let thunder = env.catalog.get(&27313).expect("thunder").clone();
+    let thundara = env.catalog.get(&27314).expect("thundara").clone();
+    let burst = env.catalog.get(&27316).expect("burst").clone();
+    let mut sc = real_scene(&env, &burst, recipient(&burst)).await;
+    blm(&sc).await;
+    let mut at = Vec::new();
+    for share in [1.0f64, 0.25] {
+        let mut v = Vec::new();
+        for _ in 0..9 {
+            heal_all(&sc).await;
+            end_combo(&sc).await;
+            press(&mut sc, &thunder).await;
+            press(&mut sc, &thundara).await;
+            {
+                let h = sc.registry.get(PLAYER).await.unwrap();
+                let mut c = h.character.write().await;
+                c.chara.hp = ((f64::from(c.chara.max_hp) * share) as i16).max(1);
+            }
+            let o = press(&mut sc, &burst).await;
+            if o.damage_main > 0 {
+                v.push(o.damage_main);
+            }
+        }
+        assert!(!v.is_empty(), "burst never landed at {share} HP");
+        at.push(median(v));
+    }
+    println!(
+        "burst after thundara: full HP {}, quarter HP {}",
+        at[0], at[1]
+    );
+    let r = f64::from(at[1]) / f64::from(at[0]);
+    assert!(
+        (1.25..=1.5).contains(&r),
+        "burst low-HP ratio x{r:.2}, want about x1.375"
+    );
+}
