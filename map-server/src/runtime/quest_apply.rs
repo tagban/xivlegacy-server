@@ -4206,6 +4206,29 @@ pub(crate) async fn finish_complete_quest(
         quest = quest_id,
         "CompleteQuest applied",
     );
+    // A job quest teaches a job action: on that job it goes on the bar
+    // now; on the class it waits for the next job change (#923).
+    if crate::runtime::action_bar::teaches_job_action(quest_id) {
+        let (job, done, mut bar) = {
+            let c = handle.character.read().await;
+            let done: Vec<u32> = crate::runtime::action_bar::JOB_ACTION_QUESTS
+                .iter()
+                .map(|r| r.2)
+                .filter(|q| c.quest_journal.is_completed(*q))
+                .collect();
+            (c.chara.current_job as u8, done, c.chara.hotbar.clone())
+        };
+        if job != 0 {
+            let filled =
+                fill_learned_job_actions(db, player_id, job, |q| done.contains(&q), &mut bar).await;
+            if !filled.is_empty() {
+                handle.character.write().await.chara.hotbar = bar;
+                for slot in filled {
+                    send_hotbar_slot_update(player_id, slot, registry, world, None).await;
+                }
+            }
+        }
+    }
     // A main story step can grow Dalamud in this player's sky.
     if handle.session_id != 0 {
         let stage = crate::dalamud::stage_for_story(&handle.character.read().await.quest_journal);
@@ -5283,6 +5306,56 @@ pub async fn equip_abilities_at_level(
             );
         }
     }
+}
+
+/// Put the job actions a player has learned for `job` (their job quest
+/// is complete) into the empty slots of that job's bar: in the DB and in
+/// `bar`, the in-memory copy of the same bar. Returns the slots filled.
+///
+/// The client gives no way to set a job's own actions (the Actions
+/// menu's Job Actions row has no button event), and nothing else puts
+/// them there, so this runs at login on a job, on a job change and when
+/// a teaching quest completes on its job (#923). They go on with no
+/// cooldown: they were learned earlier, not just now.
+pub async fn fill_learned_job_actions(
+    db: &Database,
+    chara_id: u32,
+    job: u8,
+    completed: impl Fn(u32) -> bool,
+    bar: &mut Vec<crate::gamedata::HotbarEntry>,
+) -> Vec<u16> {
+    let learned = crate::runtime::action_bar::learned_job_actions(job, completed);
+    let mut filled = Vec::new();
+    for (slot, command) in crate::runtime::action_bar::place_missing(bar, &learned) {
+        if let Err(e) = db
+            .equip_ability(chara_id, job, slot, u32::from(command), 0)
+            .await
+        {
+            tracing::warn!(chara_id, job, slot, command, err = %e, "job action: saving to the bar failed");
+            continue;
+        }
+        let masked = u32::from(command) | 0xA0F0_0000;
+        match bar.iter_mut().find(|e| e.hotbar_slot == slot) {
+            Some(entry) => {
+                entry.command_id = masked;
+                entry.recast_time = 0;
+            }
+            None => bar.push(crate::gamedata::HotbarEntry {
+                hotbar_slot: slot,
+                command_id: masked,
+                recast_time: 0,
+            }),
+        }
+        tracing::info!(
+            chara_id,
+            job,
+            slot,
+            command,
+            "job action put on the job's bar (#923)"
+        );
+        filled.push(slot);
+    }
+    filled
 }
 
 /// `player:SetQuestComplete(id, flag)` — direct-set the 2048-bit
