@@ -194,8 +194,10 @@ function tradeInShards(player, currency)
                 end
                 traded[owned.itemId] = (traded[owned.itemId] or 0) + quantity;
                 player:GetItemPackage(pkg):RemoveItem(owned.itemId, quantity);
-                -- A plain line: game message 25071 ("You trade...") does
-                -- not show for this exchange (see monsterpoints.lua).
+                -- A plain line. Game message 25071 ("You trade...") shows
+                -- with the World Master as owner (monsterpoints.lua), but
+                -- its parameter order is only seen there with one item
+                -- received; many marks are untested.
                 player:SendMessage(MESSAGE_TYPE_SYSTEM, "", string.format(
                     "You trade %d shard%s for %d guild marks.", quantity, quantity == 1 and "" or "s", marks));
                 if (quantity >= left) then

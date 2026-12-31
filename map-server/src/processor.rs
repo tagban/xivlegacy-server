@@ -7816,13 +7816,15 @@ impl PacketProcessor {
         match self.db.item_totals(snapshot.actor_id).await {
             Ok(items) => snapshot.inventory = items,
             Err(e) => {
-                tracing::warn!(player = snapshot.actor_id, err = %e, "quest hook: item totals failed")
+                tracing::warn!(player = snapshot.actor_id, err = %e, "quest hook: item totals failed");
+                snapshot.slots_unread = true;
             }
         }
         match self.db.item_slots(snapshot.actor_id).await {
             Ok(slots) => snapshot.inventory_slots = slots,
             Err(e) => {
-                tracing::warn!(player = snapshot.actor_id, err = %e, "quest hook: item slots failed")
+                tracing::warn!(player = snapshot.actor_id, err = %e, "quest hook: item slots failed");
+                snapshot.slots_unread = true;
             }
         }
         snapshot
@@ -12736,6 +12738,7 @@ pub(crate) fn build_player_snapshot_for_login(
         traits: Vec::new(),
         inventory: Vec::new(),
         inventory_slots: Vec::new(),
+        slots_unread: false,
         fishing_tackle: None,
         bag_full: false,
         login_director_actor_id: c.chara.login_director_actor_id,

@@ -2121,6 +2121,62 @@ mod tests {
         );
     }
 
+    /// When the bag's slots couldn't be read, the normal bag refuses adds
+    /// instead of reading as empty; currency and crystals still go, and a
+    /// hook that never loads slots answers as before.
+    #[test]
+    fn add_item_refuses_when_bag_slots_were_unread() {
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        let (lua, queue) = engine.load_script(&root.join("shop.lua")).unwrap();
+        lua.load(
+            r#"
+            function adds(player)
+                local bag = player:GetItemPackage(INVENTORY_NORMAL);
+                return bag:AddItem(9040001, 1, 1),
+                    bag:HasRoomFor({{9040001, 1}}),
+                    player:GetItemPackage(INVENTORY_CURRENCY):AddItem(1000001, 5, 1),
+                    bag:AddItem(1000003, 1, 1);
+            end
+            require ("global")
+            "#,
+        )
+        .exec()
+        .unwrap();
+        let f: mlua::Function = lua.globals().get("adds").unwrap();
+        let player = |unread: bool| {
+            lua.create_userdata(userdata::LuaPlayer {
+                snapshot: userdata::PlayerSnapshot {
+                    actor_id: 933_002,
+                    slots_unread: unread,
+                    ..Default::default()
+                },
+                queue: std::sync::Arc::clone(&queue),
+            })
+            .unwrap()
+        };
+        let r: (i64, bool, i64, i64) = f.call(player(true)).unwrap();
+        assert_eq!(
+            r,
+            (3, false, 0, 0),
+            "unread: bag refused, currency and crystal go"
+        );
+        let cmds = CommandQueue::drain(&queue);
+        assert!(
+            !cmds.iter().any(|c| matches!(
+                c,
+                LuaCommand::AddItem {
+                    item_id: 9_040_001,
+                    ..
+                }
+            )),
+            "{cmds:?}"
+        );
+        let r: (i64, bool, i64, i64) = f.call(player(false)).unwrap();
+        assert_eq!(r, (0, true, 0, 0), "slots not loaded: as before");
+        CommandQueue::drain(&queue);
+    }
+
     /// A unique override handles only the functions it defines: the blank
     /// Limsa aetheryte override and a shop salesman's stock-only override
     /// leave `onEventStarted` to their base classes.

@@ -673,6 +673,12 @@ pub struct PlayerSnapshot {
     /// resolve the item references the craft start widget and the shop
     /// sell window return.
     pub inventory_slots: Vec<SlotItem>,
+    /// The bag's slots or item totals couldn't be read from the database
+    /// for this snapshot. `AddItem` / `HasRoomFor` on the normal bag then
+    /// refuse: empty slots would read as an empty bag, and empty totals
+    /// would hide a Unique item already held. False where they are simply
+    /// not loaded (the hook doesn't need them).
+    pub slots_unread: bool,
     /// The bait or lure in the Pack gear slot: `(catalog id, quantity,
     /// is a lure)`. Filled from the DB only for the gathering commands
     /// (DummyCommand.lua), read by `player:GetFishingTackle()`.
@@ -854,6 +860,7 @@ impl From<&crate::actor::Player> for PlayerSnapshot {
             traits,
             inventory,
             inventory_slots: Vec::new(),
+            slots_unread: false,
             fishing_tackle: None,
             bag_full: false,
             login_director_actor_id: p.character.chara.login_director_actor_id,
@@ -3094,11 +3101,12 @@ impl UserData for LuaPlayer {
                 let fresh = lua
                     .app_data_ref::<FreshBags>()
                     .and_then(|b| b.0.get(&this.snapshot.actor_id).cloned());
-                let (inventory, slots) = match fresh {
-                    Some((totals, slots)) => (totals, slots),
+                let (inventory, slots, slots_unread) = match fresh {
+                    Some((totals, slots)) => (totals, slots, false),
                     None => (
                         this.snapshot.inventory.clone(),
                         this.snapshot.inventory_slots.clone(),
+                        this.snapshot.slots_unread,
                     ),
                 };
                 let pkg = LuaItemPackage {
@@ -3111,6 +3119,7 @@ impl UserData for LuaPlayer {
                         .filter(|(pkg, ..)| *pkg == pkg_code)
                         .map(|&(_, slot, id, qty, quality)| (slot, id, qty, quality))
                         .collect(),
+                    slots_unread,
                     is_retainer: false,
                 };
                 lua.create_userdata(pkg)
@@ -5685,6 +5694,7 @@ impl UserData for LuaRetainer {
                 // lands.
                 inventory_snapshot: Vec::new(),
                 slot_snapshot: Vec::new(),
+                slots_unread: false,
                 is_retainer: true,
             })
         });
@@ -5775,6 +5785,9 @@ pub struct LuaItemPackage {
     /// slots, when the owning snapshot carries slot data (see
     /// `PlayerSnapshot::inventory_slots`).
     pub slot_snapshot: Vec<(u16, u32, i32, u8)>,
+    /// The owner's slots couldn't be read (see
+    /// `PlayerSnapshot::slots_unread`).
+    pub slots_unread: bool,
     /// `true` when the owning handle is a [`LuaRetainer`], `false`
     /// when it's a [`LuaPlayer`]. Routes `AddItem` through
     /// [`LuaCommand::AddItemToRetainer`] (Tier 4 #14 C) instead of
@@ -6026,6 +6039,15 @@ pub(crate) fn bag_has_room(
 /// (#678) when there is one, else the package's own copy. A script that
 /// keeps a package across a scene would otherwise count the bag as it was
 /// before the scene, so a stack it removed then still fills its slot.
+/// Whether `pkg`'s slots are unknown: the read failed and no fresh bag was
+/// read since (a resumed event re-reads it).
+fn slots_unknown(lua: &mlua::Lua, pkg: &LuaItemPackage) -> bool {
+    pkg.slots_unread
+        && !lua
+            .app_data_ref::<FreshBags>()
+            .is_some_and(|b| b.0.contains_key(&pkg.owner_actor_id))
+}
+
 fn current_slots(lua: &mlua::Lua, pkg: &LuaItemPackage) -> Vec<(u16, u32, i32, u8)> {
     lua.app_data_ref::<FreshBags>()
         .and_then(|b| {
@@ -6103,6 +6125,15 @@ impl UserData for LuaItemPackage {
                     && qty > 0
                     && !crate::inventory::is_crystal(catalog as u32)
                 {
+                    // Slots unread: an empty list would look like room.
+                    if slots_unknown(lua, this) {
+                        tracing::warn!(
+                            player = this.owner_actor_id,
+                            item = catalog,
+                            "AddItem: bag slots couldn't be read, item refused",
+                        );
+                        return Ok(INV_ERROR_SYSTEM_ERROR);
+                    }
                     let max_stack = item_max_stack(lua, catalog as u32);
                     let queued = queued_bag_changes(lua, &this.queue, this.owner_actor_id);
                     if !bag_has_room(
@@ -6161,6 +6192,9 @@ impl UserData for LuaItemPackage {
             |lua, this, (gives, takes): (mlua::Table, Option<mlua::Table>)| {
                 if this.is_retainer || this.package_code != crate::inventory::PKG_NORMAL {
                     return Ok(true);
+                }
+                if slots_unknown(lua, this) {
+                    return Ok(false);
                 }
                 let slots = current_slots(lua, this);
                 let mut queued = queued_bag_changes(lua, &this.queue, this.owner_actor_id);
