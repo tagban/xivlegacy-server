@@ -48,7 +48,6 @@ CLEARING				= 1090331;
 CLEARING_EDGE			= {151, 1486.0, 21.0, -804.0, -1.57};
 
 -- Rewards (the client's reward sheet row: an EXP tier in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 300;
 COMPANY					= 2;
 
@@ -138,8 +137,8 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_020 and classId == CID) then
 		-- what Arthur saw, the new legatus, and the hearts of Gridanians
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear", cidHeard(player, CID_ULDAH, CID_LIMSA));
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

@@ -50,7 +50,6 @@ RANK_SECOND_LIEUTENANT	= 31;
 -- the experience the quest card shows (~6,600) and the Eorzean Alliance
 -- commemorative coin the officer awards in processEvent010.
 REWARD_SEALS			= 5000;
-REWARD_EXP				= 6600;
 REWARD_COIN				= 10011251;
 
 NATIONS = {
@@ -155,8 +154,8 @@ function onEmote(player, quest, npc, eventName)
 	player:SetGCRank(n.company, RANK_SECOND_LIEUTENANT);
 	player:AddSeals(n.company, REWARD_SEALS);
 	player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_COIN, 1, 1);
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-	player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:EndEvent();
 	player:CompleteQuest(quest);
 end

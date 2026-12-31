@@ -44,7 +44,6 @@ COUNTER_BEASTS			= 0;
 BEASTS_NEEDED			= 6;
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 1000;
 COMPANY					= 2;
 
@@ -85,8 +84,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == ENIE and atField and sequence == SEQ_015) then
 		-- the fertilizer, and the moogle's secret
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

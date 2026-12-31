@@ -54,7 +54,6 @@ PARTY_MAX				= 4;
 TIME_LIMIT				= 60;		-- minutes, as the guard tells it
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 4000;
 COMPANY					= 2;
 
@@ -138,9 +137,9 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_030 and classId == FULKE) then
 		-- defectors across the realm, and Ishgard's thanks
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_050");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(DRACONIAN_ROSARY, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

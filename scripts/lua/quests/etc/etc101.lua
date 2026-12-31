@@ -42,7 +42,6 @@ ENPC_MUTAMIX		= 1001727;
 MRKR_MUTAMIX		= 11081101;
 
 -- Rewards
-REWARD_EXP			= 500;
 REWARD_GIL			= 1000;
 REWARD_LEGGINGS		= 8081120;
 
@@ -82,8 +81,8 @@ function onTalk(player, quest, npc)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_005");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_LEGGINGS, 1, 1);
 		player:EndEvent();

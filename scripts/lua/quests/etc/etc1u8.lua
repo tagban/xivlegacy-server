@@ -47,7 +47,6 @@ MRKR_TOTONO			= 11068302;
 FIGHT				= {171, 1720.0, 257.3, -395.0, 0.0};
 
 -- Rewards
-REWARD_EXP			= 2500;
 REWARD_POTIONS		= 3020528;
 REWARD_POTIONS_QTY	= 6;
 
@@ -89,9 +88,9 @@ function onTalk(player, quest, npc)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_RING, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_POTIONS, REWARD_POTIONS_QTY, 1);
 		player:EndEvent();
 		player:CompleteQuest(quest);

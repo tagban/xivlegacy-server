@@ -72,7 +72,6 @@ ANIMA_PER_PRAYER		= 1;	-- each prayer restores an anima
 MRKR_FIRST				= 11086901;
 
 -- Reward (the client's reward sheet row: EXP tier 6 in slot 1, nothing else)
-REWARD_EXP				= 1322;
 
 local function prayed(quest)
 	return quest:GetData():GetCounter(COUNTER_PRAYED);
@@ -146,8 +145,8 @@ function onEmote(player, quest, npc, emote, eventName)
 	local after = MARKS[count + 1];
 	if (after == nil) then
 		-- the last mark: Louisoix's summons, then the reward
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		-- "The battle for The Raven, Nevermore can be initiated from the
 		-- airship landing in Gridania."
 		callClientFunction(player, "delegateEvent", player, quest, "processAfterQuestRewardWidget");

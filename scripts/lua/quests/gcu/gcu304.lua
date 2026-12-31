@@ -48,7 +48,6 @@ TEARS_OF_NYMEIA			= 11000412;	-- Berthar's poison
 COUNTER_POISONED		= 0;
 
 -- Rewards (the client's reward sheet row: EXP tier 5 in slot 1, seals in slot 5)
-REWARD_EXP				= 1103;
 REWARD_SEALS			= 700;
 COMPANY					= 3;
 
@@ -97,8 +96,8 @@ function onTalk(player, quest, npc)
 		-- the great fire, and Berthar's broken oath
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_015");
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(TEARS_OF_NYMEIA, 1);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

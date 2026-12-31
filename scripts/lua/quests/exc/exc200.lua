@@ -44,7 +44,6 @@ MRKR_WAEKBYRT	= 11010003;
 MRKR_NUNUBA2	= 11010004;
 
 REWARD_GIL	= 20000;
-REWARD_EXP	= 2000;
 
 -- Where the hunt is fought (below the tower, where exc20020 shows the
 -- lemmings) and where you are set down when it ends, on the path up.
@@ -125,8 +124,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_030) then
 		if (npcClassId == ENPC_NUNUBA) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent050");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 2);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 2);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:AddGil(REWARD_GIL);
 			player:CompleteQuest(quest);
 		elseif (npcClassId == ENPC_WAEKBYRT) then

@@ -61,7 +61,6 @@ OTHER_IMPERIAL_DEVICES	= {111410, 111610};
 FLAG_HEARD_BLOISIRANT	= 0;		-- his after-word, once
 
 -- Rewards (the client's reward sheet row: EXP tier 8 in slot 1, seals in slot 5)
-REWARD_EXP				= 1760;
 REWARD_SEALS			= 1000;
 COMPANY					= 3;
 
@@ -166,10 +165,10 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_015 and classId == AUBREY) then
 		-- the bracer kept for the fallen, the piece for the Ironworks
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_025", ALLIANCE);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(SHATTERED_GAUNTLET, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(COOLING_PLATE, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

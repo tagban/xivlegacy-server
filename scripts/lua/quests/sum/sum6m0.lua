@@ -57,7 +57,6 @@ RAID_CONTENT			= 5;		-- Thornmarch in the client's raid list
 TIME_LIMIT				= 30;		-- minutes, as Pukwa tells it
 
 -- Reward (the client's reward sheet row: EXP tier 6 in slot 1, nothing else)
-REWARD_EXP				= 1322;
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
@@ -140,8 +139,8 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_030 and classId == LOUISOIX) then
 		-- the moogle king put down
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent035");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:EndEvent();
 		player:CompleteQuest(quest);
 		return;

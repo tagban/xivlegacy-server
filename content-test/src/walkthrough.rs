@@ -128,8 +128,14 @@ impl Walkthrough {
         let (quest_id, zone_id) = resolve_quest(quest_code).ok_or_else(|| {
             format!("unknown quest code '{quest_code}': add it to resolve_quest()")
         })?;
+        let engine = LuaEngine::new(script_root.to_path_buf());
+        if let Some(min_level) = quest_min_level(script_root, quest_id) {
+            engine
+                .catalogs()
+                .install_quest(quest_id, quest_code, min_level);
+        }
         Ok(Self {
-            engine: LuaEngine::new(script_root.to_path_buf()),
+            engine,
             script_path,
             quest_id,
             zone_id,
@@ -734,6 +740,18 @@ impl Walkthrough {
 /// Resolve a quest class code to `(quest_id, default_zone_id)`. Only the three
 /// starting-city openers and their immediate follow-ups are wired today; the
 /// zone is informational (quest hooks don't gate on it).
+/// The quest's `minLevel` from the repo's `gamedata_quests` data file, so
+/// `QuestExp` works as on a server (#736). Rows look like
+/// `(110667, 'Name', 'Etc2g3', 0, 24),`.
+fn quest_min_level(script_root: &Path, quest_id: u32) -> Option<u16> {
+    let data = script_root.join("../../common/sql/data/gamedata_quests.sql");
+    let text = std::fs::read_to_string(data).ok()?;
+    let prefix = format!("({quest_id}, ");
+    let row = text.lines().find(|l| l.starts_with(&prefix))?;
+    let row = row.trim_end_matches([',', ';']).trim_end_matches(')');
+    row.rsplit(", ").next()?.trim().parse().ok()
+}
+
 fn resolve_quest(code: &str) -> Option<(u32, u32)> {
     Some(match code {
         "Man0l0" => (110_001, 193),

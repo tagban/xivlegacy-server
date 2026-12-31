@@ -41,7 +41,6 @@ MRKR_ODHINEK		= 11066702;
 FIGHT				= {154, 1285.0, -11.48, 875.0, 0.0};
 
 -- Rewards
-REWARD_EXP			= 1751;
 REWARD_ARROWS		= 3920003;
 REWARD_ARROWS_QTY	= 100;
 
@@ -83,8 +82,8 @@ function onTalk(player, quest, npc)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_ARROWS, REWARD_ARROWS_QTY, 1);
 		player:EndEvent();
 		player:CompleteQuest(quest);

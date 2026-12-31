@@ -74,6 +74,7 @@ mod npc;
 mod packets;
 mod processor;
 mod quest_cast;
+mod quest_exp;
 pub mod quest_rewards;
 mod raids;
 mod runtime;

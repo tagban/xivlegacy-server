@@ -97,6 +97,16 @@ pub fn install_globals(
         globals.set("BazaarEnabled", f)?;
     }
 
+    // QuestExp(questId): the EXP a tier-reward quest pays, exactly what the
+    // client's offer window shows (#736; see `quest_exp`).
+    {
+        let cats = catalogs.clone();
+        let f = lua.create_function(move |_, quest_id: u32| {
+            Ok(crate::quest_exp::quest_exp(&cats, quest_id))
+        })?;
+        globals.set("QuestExp", f)?;
+    }
+
     // GetStaticActor(name) / GetStaticActorById(id) — return the actor id
     // registered under that name, or nil if unknown. A miss is warn-logged:
     // scripts pass the result straight into client delegates, and a nil

@@ -57,7 +57,6 @@ MRKR_GLADE			= 11066803;
 FIGHT				= {150, -66.0, 7.8, -520.0, 1.57};
 
 -- Rewards
-REWARD_EXP			= 2000;
 REWARD_GIL			= 14000;
 
 function onStart(player, quest)
@@ -114,9 +113,9 @@ function onTalk(player, quest, npc)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_020_1");
 	elseif (classId == ENPC_LEFWYNE and seq == SEQ_020) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_030");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_NECTAR, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:EndEvent();
 		player:CompleteQuest(quest);

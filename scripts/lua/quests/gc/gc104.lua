@@ -92,7 +92,6 @@ ENTRY_LEVEL				= 45;
 RAID_CONTENT			= 12;		-- the Howling Eye in the client's raid list
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 2000;
 
 local function nation()
@@ -173,9 +172,9 @@ function onTalk(player, quest, npc)
 	elseif (classId == n.officer and sequence == SEQ_060) then
 		-- the company's thanks
 		callClientFunction(player, "delegateEvent", player, quest, n.finish);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(TEMPEST_KEY, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(n.company, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

@@ -46,6 +46,8 @@ function onTalk(player, quest, npc)
 			player:AddSeals(COMPANY, RECRUIT_SEALS);
 			callClientFunction(player, "delegateEvent", player, quest, "processEventAUBREYFinal");
 			player:EndEvent();
+			-- The offer window promises this EXP (#736).
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:CompleteQuest(quest);
 			return;
 		end

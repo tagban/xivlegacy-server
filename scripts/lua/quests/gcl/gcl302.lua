@@ -47,7 +47,6 @@ CREW = {
 DEN						= {130, 1652.0, 0.0, -812.0, 3.14};	-- set down here, among the crew, when the kobolds fall
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
-REWARD_EXP				= 1541;
 REWARD_SEALS			= 300;
 COMPANY					= 1;
 
@@ -86,8 +85,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == HYLLFYR and sequence == SEQ_010) then
 		-- not all bad, for a 'Cuda in disguise
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

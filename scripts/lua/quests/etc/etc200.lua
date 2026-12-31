@@ -54,7 +54,6 @@ MRKR_SIBOLD			= 11081802;
 ENTRY_LEVEL			= 45;
 
 -- Rewards
-REWARD_EXP			= 3500;
 
 function onStart(player, quest)
 	player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_BOUQUET, 1, 1);
@@ -97,9 +96,9 @@ function onTalk(player, quest, npc)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent000");
 		elseif (seq == SEQ_005) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_BOUQUET, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:EndEvent();
 			player:CompleteQuest(quest);
 			return;

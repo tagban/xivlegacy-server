@@ -66,7 +66,6 @@ MRKR_BIDDY			= 11073604;
 FIGHT				= {150, -790.0, 20.6, -1044.0, 3.14};
 
 -- Rewards
-REWARD_EXP			= 1500;
 REWARD_GIL			= 10000;
 
 function onStart(player, quest)
@@ -117,8 +116,8 @@ function onTalk(player, quest, npc)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_000_01");
 	elseif (classId == ENPC_BIDDY and seq == SEQ_015) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_030");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:EndEvent();
 		player:CompleteQuest(quest);

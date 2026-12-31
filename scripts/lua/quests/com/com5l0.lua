@@ -62,7 +62,6 @@ TIME_LIMIT				= 60;		-- minutes, as Bloisirant tells it
 OTHER_IMPERIAL_DEVICES	= {111610, 111810};
 
 -- Rewards (the client's reward sheet row: EXP tier 8 in slot 1, seals in slot 5)
-REWARD_EXP				= 1760;
 REWARD_SEALS			= 1000;
 COMPANY					= 1;
 
@@ -188,9 +187,9 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_020 and classId == GUINCUM) then
 		-- the cell for the Ironworks, and the Maelstrom's way around the Empire
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_025", ALLIANCE);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(BLACKENED_ACCUMULATOR, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

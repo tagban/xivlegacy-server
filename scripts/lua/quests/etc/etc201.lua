@@ -53,7 +53,6 @@ MRKR_AURUM_VALE		= 11081902;
 ENTRY_LEVEL			= 45;
 
 -- Rewards
-REWARD_EXP			= 3500;
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
@@ -104,8 +103,8 @@ function onTalk(player, quest, npc)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_1");
 		elseif (seq == SEQ_010) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:EndEvent();
 			player:CompleteQuest(quest);
 			return;

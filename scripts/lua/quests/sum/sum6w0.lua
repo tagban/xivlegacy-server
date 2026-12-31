@@ -44,7 +44,6 @@ RAID_CONTENT			= 16;		-- Rivenroad (Hard) in the client's raid list
 BOARD					= 1;		-- Dauremant's menu: board the Enterprise
 
 -- Reward (the client's reward sheet row: EXP tier 6 in slot 1, nothing else)
-REWARD_EXP				= 1322;
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
@@ -90,8 +89,8 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_010 and classId == HODDER) then
 		-- welcome back, and a splendid earring
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:EndEvent();
 		player:CompleteQuest(quest);
 		return;

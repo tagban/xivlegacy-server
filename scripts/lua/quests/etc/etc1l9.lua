@@ -133,7 +133,8 @@ function onTalk(player, quest, npc)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", 0, 1, 1);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_CONCH_SHELLS, 1);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_COIF, 1, 1);
 		player:EndEvent();

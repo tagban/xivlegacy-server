@@ -13,7 +13,6 @@ Prereq: Level 30, Any DoW/DoM, Etc1l7 complete
 ]]
 
 -- Rewards (items/gil: ZAM and the client's reward table; the EXP is an estimate)
-REWARD_EXP			= 2000;
 
 -- Sequence Numbers
 SEQ_000	= 0;  -- Kill Gnawing Gnats.
@@ -90,8 +89,8 @@ function onTalk(player, quest, npc, eventName)
 				return;
 			end
 			callClientFunction(player, "delegateEvent", player, quest, "processEventImania");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(8031822, 1, 1); -- Linen Cowl
             player:CompleteQuest(quest);
 		elseif (npcClassId == ENPC_FRANCIS) then

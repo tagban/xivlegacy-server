@@ -37,7 +37,6 @@ MESA					= 1090344;
 MESA_FOOT				= {172, -754.0, 91.3, 279.0, 2.5};	-- set down here when the scouts fall
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
-REWARD_EXP				= 1322;
 REWARD_SEALS			= 1000;
 COMPANY					= 3;
 
@@ -74,8 +73,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == CAHERNAUT and sequence == SEQ_010) then
 		-- what a soldier thinks of, and the script rewritten
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

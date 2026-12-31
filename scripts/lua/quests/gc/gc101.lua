@@ -74,7 +74,6 @@ RAID_CONTENT			= 4;		-- the Bowl of Embers in the client's raid list (its entry 
 
 -- Rewards (the client's reward sheet rows: EXP tier 8 in slot 1, seals in
 -- slot 5: 1000, or 1500 when the party was all of your company)
-REWARD_EXP				= 1760;
 REWARD_SEALS			= 1000;
 
 local function officer()
@@ -177,10 +176,10 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_060 and classId == o.id) then
 		-- the report, and what the Empire may have done to Dalamud
 		callClientFunction(player, "delegateEvent", player, quest, o.finish, NATION);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1, 5);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(HARMONIZING_CRYSTAL, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(INFERNO_FLAMBEAU, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(o.company, REWARD_SEALS);
 		player:EndEvent();
 		player:CompleteQuest(quest);

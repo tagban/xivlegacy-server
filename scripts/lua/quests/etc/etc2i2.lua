@@ -56,7 +56,6 @@ NIGHT_FROM	= 18;
 NIGHT_UNTIL	= 6;
 
 -- Rewards (client reward row: 5,340 exp)
-REWARD_EXP	= 5340;
 
 function eorzeaHour()
 	return math.floor(os.time() / 175) % 24;
@@ -116,8 +115,8 @@ function onTalk(player, quest, npc)
 	elseif (seq == SEQ_010 and classId == FOXE) then
 		-- Foxe is one of them, and his wife went willingly.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:EndEvent();
 		player:CompleteQuest(quest);
 		return;

@@ -13,7 +13,6 @@ Prereq: Level 25, Any DoW/DoM
 ]]
 
 -- Rewards (items/gil: ZAM and the client's reward table; the EXP is an estimate)
-REWARD_EXP			= 1500;
 REWARD_GIL			= 12500;
 
 -- Sequence Numbers
@@ -74,8 +73,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_001) then
 		if (npcClassId == ENPC_ARSCELIN) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
-			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:AddGil(REWARD_GIL);
             player:CompleteQuest(quest);
 		end
