@@ -32,11 +32,15 @@ COMMANDS = {"Mine": (22002, 1200052), "Quarry": (22002, 1200052), "Log": (22003,
 # in names one pool.
 POOL_GAP = 20
 # Spots the client sweep could not walk up to (rocks/trees the collision terrain
-# does not have): (zone, x, z). place() keeps BLOCKED_GAP yalms away from them.
+# does not have), or that a tools/nav walk from the camp doesn't reach: (zone, x, z).
+# place() keeps BLOCKED_GAP yalms away from them.
 BLOCKED = [
     (130, 1177.28, -939.18), (154, 765.55, 1080.95), (172, -1261.04, -160.76),
     (143, 204.56, -204.2), (143, 163.69, -241.0), (150, -127.93, -586.5),
     (172, -1365.59, -164.41), (171, 1246.11, -489.41), (172, -918.98, 364.69),
+    # Camp Tranquil (#874): ledges and knolls a walk from the aetheryte doesn't reach (tools/nav).
+    (154, 691.26, 1091.39), (154, 778.5, 1093.67), (154, 712.51, 1075.37), (154, 745.65, 1082.53),
+    (154, 779.0, 1126.0), (154, 767.94, 1064.78), (154, 784.63, 1104.51),
 ]
 BLOCKED_GAP = 8
 # place -> (region, aetheryte id, grade). Grades per camp from Gamer Escape 1.0 item pages (2010-12;
@@ -46,7 +50,7 @@ PLACES = {
     "Bloodshore": ("La Noscea", 1280005, 3), "Cedarwood": ("La Noscea", 1280007, 4),
     "Iron Lake": ("La Noscea", 1280006, 5), "Bald Knoll": ("La Noscea", 1280004, 5),
     "Bentbranch": ("The Black Shroud", 1280062, 1), "Emerald Moss": ("The Black Shroud", 1280064, 2),
-    "Tranquil Paths": ("The Black Shroud", 1280065, 3), "Humblehearth": ("The Black Shroud", 1280067, 4),
+    "Tranquil Paths": ("The Black Shroud", 1280066, 3), "Humblehearth": ("The Black Shroud", 1280067, 4),
     "Nine Ivies": ("The Black Shroud", 1280063, 5), "Treespeak": ("The Black Shroud", 1280073, 5),
     "Black Brush": ("Thanalan", 1280032, 1), "Drybone": ("Thanalan", 1280033, 2),
     "Horizon's Edge": ("Thanalan", 1280034, 3), "Nophica's Wells": ("Thanalan", 1280042, 4),
@@ -55,12 +59,21 @@ PLACES = {
     "Dragonhead": ("Coerthas", 1280092, 5), "The Fields of Glory": ("Coerthas", 1280094, 4),
     "Riversmeet": ("Coerthas", 1280096, 5),
 }
-# Camps with no 1.x pool of their own whose leves need points: (region, aetheryte id, grade,
-# camp whose pools they reuse, commands). Crimson Bark's fieldcraft leves are level 20 (grade 2).
-REUSE = {"Crimson Bark": ("The Black Shroud", 1280066, 2, "Emerald Moss", ["Mine", "Log", "Fish"])}
+# Camp Tranquil is aetheryte 1280066 (zone 154): the client's Teleport menu lists it after
+# Camp Crimson Bark (1280065, zone 153) and says "Teleporting to Camp Tranquil..." for 1280066,
+# and its fieldcraft leves name Camp Tranquil (#874). Crimson Bark has no 1.x pool and no
+# fieldcraft leve, so no points.
+# Camps with no 1.x pool of their own whose leves need points: name -> (region, aetheryte id,
+# grade, camp whose pools they reuse, commands). None now.
+REUSE = {}
 # Hand-picked points where tools/terrain has no ground (zone 176 has no layout it can read):
 # near the Min200 quest points at Nanawa Mines, which stand at y 168.
-HAND_SPOTS = {("Mine", "Nanawa Mines"): [(58.0, 168.0, -1232.0), (118.0, 168.0, -1272.0), (60.0, 168.0, -1292.0)]}
+# Camp Tranquil's Harvest pool: the 45-80 yalm ring is full there once the knolls a walk
+# can't climb are BLOCKED, so its points stand 85-95 yalms out, on level ground a tools/nav
+# walk from the aetheryte reaches, POOL_GAP+ from the other pools (#874).
+HAND_SPOTS = {("Mine", "Nanawa Mines"): [(58.0, 168.0, -1232.0), (118.0, 168.0, -1272.0), (60.0, 168.0, -1292.0)],
+              ("Harvest", "Tranquil Paths"): [(654.13, -13.05, 1155.07), (813.87, -11.21, 1096.93),
+                                              (750.5, -0.15, 1219.56)]}
 POINTS_PER_POOL = 3
 ATTEMPTS = 3
 # Fishing spots, hand-picked per camp: a dry standing point on the shore and the water it faces,
@@ -68,19 +81,23 @@ ATTEMPTS = 3
 # candidates came from the client's own water (La Noscea's sea plane at y=0, the `attr_*_w`
 # river/pond surfaces in the layouts).
 FISH_SPOTS = {
-    "Bearded Rock": [(-213.67, 0.51, 19.27, -457.3, 74.0)],
-    "Cedarwood": [(772.0, 2.03, 9.0, 961.5, 19.2)],
-    "Bald Knoll": [(-2027.47, 1.91, -1204.68, -2007.5, -1204.7)],
+    "Bearded Rock": [(-206.37, 43.6, 1.59, -225.9, 6.0)],
+    "Cedarwood": [(769.13, 41.7, 12.62, 789.1, 13.6)],
+    "Bald Knoll": [(-2030.0, 38.8, -1185.69, -2010.0, -1185.7)],
     "Skull Valley": [(-1370.0, 0.92, -600.0, -1370.0, -580.0)],
-    "Bloodshore": [(1303.3, 1.5, -890.4, 1483.3, -852.1)],
+    "Bloodshore": [(1295.5, 43.4, -895.03, 1315.1, -890.8)],
     "Iron Lake": [(-64.0, 62.85, -1949.9, 150.2, -1639.0), (-22.5, 63.75, -1942.6, 233.2, -1624.4)],
     "Emerald Moss": [(-1381.3, 28.1, -1953.3, -1710.6, -2146.6), (-1377.3, 28.1, -1993.3, -1702.6, -2226.6), (-1426.7, 28.1, -1954.7, -1801.4, -2149.4)],
     "Nine Ivies": [(1605.1, 15.91, -745.1, 1508.2, -628.2)],
-    "Tranquil Paths": [(-1551.4, -12.3, -626.24, -1536.8, -702.0)],
+    # Camp Tranquil (aetheryte 1280066, zone 154): the pond east shore, found by fish_water.py,
+    # the three nearest the camp that tools/nav plans a walk to, walked to and fished in the
+    # client (2026-12-30, Fisher leves 5264 and 5266 played to the end).
+    "Tranquil Paths": [(590.0, -15.7, 1078.0, 575.9, 1092.1), (582.0, -14.51, 1054.0, 567.9, 1068.1),
+                       (574.0, -15.08, 1030.0, 559.9, 1044.1)],
     "Humblehearth": [(-135.3, -3.74, -446.2, -176.5, -349.2)],
     "Halatali": [(1679.0, 258.56, -253.0, 1659.0, -253.0), (1719.0, 258.4, -181.0, 1739.0, -181.0)],
     "Horizon's Edge": [(-1077.91, 58.99, -77.6, -1077.9, -57.6), (-1154.5, 58.4, 123.7, -995.1, 393.0)],
-    "Nophica's Wells": [(-834.6, 90.4, 324.3, -804.2, 273.4), (-1019.3, 90.4, 321.6, -1173.6, 268.0)],
+    "Nophica's Wells": [(-834.6, 90.4, 324.3, -804.2, 273.4), (-1018.87, 101.8, 321.2, -1037.7, 314.5)],
     "The Fields of Glory": [(1124.78, 217.36, 1447.55, 1144.8, 1447.5), (2088.78, 122.57, 243.55, 2108.8, 243.6)],
     "Bentbranch": [(332.0, -1.01, -451.93, 317.9, -437.8), (360.0, 0.87, -451.93, 380.0, -451.9)],
     "Cassiopeia Hollow": [(1364.0, -61.6, -1029.0, 1349.9, -1043.1), (1298.0, -68.72, -687.0, 1318.0, -687.0)],
@@ -91,12 +108,6 @@ FISH_SPOTS = {
     "Gridania": [(-84.3, 16.76, -1475.8, -104.3, -1475.8)],
     "Ul'dah": [(-177.44, 229.0, 236.03, -163.3, 221.9)],
     "Limsa Lominsa": [(-640.0, 1.0, 405.0, -654.1, 419.1), (-586.0, 0.26, 375.0, -566.0, 375.0)],
-    # Aetheryte 1280066's camp (zone 154), for the Fisher leves 5264 and 5266 that start there:
-    # the pond east shore, found by fish_water.py, the three nearest the camp that tools/nav
-    # plans a walk to, walked to and fished in the client (2026-12-30, 5264 played to the end).
-    # Its pool is Emerald Moss's (REUSE).
-    "Crimson Bark": [(590.0, -15.7, 1078.0, 575.9, 1092.1), (582.0, -14.51, 1054.0, 567.9, 1068.1),
-                     (574.0, -15.08, 1030.0, 559.9, 1044.1)],
     "Riversmeet": [(-1952.0, 251.85, 0.0, -2143.6, 194.7), (-1888.0, 251.85, 192.0, -2015.6, 578.7), (-2080.0, 267.85, 64.0, -2399.6, 322.7)],
 }
 # The other camps' spots were walked to and fished in the client too (2026-11-21). Moved after
@@ -104,6 +115,11 @@ FISH_SPOTS = {
 # aren't solid; Skull Valley's is now on the sand beach west of the spearfishing islet),
 # Halatali's and Horizon's Edge's first (the walk couldn't reach them), and The Fields of
 # Glory's (they stood on the lake flat, which has no floor).
+# #689 (#683) later moved eight spots that stood down on the water up onto the cliff edge over
+# it, where a walk from the aetheryte ends (the client offers a point's push circle only at
+# about its own height): the Fish spots of Bearded Rock, Bald Knoll, Bloodshore and Cedarwood,
+# Nophica's Wells' second one, and the Spearfish spots of Skull Valley and Cedarwood. Their
+# water point is set 20 yalms out along the facing they had before the move.
 # Fishing spots that were moved: their old places stay taken so the client-tested points of
 # the other pools around them don't move. zone -> [(x, y, z)]
 KEEP_CLEAR = {171: [(1659.3, 258.5, -254.3)]}  # Halatali's first fish spot
@@ -121,7 +137,7 @@ SPEAR_SPOTS = {
     "Bearded Rock": [(-46.03, 1.9, 216.53, -26.0, 216.5), (-302.03, 1.66, -87.47, -282.0, -87.5)],
     "Bentbranch": [(316.0, -4.0, -439.93, 330.1, -454.1), (428.0, -0.7, -455.93, 448.0, -455.9)],
     "Bloodshore": [(1263.29, 0.24, -824.69, 1283.3, -824.7), (1263.29, 0.23, -768.69, 1283.3, -768.7)],
-    "Cedarwood": [(778.47, 1.57, 54.8, 798.5, 54.8), (742.47, 0.94, 102.8, 762.5, 102.8)],
+    "Cedarwood": [(793.88, 22.2, 63.09, 813.9, 63.1), (736.63, 54.8, 83.24, 756.6, 83.3)],
     "Drybone": [(1342.9, 258.86, -144.2, 1357.0, -130.1), (1198.9, 258.92, -136.2, 1218.9, -136.2)],
     "Emerald Moss": [(-1402.3, 28.0, -1953.3, -1382.3, -1953.3), (-1377.3, 28.0, -2014.3, -1377.3, -1994.3)],
     "Halatali": [(1668.3, 258.73, -272.3, 1668.3, -252.3), (1710.3, 259.12, -200.3, 1730.3, -200.3)],
@@ -130,9 +146,12 @@ SPEAR_SPOTS = {
     "Iron Lake": [(-40.5, 63.95, -1951.6, -20.5, -1951.6), (-31.5, 63.41, -1924.6, -45.6, -1910.5)],
     "Nine Ivies": [(1596.1, 15.2, -763.1, 1610.2, -777.2), (1596.1, 14.93, -727.1, 1582.0, -713.0)],
     "Nophica's Wells": [(-825.6, 91.04, 306.3, -825.6, 326.3), (-1037.3, 90.19, 312.6, -1017.3, 312.6)],
-    "Skull Valley": [(-1059.88, 0.31, -596.79, -1039.9, -596.8)],
+    "Skull Valley": [(-1038.9, 43.6, -577.22, -1018.9, -577.2)],
     "The Fields of Glory": [(2112.78, 120.34, 311.55, 2132.8, 311.6), (2128.78, 121.9, 299.55, 2148.8, 299.6)],
-    "Tranquil Paths": [(-1560.4, -14.87, -644.24, -1546.3, -630.1), (-1584.4, -15.09, -635.24, -1604.4, -635.2)],
+    # Camp Tranquil's pond, from fish_water.py (2026-12-31), POOL_GAP+ from its Fish spots.
+    # The pond's west shore is cut off from the camp on foot (tools/nav); these two are on its
+    # south shore, the nearest spots fish_water.py finds that a walk from the aetheryte reaches.
+    "Tranquil Paths": [(818.0, -15.78, 1394.0, 832.1, 1408.1), (794.0, -15.02, 1402.0, 794.0, 1422.0)],
 }
 # Fish pools of the open dungeons: place -> (zone, layout offset). Their spots are in
 # FISH_SPOTS; the pools keep their own grade.
