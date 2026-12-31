@@ -13477,6 +13477,109 @@ async fn hand_in_fieldcraft_leve_grants_gil_and_clears_journal() {
     assert_eq!(rows, 0);
 }
 
+/// #941: a monster drop of a Unique item the picked player already holds
+/// is skipped for them; one who doesn't hold it gets it.
+#[tokio::test]
+async fn a_unique_drop_is_skipped_for_a_player_who_holds_it() {
+    use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
+    use common::db::ConnCallExt;
+    const RING: u32 = 90_941_002;
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    db.conn_for_test()
+        .call_db(move |c| {
+            c.execute(
+                "INSERT INTO gamedata_items (catalogID, maxStack, isRare) VALUES (:i, 1, 1)",
+                common::sql::named_params! { ":i": RING },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let registry = Arc::new(ActorRegistry::new());
+    let world = Arc::new(WorldManager::new());
+    for (chara, holds) in [(941_011u32, true), (941_012u32, false)] {
+        let h = ActorHandle::new(
+            chara,
+            ActorKindTag::Player,
+            180,
+            chara,
+            crate::actor::Character::new(chara),
+        );
+        registry.insert(h.clone()).await;
+        if holds {
+            db.add_harvest_item(chara, RING, 1, 1).await.unwrap();
+        }
+        crate::runtime::dispatcher::award_drops(
+            vec![crate::drops::Drop::Item {
+                item_id: RING,
+                quantity: 1,
+                quality: 1,
+            }],
+            &[h],
+            &registry,
+            &world,
+            &db,
+            None,
+        )
+        .await;
+        assert_eq!(
+            db.item_count(chara, 0, RING).await.unwrap(),
+            1,
+            "player {chara}"
+        );
+    }
+}
+
+/// #941: a held Unique reward item is skipped at hand-in, and the rest of
+/// the reward still goes; not held, it is given.
+#[tokio::test]
+async fn hand_in_skips_a_held_unique_reward_and_pays_the_rest() {
+    use crate::runtime::quest_apply::apply_regional_leve_hand_in;
+    use common::db::ConnCallExt;
+    const RING: u32 = 90_941_001;
+
+    for (chara, holds) in [(206u32, true), (207u32, false)] {
+        let (db, registry, lua) = setup_completed_leve(chara, 130_001, 0, 0).await;
+        db.conn_for_test()
+            .call_db(move |c| {
+                c.execute(
+                    "INSERT INTO gamedata_items (catalogID, maxStack, isRare) VALUES (:i, 1, 1)",
+                    common::sql::named_params! { ":i": RING },
+                )?;
+                c.execute(
+                    "UPDATE gamedata_regional_leves SET rewardItemId1 = :i, rewardQuantity1 = 1 \
+                     WHERE id = 130001",
+                    common::sql::named_params! { ":i": RING },
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let resolver = db.load_regional_leve_resolver().await.unwrap();
+        lua.catalogs().install_regional_leve_resolver(resolver);
+        if holds {
+            db.add_harvest_item(chara, RING, 1, 1).await.unwrap();
+        }
+
+        let outcome =
+            apply_regional_leve_hand_in(chara, 130_001, &registry, None, &db, Some(&lua)).await;
+        assert!(outcome.applied);
+        assert_eq!(outcome.gil_granted, 200, "the gil still goes");
+        let rings = db.item_count(chara, 0, RING).await.unwrap();
+        if holds {
+            assert_eq!(outcome.item_granted, None);
+            assert_eq!(rings, 1, "no second copy");
+        } else {
+            assert_eq!(outcome.item_granted, Some((RING, 1)));
+            assert_eq!(rings, 1);
+        }
+    }
+}
+
 /// Battlecraft hand-in for a player who has NOT joined a GC:
 /// gil grants, seals do not.
 #[tokio::test]

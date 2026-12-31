@@ -5991,7 +5991,7 @@ fn roll_kill_drops(drop_list_id: u32, element: u8, mob_level: i16) -> Vec<crate:
 /// them all who got what. The client already prints "You obtain N gil." to
 /// whoever gets gil, so that player gets no extra gil line; item lines go
 /// to everyone.
-async fn award_drops(
+pub(crate) async fn award_drops(
     got: Vec<crate::drops::Drop>,
     sharers: &[crate::runtime::actor_registry::ActorHandle],
     registry: &ActorRegistry,
@@ -6022,6 +6022,19 @@ async fn award_drops(
                 quantity,
                 quality,
             } => {
+                // A Unique item they already hold: gone for them, with
+                // 40279; no reroll (#941, our choice).
+                if crate::runtime::unique_items::skip_for(
+                    db,
+                    who.actor_id,
+                    item_id,
+                    registry,
+                    Some(world),
+                )
+                .await
+                {
+                    continue;
+                }
                 crate::runtime::quest_apply::apply_add_item_quality(
                     who.actor_id,
                     crate::inventory::PKG_NORMAL,

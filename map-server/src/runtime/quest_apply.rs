@@ -6610,7 +6610,20 @@ pub async fn apply_regional_leve_hand_in(
     }
     let item_id = data.reward_item_id.get(band).copied().unwrap_or(0);
     let item_qty = data.reward_quantity.get(band).copied().unwrap_or(0);
-    if item_id > 0 && item_qty > 0 {
+    // A Unique reward item they already hold is skipped (40279); the rest
+    // of the reward still goes (#941, our choice: a leve never sticks).
+    if item_id > 0
+        && item_qty > 0
+        && crate::runtime::unique_items::skip_for(db, player_id, item_id as u32, registry, world)
+            .await
+    {
+        tracing::info!(
+            player = player_id,
+            leve = leve_id,
+            item = item_id,
+            "LeveHandIn: Unique reward already held; skipped",
+        );
+    } else if item_id > 0 && item_qty > 0 {
         if let Err(e) = db
             .add_harvest_item(player_id, item_id as u32, item_qty, 1)
             .await
