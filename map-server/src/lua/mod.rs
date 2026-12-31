@@ -1648,7 +1648,7 @@ impl LuaEngine {
             bags.0.remove(&player_id);
         }
         let parked_queue_ptr = format!("{:p}", std::sync::Arc::as_ptr(&parked.queue));
-        let commands = CommandQueue::drain(&parked.queue);
+        let mut commands = CommandQueue::drain(&parked.queue);
         // DIAGNOSTIC (Garlemald-Server #46): show exactly which commands a
         // resumed coroutine drained + the queue ptr it drained from, so a live
         // Isandorel-talk repro reveals whether `QuestIncCounter` is present
@@ -1679,8 +1679,11 @@ impl LuaEngine {
                 tracing::warn!(
                     player = player_id,
                     error = %e,
-                    "fire_player_event: coroutine resume errored — coroutine dropped",
+                    "fire_player_event: coroutine resume errored — coroutine dropped; ending the event",
                 );
+                // Nothing will resume this event again: end it, or the
+                // client keeps the window open until a relog (#904).
+                ensure_end_event(&mut commands, player_id);
             }
         }
         Some(commands)
@@ -1696,6 +1699,22 @@ impl LuaEngine {
             YieldDirective::WaitEvent(pid) => scheduler.park_event(pid, parked),
             YieldDirective::Finished | YieldDirective::Other => { /* drop */ }
         }
+    }
+}
+
+/// Add an `EndEvent` for the player's current event unless the commands
+/// already end it: for a script that died part way (#904). Owner 0 and no
+/// name end whatever event the player is in (`lua_bridge`).
+pub fn ensure_end_event(commands: &mut Vec<LuaCommand>, player_id: u32) {
+    if !commands
+        .iter()
+        .any(|c| matches!(c, LuaCommand::EndEvent { .. }))
+    {
+        commands.push(LuaCommand::EndEvent {
+            player_id,
+            event_owner: 0,
+            event_name: String::new(),
+        });
     }
 }
 
@@ -3065,6 +3084,75 @@ mod tests {
                 result.commands,
             );
         }
+    }
+
+    /// #904: an NPC script that errors after the client answers still ends
+    /// the event; one that ends it itself gets no second EndEvent.
+    #[test]
+    fn npc_script_that_dies_on_resume_ends_the_event() {
+        let dir = std::env::temp_dir().join(format!("npc904-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("Dies.lua");
+        std::fs::write(
+            &script,
+            "require(\"global\")\n\
+             function onEventStarted(player, npc, trigger)\n\
+               local choice = callClientFunction(player, \"askSomething\")\n\
+               if choice == 1 then player:EndEvent() return end\n\
+               local x = nil + choice\n\
+             end\n",
+        )
+        .unwrap();
+        let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
+        let engine = LuaEngine::new(root);
+        let start = || {
+            let npc = LuaNpcSpec {
+                actor_id: 0x4400_0051,
+                name: "dies".to_string(),
+                class_name: "Dies".to_string(),
+                class_path: "/Chara/Npc/Dies".to_string(),
+                unique_id: "dies".to_string(),
+                zone_id: 230,
+                zone_name: "sea0Town01".to_string(),
+                state: 0,
+                pos: (0.0, 0.0, 0.0),
+                rotation: 0.0,
+                actor_class_id: 1,
+                quest_graphic: 0,
+            };
+            let snapshot = userdata::PlayerSnapshot {
+                actor_id: 42,
+                zone_id: 230,
+                ..Default::default()
+            };
+            let started = engine.call_npc_on_event_started(
+                &script,
+                snapshot,
+                npc,
+                "talkDefault".to_string(),
+                1,
+                Vec::new(),
+            );
+            assert!(started.error.is_none(), "{:?}", started.error);
+        };
+        let ends = |cmds: &[LuaCommand]| {
+            cmds.iter()
+                .filter(|c| matches!(c, LuaCommand::EndEvent { player_id: 42, .. }))
+                .count()
+        };
+
+        start();
+        let died = engine
+            .fire_player_event_and_drain(42, &[common::luaparam::LuaParam::Int32(2)])
+            .expect("the script waits on the client");
+        assert_eq!(ends(&died), 1, "a dead script must end the event: {died:?}");
+
+        start();
+        let clean = engine
+            .fire_player_event_and_drain(42, &[common::luaparam::LuaParam::Int32(1)])
+            .expect("the script waits on the client");
+        assert_eq!(ends(&clean), 1, "one EndEvent, not two: {clean:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #464: talk to an airship counter (`PopulaceFlyingShip.lua`) as the

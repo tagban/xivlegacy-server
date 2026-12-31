@@ -828,7 +828,7 @@ async fn dispatch_npc_event_started(
     })
     .await;
 
-    let (commands, hook_err) = match result {
+    let (mut commands, hook_err) = match result {
         Ok(r) => (r.commands, r.error.map(|e| format!("{e}"))),
         Err(join_err) => {
             tracing::warn!(
@@ -836,16 +836,19 @@ async fn dispatch_npc_event_started(
                 owner = owner_actor_id,
                 "NPC onEventStarted dispatch panicked",
             );
-            return;
+            (Vec::new(), Some(format!("panicked: {join_err}")))
         }
     };
     if let Some(e) = hook_err {
-        tracing::debug!(
+        tracing::warn!(
             error = %e,
             owner = owner_actor_id,
             event = %event_name,
-            "NPC onEventStarted errored",
+            "NPC onEventStarted errored; ending the event",
         );
+        // A script that dies must still end the event, or the client waits
+        // on it with the window open until a relog (#904).
+        crate::lua::ensure_end_event(&mut commands, player_actor_id);
     }
     if !commands.is_empty() {
         // Event-flavoured commands (RunEventFunction / EndEvent /
