@@ -5110,9 +5110,10 @@ pub async fn send_hotbar_slot_update(
 ///     class asks the DB (`db.find_first_command_slot`, pmeteor
 ///     `Database.FindFirstCommandSlot`).
 ///   * job mirror: `convert_class_id_to_job_id` — when the job id
-///     differs, the same command also lands in the JOB's first open DB
-///     slot, DB-only (Player.cs:2987-2989; the job bar isn't the live
-///     one here, so no mirror / wire writes).
+///     differs, the same command also lands in the JOB's first open
+///     slot (Player.cs:2987-2989). Whichever of the two bars is live
+///     (`CharaState::bar_owner`: the job's while on the job) is mirrored
+///     and sent; the other is DB-only.
 ///   * new skills start ON COOLDOWN: `recast_end = now + maxRecastTime`
 ///     (pmeteor `EquipAbility`, Player.cs:2568 — `recastEnd =
 ///     UnixTimeStampUTC() + maxRecastTime`, 5 s fallback when the
@@ -5145,12 +5146,19 @@ pub async fn equip_abilities_at_level(
     let Some(handle) = registry.get(actor_id).await else {
         return;
     };
-    let is_active_class = {
-        let c = handle.character.read().await;
-        c.chara.class as i32 == class_id as i32
-    };
+    // The live bar is the class's when on the class and the job's when on
+    // its job. Only the live one is mirrored in memory and sent to the
+    // client; the other is written to the DB only. Comparing
+    // `chara.class` alone took the class bar for live while on the job,
+    // so class slots landed in the job's live bar (#900).
+    let live_bar = handle.character.read().await.chara.bar_owner();
     let now_unix = common::utils::unix_timestamp();
     let job_id = crate::actor::Player::convert_class_id_to_job_id(class_id);
+    let bars: &[u8] = if job_id != class_id {
+        &[class_id, job_id]
+    } else {
+        &[class_id]
+    };
     for command_id in unlocked {
         // pmeteor `EquipAbility`: `maxRecastTime = ability != null ?
         // ability.maxRecastTimeSeconds : 5` — the fresh skill starts
@@ -5164,43 +5172,47 @@ pub async fn equip_abilities_at_level(
             .unwrap_or(5);
         let recast_end = now_unix.saturating_add(max_recast_s);
 
-        // --- class bar -------------------------------------------------
-        let slot = if is_active_class {
-            let c = handle.character.read().await;
-            first_free_hotbar_slot(&c.chara.hotbar)
-        } else {
-            match db.find_first_command_slot(actor_id, class_id).await {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::warn!(
-                        actor = actor_id, class = class_id, command_id,
-                        err = %e,
-                        "EquipAbilitiesAtLevel: find_first_command_slot failed",
-                    );
-                    continue;
+        for &bar in bars {
+            let live = bar == live_bar;
+            let slot = if live {
+                let c = handle.character.read().await;
+                first_free_hotbar_slot(&c.chara.hotbar)
+            } else {
+                match db.find_first_command_slot(actor_id, bar).await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!(
+                            actor = actor_id, bar, command_id,
+                            err = %e,
+                            "EquipAbilitiesAtLevel: find_first_command_slot failed",
+                        );
+                        continue;
+                    }
                 }
+            };
+            if slot >= HOTBAR_SLOTS {
+                // Keep the learn message (emit_exp_property_updates owns it) —
+                // only the auto-equip is skipped.
+                tracing::warn!(
+                    actor = actor_id,
+                    bar,
+                    command_id,
+                    "EquipAbilitiesAtLevel: hotbar full — learn message only, no auto-equip",
+                );
+                continue;
             }
-        };
-        if slot >= HOTBAR_SLOTS {
-            // Keep the learn message (emit_exp_property_updates owns it) —
-            // only the auto-equip is skipped.
-            tracing::warn!(
-                actor = actor_id,
-                class = class_id,
-                command_id,
-                "EquipAbilitiesAtLevel: hotbar full — learn message only, no auto-equip",
-            );
-        } else if let Err(e) = db
-            .equip_ability(actor_id, class_id, slot, u32::from(command_id), recast_end)
-            .await
-        {
-            tracing::warn!(
-                actor = actor_id, class = class_id, command_id, slot,
-                err = %e,
-                "EquipAbilitiesAtLevel: DB persist failed",
-            );
-        } else {
-            if is_active_class {
+            if let Err(e) = db
+                .equip_ability(actor_id, bar, slot, u32::from(command_id), recast_end)
+                .await
+            {
+                tracing::warn!(
+                    actor = actor_id, bar, command_id, slot,
+                    err = %e,
+                    "EquipAbilitiesAtLevel: DB persist failed",
+                );
+                continue;
+            }
+            if live {
                 // Mirror the in-memory CharaState hotbar (same shape as
                 // `apply_equip_ability`) so PlayerSnapshot builds and
                 // subsequent slot searches see the equip immediately.
@@ -5226,50 +5238,13 @@ pub async fn equip_abilities_at_level(
             tracing::info!(
                 actor = actor_id,
                 class = class_id,
+                bar,
+                live,
                 level = at_level,
                 command_id,
                 slot,
                 "EquipAbilitiesAtLevel: auto-equipped",
             );
-        }
-
-        // --- job-bar mirror (DB-only) -----------------------------------
-        if job_id != class_id {
-            match db.find_first_command_slot(actor_id, job_id).await {
-                Ok(job_slot) if job_slot < HOTBAR_SLOTS => {
-                    if let Err(e) = db
-                        .equip_ability(
-                            actor_id,
-                            job_id,
-                            job_slot,
-                            u32::from(command_id),
-                            recast_end,
-                        )
-                        .await
-                    {
-                        tracing::warn!(
-                            actor = actor_id, job = job_id, command_id, slot = job_slot,
-                            err = %e,
-                            "EquipAbilitiesAtLevel: job-mirror DB persist failed",
-                        );
-                    }
-                }
-                Ok(_) => {
-                    tracing::warn!(
-                        actor = actor_id,
-                        job = job_id,
-                        command_id,
-                        "EquipAbilitiesAtLevel: job hotbar full — mirror skipped",
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        actor = actor_id, job = job_id, command_id,
-                        err = %e,
-                        "EquipAbilitiesAtLevel: job-mirror find_first_command_slot failed",
-                    );
-                }
-            }
         }
     }
 }

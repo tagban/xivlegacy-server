@@ -3498,7 +3498,9 @@ async fn resolve_action(
                 let delay_ms = a.get_attack_delay_ms();
                 a.add_tp((f64::from(delay_ms) / 1000.0 * 100.0) as i32);
             }
-            let class_id = a.chara.class.max(0) as u8;
+            // The live bar's owner: on a job that is the job, whose bar
+            // is a different set of rows from the class's (#900).
+            let class_id = a.chara.bar_owner();
             let slot0 = a
                 .chara
                 .hotbar
