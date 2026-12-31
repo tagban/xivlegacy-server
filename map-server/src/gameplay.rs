@@ -68,6 +68,12 @@ pub struct EconomySection {
     /// Player-to-player trading (#914). On by default; off refuses every
     /// trade request with the client's own "Your trade request fails."
     pub player_trade: bool,
+    /// Player bazaars (#914). On by default; off refuses listing and
+    /// buying with our "The bazaar isn't available yet." line.
+    pub player_bazaar: bool,
+    /// The share of a bazaar sale the seller pays as tax, percent of the
+    /// total, rounded down. 5 is Project Meteor's figure; no 1.0 source.
+    pub bazaar_tax_percent: i64,
 }
 
 impl Default for EconomySection {
@@ -77,6 +83,8 @@ impl Default for EconomySection {
             chocobo_price_percent: CHOCOBO_PRICE.retail,
             gil_drop_percent: GIL_DROP.retail,
             player_trade: true,
+            player_bazaar: true,
+            bazaar_tax_percent: BAZAAR_TAX.retail,
         }
     }
 }
@@ -342,6 +350,17 @@ pub const GIL_DROP: Bounded<i64> = Bounded {
     breaks: "past 100x a few leves pass the 32-bit gil limit",
 };
 
+/// The seller's tax on a bazaar sale, percent of the total (rounded down).
+/// 5 is Project Meteor's rate; no 1.0 source gives one.
+pub const BAZAAR_TAX: Bounded<i64> = Bounded {
+    name: "economy.bazaar_tax_percent",
+    retail: 5,
+    safe: 0..=20,
+    hard: 0..=100,
+    risky: "above 20% selling to another player loses to selling to an NPC",
+    breaks: "at 100% the seller gets nothing for a sale",
+};
+
 /// The chance of each monster item drop. The final chance is capped at 100%.
 pub const DROP_RATE: Bounded<i64> = Bounded {
     name: "drops.drop_rate_percent",
@@ -449,6 +468,10 @@ pub struct Gameplay {
     pub shard_trade_in_marks: u32,
     /// Players may trade with each other (#914).
     pub player_trade: bool,
+    /// Players may run bazaars (#914).
+    pub player_bazaar: bool,
+    /// Seller's tax on a bazaar sale, percent, 0..=100.
+    pub bazaar_tax_percent: u8,
 }
 
 impl Gameplay {
@@ -476,6 +499,8 @@ impl Gameplay {
         boss_damage_percent: 100,
         shard_trade_in_marks: 0,
         player_trade: true,
+        player_bazaar: true,
+        bazaar_tax_percent: 5,
     };
 
     /// What a server runs with no settings file: retail, except the quest
@@ -521,6 +546,8 @@ impl Gameplay {
             boss_damage_percent: BOSS_DAMAGE.apply(m.boss_percent) as u32,
             shard_trade_in_marks: SHARD_TRADE_IN.apply(gm.shard_trade_in) as u32,
             player_trade: e.player_trade,
+            player_bazaar: e.player_bazaar,
+            bazaar_tax_percent: BAZAAR_TAX.apply(e.bazaar_tax_percent) as u8,
         }
     }
 
@@ -625,6 +652,8 @@ pub fn install(g: Gameplay) {
         boss_damage_percent = g.boss_damage_percent,
         shard_trade_in_marks = g.shard_trade_in_marks,
         player_trade = g.player_trade,
+        player_bazaar = g.player_bazaar,
+        bazaar_tax_percent = g.bazaar_tax_percent,
         "gameplay settings",
     );
 }
@@ -683,6 +712,8 @@ mod tests {
                 chocobo_price_percent: -1,
                 gil_drop_percent: 20_000,
                 player_trade: false,
+                player_bazaar: false,
+                bazaar_tax_percent: 400,
             },
             drops: DropsSection {
                 drop_rate_percent: 99_999,
@@ -728,6 +759,8 @@ mod tests {
         assert_eq!(g.leve_allowance_cap, 1);
         assert_eq!(g.leve_allowance_refill_amount, 999);
         assert_eq!(g.leve_allowance_refill_hours, 1);
+        assert_eq!(g.bazaar_tax_percent, 100);
+        assert!(!g.player_bazaar);
     }
 
     #[test]

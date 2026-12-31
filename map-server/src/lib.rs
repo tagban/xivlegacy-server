@@ -39,6 +39,7 @@ mod actor;
 mod atomos;
 mod autotranslate;
 mod battle;
+mod bazaar_plan;
 mod bug_report;
 mod command_actors;
 mod command_permissions;

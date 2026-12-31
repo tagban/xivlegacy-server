@@ -3165,6 +3165,8 @@ impl WorldManager {
         subpackets.push(tx::actor_inventory::build_inventory_begin_change(
             actor_id, true,
         ));
+        // Listings in the bazaar (bag 7): the seller flag goes out below.
+        let mut bazaar_selling = false;
         for (cap, code) in [
             (200u16, 0u16),
             (320, 99),
@@ -3179,6 +3181,9 @@ impl WorldManager {
                 .get_item_package(actor_id, code as u32)
                 .await
                 .unwrap_or_default();
+            if code == crate::inventory::PKG_BAZAAR {
+                bazaar_selling = rows.iter().any(|r| r.tag.bazaar_mode != 0);
+            }
             subpackets.push(tx::actor_inventory::build_inventory_set_begin(
                 actor_id, cap, code,
             ));
@@ -3296,6 +3301,12 @@ impl WorldManager {
                 }
             }
             subpackets.extend(b.done());
+        }
+        // A player with listings up shows the bazaar mark (#914), as
+        // Meteor's GetInitPackets `charaWork.eventTemp.bazaarRetail`.
+        crate::runtime::bazaar_apply::set_selling(actor_id, bazaar_selling);
+        if bazaar_selling {
+            subpackets.extend(crate::runtime::bazaar_apply::flag_packets(actor_id, true));
         }
         // Post-init property emission — C# `PostUpdate` drives these on
         // the first tick after spawn, but the client's
@@ -4831,6 +4842,10 @@ impl WorldManager {
             };
             let mut bundle = Vec::new();
             push_other_player_spawn(&mut bundle, &*handle.character.read().await);
+            // Their bazaar mark (#914).
+            if crate::runtime::bazaar_apply::is_selling(*id) {
+                bundle.extend(crate::runtime::bazaar_apply::flag_packets(*id, true));
+            }
             for mut sub in bundle {
                 sub.set_target_id(session_id);
                 client.send_bytes(sub.to_bytes()).await;

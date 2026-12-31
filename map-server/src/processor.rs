@@ -7829,6 +7829,15 @@ impl PacketProcessor {
                 snapshot.slots_unread = true;
             }
         }
+        // Unread listings would hide a Unique item up for sale: refuse
+        // adds then, as for unread totals.
+        match self.db.listed_item_ids(snapshot.actor_id).await {
+            Ok(ids) => snapshot.listed = ids,
+            Err(e) => {
+                tracing::warn!(player = snapshot.actor_id, err = %e, "quest hook: bazaar listings failed");
+                snapshot.slots_unread = true;
+            }
+        }
         match self.db.item_slots(snapshot.actor_id).await {
             Ok(slots) => snapshot.inventory_slots = slots,
             Err(e) => {
@@ -9654,6 +9663,24 @@ impl PacketProcessor {
                 .abandon_leve_from_journal(handle, command_actor_id, &event_name, &lua_params)
                 .await
         {
+            return;
+        }
+        // The bazaar's browse window waits for the seller's listings: check
+        // the seller first, and don't open it for one who can't be browsed
+        // (#914).
+        if command_name == "BazaarCheckCommand"
+            && !crate::runtime::bazaar_apply::check(&self.registry, &self.world, handle.actor_id)
+                .await
+        {
+            Box::pin(self.apply_event_script_commands(
+                handle,
+                vec![crate::lua::command::LuaCommand::EndEvent {
+                    player_id: handle.actor_id,
+                    event_owner: command_actor_id,
+                    event_name: event_name.clone(),
+                }],
+            ))
+            .await;
             return;
         }
         let Some(lua) = self.lua.as_ref() else {
@@ -12521,27 +12548,39 @@ impl PacketProcessor {
         Ok(())
     }
 
-    /// Phase 8b retainer routing stub. The real retainer item-package
-    /// response comes from the retainer's own `ItemPackage` map; this
-    /// handler logs and tees off to the right actor id so the Phase 3
-    /// retainer type stays authoritative.
-    async fn handle_item_package_request(&self, session_id: u32, _data: &[u8]) -> Result<()> {
+    /// 0x0131: the client asks for an actor's item package (Meteor's
+    /// `UpdateItemPackagePacket`: actor id u32, package u32). The bazaar
+    /// window asks for the seller's bazaar this way and shows "Loading..."
+    /// until it arrives (#914). Other packages (a retainer's) aren't
+    /// answered yet.
+    async fn handle_item_package_request(&self, session_id: u32, data: &[u8]) -> Result<()> {
         let Some(handle) = self.registry.by_session(session_id).await else {
             return Ok(());
         };
-        let spawned_retainer = {
-            let _ = handle;
-            // PlayerHelperState lives on the Player struct, not
-            // Character — we don't have direct access here yet.
-            // Phase 8b leaves the full routing path for the wiring
-            // sprint that gives the processor access to Player state.
-            0u32
+        let word = |i: usize| {
+            data.get(i..i + 4)
+                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
-        tracing::debug!(
+        let (Some(actor), Some(package)) = (word(0), word(4)) else {
+            return Ok(());
+        };
+        tracing::info!(
             session = session_id,
-            retainer = spawned_retainer,
-            "item package request (retainer route pending Player state plumbing)",
+            viewer = handle.actor_id,
+            actor,
+            package,
+            "item package request",
         );
+        if package == u32::from(crate::inventory::PKG_BAZAAR) {
+            crate::runtime::bazaar_apply::show(
+                &self.registry,
+                &self.world,
+                &self.db,
+                handle.actor_id,
+                actor,
+            )
+            .await;
+        }
         Ok(())
     }
 }
@@ -12755,6 +12794,7 @@ pub(crate) fn build_player_snapshot_for_login(
         unlocked_aetherytes: c.chara.unlocked_aetherytes.iter().copied().collect(),
         traits: Vec::new(),
         inventory: Vec::new(),
+        listed: Vec::new(),
         inventory_slots: Vec::new(),
         slots_unread: false,
         fishing_tackle: None,

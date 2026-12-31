@@ -2,31 +2,19 @@
 
 BazaarCheckCommand Script
 
-Handles what happens when you examine a player's bazaar
+Opens another player's bazaar (#914). The client's browse window
+(processChackBazaar) then asks the server for the seller's bag 7 itself
+(packet 0x0131), and shows "Loading..." until it arrives.
 
 --]]
 
 require ("global")
 
-function onEventStarted(player, actor, triggerName, name, arg1, arg2, arg3, bazaarActorId)	
-	-- Not built yet (#914): tell the player and stop here.
-	do notYetAvailable(player, BAZAAR_NOT_AVAILABLE); return; end
-
-	local bazaarActor = nil;
-
-	if (name ~= nil) then
-		bazaarActor = player:GetZone():FindPCInZone(name);
-	elseif (bazaarActorId ~= nil) then
-		bazaarActor = player:GetZone():FindActorInArea(bazaarActorId);
+function onEventStarted(player, actor, triggerName, name, arg1, arg2, arg3, bazaarActorId)
+	if (not BazaarEnabled()) then
+		notYetAvailable(player, BAZAAR_NOT_AVAILABLE);
+		return;
 	end
-	
-	if (bazaarActor ~= nil) then
-		player:SendMessage(MESSAGE_TYPE_SYSTEM_ERROR, "", "Currently disabled due to freezing characters.");
-		--callClientFunction(player, "delegateCommand", GetStaticActor("BazaarCheckCommand"), "processChackBazaar");		
-	else
-		--Show error
-	end
-	
+	callClientFunction(player, "delegateCommand", GetStaticActor("BazaarCheckCommand"), "processChackBazaar");
 	player:EndEvent();
-	
 end

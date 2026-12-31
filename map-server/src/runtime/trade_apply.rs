@@ -858,7 +858,14 @@ fn pair_problem_text(why: PairProblem) -> Option<u32> {
     }
 }
 
-async fn spot(registry: &ActorRegistry, world: &WorldManager, lua: Lua<'_>, actor: u32) -> Spot {
+/// Where `actor` is now (zone, private area, copy, position), for the
+/// trade and bazaar checks. `lua` is only needed for `event_owner`.
+pub(crate) async fn spot(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    lua: Lua<'_>,
+    actor: u32,
+) -> Spot {
     let mut s = Spot {
         actor,
         online: false,
@@ -1332,6 +1339,17 @@ mod tests {
         // Package 1 (the client's 1-based bag) isn't a package we take.
         assert_eq!(
             resolve_offer(ME, table(ME, 1, 0), 1, &bag),
+            Err(OfferProblem::NoSuchRow)
+        );
+    }
+
+    /// A bazaar listing (bag 7) can't be offered in a trade (#914): it is
+    /// taken down first.
+    #[test]
+    fn a_bazaar_listing_is_not_offered() {
+        let listed = vec![row(20, 3_020_001, 5, 7, 0)];
+        assert_eq!(
+            resolve_offer(ME, table(ME, 7, 0), 1, &listed),
             Err(OfferProblem::NoSuchRow)
         );
     }

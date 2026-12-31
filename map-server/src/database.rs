@@ -2847,14 +2847,18 @@ impl Database {
         player.bonus_points = self.load_bonus_points(chara_id).await.unwrap_or_default();
         player.npc_linkshells = self.load_npc_linkshells(chara_id).await.unwrap_or_default();
 
+        // The packages by their DB / wire numbers (inventory::PKG_*); the
+        // bazaar is 7, not the old 0-5 order's 3 (#914).
+        use crate::inventory as inv;
         for (target, ty) in [
-            (&mut player.inventory_normal, 0u32),
-            (&mut player.inventory_key_items, 1),
-            (&mut player.inventory_currency, 2),
-            (&mut player.inventory_bazaar, 3),
-            (&mut player.inventory_meldrequest, 4),
-            (&mut player.inventory_loot, 5),
+            (&mut player.inventory_normal, inv::PKG_NORMAL),
+            (&mut player.inventory_key_items, inv::PKG_KEYITEMS),
+            (&mut player.inventory_currency, inv::PKG_CURRENCY_CRYSTALS),
+            (&mut player.inventory_bazaar, inv::PKG_BAZAAR),
+            (&mut player.inventory_meldrequest, inv::PKG_MELDREQUEST),
+            (&mut player.inventory_loot, inv::PKG_LOOT),
         ] {
+            let ty = u32::from(ty);
             *target = self
                 .get_item_package(chara_id, ty)
                 .await
@@ -3942,6 +3946,12 @@ impl Database {
         item_package: u16,
         slot: u16,
     ) -> Result<Option<(u64, u32)>> {
+        // A bazaar listing (bag 7) can't be equipped or used: it is taken
+        // down first (#914). Every caller resolves a client's item
+        // reference here.
+        if item_package == crate::inventory::PKG_BAZAAR {
+            return Ok(None);
+        }
         let v = self
             .conn
             .call_db(move |c| {
@@ -6483,7 +6493,7 @@ impl Database {
                     r"SELECT ci.itemPackage, ci.slot, i.itemId, i.quantity, i.quality
                       FROM characters_inventory ci
                       JOIN server_items i ON i.id = ci.serverItemId
-                      WHERE ci.characterId = :c",
+                      WHERE ci.characterId = :c AND ci.itemPackage <> 7",
                 )?;
                 let rows = stmt
                     .query_map(named_params! { ":c": character_id }, |r| {
@@ -6501,18 +6511,39 @@ impl Database {
             .await
     }
 
+    /// What the player holds, per catalog id, for scripts (`HasItem`,
+    /// hand-ins): every package but the bazaar, whose listings can't be
+    /// handed over (#914). [`Self::listed_item_ids`] has those.
     pub async fn item_totals(&self, character_id: u32) -> Result<Vec<(u32, i32)>> {
         self.conn
             .call_db(move |c| {
                 let mut stmt = c.prepare(
                     r"SELECT i.itemId, SUM(i.quantity) FROM characters_inventory ci
                       JOIN server_items i ON i.id = ci.serverItemId
-                      WHERE ci.characterId = :c GROUP BY i.itemId",
+                      WHERE ci.characterId = :c AND ci.itemPackage <> 7 GROUP BY i.itemId",
                 )?;
                 let rows = stmt
                     .query_map(named_params! { ":c": character_id }, |r| {
                         Ok((r.get::<_, u32>(0)?, r.get::<_, i64>(1)? as i32))
                     })?
+                    .collect::<common::sql::Result<_>>()?;
+                Ok(rows)
+            })
+            .await
+    }
+
+    /// The catalog ids in the player's bazaar (bag 7): held, for a Unique
+    /// check, though not in [`Self::item_totals`] (#914).
+    pub async fn listed_item_ids(&self, character_id: u32) -> Result<Vec<u32>> {
+        self.conn
+            .call_db(move |c| {
+                let mut stmt = c.prepare(
+                    r"SELECT DISTINCT i.itemId FROM characters_inventory ci
+                      JOIN server_items i ON i.id = ci.serverItemId
+                      WHERE ci.characterId = :c AND ci.itemPackage = 7",
+                )?;
+                let rows = stmt
+                    .query_map(named_params! { ":c": character_id }, |r| r.get::<_, u32>(0))?
                     .collect::<common::sql::Result<_>>()?;
                 Ok(rows)
             })
@@ -9759,6 +9790,10 @@ mod quest_scenario_load_tests {
     }
 }
 
+#[path = "database_bazaar.rs"]
+mod bazaar;
+pub use bazaar::BazaarDone;
+
 /// Every row of one of `owner_id`'s packages, in slot order. With `lock`,
 /// the rows are locked (`FOR UPDATE`) until the caller's transaction ends,
 /// so nothing else can change them between its read and its writes.
@@ -9815,6 +9850,8 @@ fn read_package_rows(
                         param3: r.get::<_, u32>(19).unwrap_or_default(),
                         spiritbind: r.get::<_, u16>(20).unwrap_or_default(),
                         materia_id: r.get::<_, u32>(21).unwrap_or_default(),
+                        bazaar_mode: r.get::<_, Option<u8>>(11).ok().flatten().unwrap_or(0),
+                        bazaar_price: r.get::<_, Option<u32>>(8).ok().flatten().unwrap_or(0),
                         ..Default::default()
                     },
                 })
