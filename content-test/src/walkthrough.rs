@@ -369,6 +369,37 @@ impl Walkthrough {
         }
     }
 
+    /// The NPC linkshell line the step said (or that it said none), and that
+    /// it closed the event: a call left open locks the player.
+    fn expect_call_line(&self, want: Option<u32>) -> Result<(), String> {
+        self.expect_call_closed()?;
+        let said: Vec<u32> = self
+            .step
+            .iter()
+            .filter_map(|c| match c {
+                LuaCommand::SendGameMessageLocalizedDisplayName { text_id, .. } => {
+                    Some(u32::from(*text_id))
+                }
+                _ => None,
+            })
+            .collect();
+        if said != want.into_iter().collect::<Vec<_>>() {
+            return Err(format!("expected call line {want:?}, got {said:?}"));
+        }
+        Ok(())
+    }
+
+    fn expect_call_closed(&self) -> Result<(), String> {
+        if !self
+            .step
+            .iter()
+            .any(|c| matches!(c, LuaCommand::EndEvent { .. }))
+        {
+            return Err("the call left the event open (no EndEvent)".to_string());
+        }
+        Ok(())
+    }
+
     /// `quest:NewNpcLsMsg(from)` surfaces as a `QuestSetNpcLsFrom` command
     /// (the linkpearl-glow trigger); the companion `PlayerSetNpcLs` pair is
     /// implied by the same binding, so asserting the `from` write is enough.
@@ -682,6 +713,12 @@ fn resolve_quest(code: &str) -> Option<(u32, u32)> {
         "Man0g1" => (110_006, 0),
         "Man0u0" => (110_009, 0),
         "Man0u1" => (110_010, 0),
+        "Man1g0" => (110_007, 0),
+        "Man1u0" => (110_011, 0),
+        "Man206" => (110_014, 0),
+        "Man2g0" => (110_008, 0),
+        "Man2l0" => (110_004, 0),
+        "Man2u0" => (110_012, 0),
         "Man406" => (110_019, 0),
         "Gla306" => (110_082, 0),
         "Arc306" => (110_162, 0),
@@ -823,6 +860,57 @@ impl UserData for Walkthrough {
                 let npc = w.make_npc(class_id);
                 w.fire("onPush", vec![npc]).map_err(lua_err)?;
             }
+            Ok(this)
+        });
+        // `counter(idx, value)` sets one of the quest's counters, for a spec
+        // that starts partway through a step.
+        methods.add_function(
+            "counter",
+            |_, (this, idx, value): (AnyUserData, usize, u16)| {
+                let mut w = this.borrow_mut::<Walkthrough>()?;
+                let slot = w
+                    .counters
+                    .get_mut(idx)
+                    .ok_or_else(|| lua_err(format!("no quest counter {idx}")))?;
+                *slot = value;
+                drop(w);
+                Ok(this)
+            },
+        );
+        // `readCall(from, step)` opens an NPC linkpearl call at line `step`,
+        // as the server does for a click on the glowing pearl.
+        methods.add_function(
+            "readCall",
+            |_, (this, from, step): (AnyUserData, i64, i64)| {
+                let mut w = this.borrow_mut::<Walkthrough>()?;
+                w.fire(
+                    "onNpcLS",
+                    vec![QuestHookArg::Int(from), QuestHookArg::Int(step)],
+                )
+                .map_err(lua_err)?;
+                w.drive_time_parks().map_err(lua_err)?;
+                drop(w);
+                Ok(this)
+            },
+        );
+        // `expectCallLine(id)`: the call said this text. `expectNoCallLine()`:
+        // it said nothing. Both need the event closed.
+        methods.add_function("expectCallLine", |_, (this, id): (AnyUserData, u32)| {
+            this.borrow::<Walkthrough>()?
+                .expect_call_line(Some(id))
+                .map_err(lua_err)?;
+            Ok(this)
+        });
+        methods.add_function("expectCallClosed", |_, this: AnyUserData| {
+            this.borrow::<Walkthrough>()?
+                .expect_call_closed()
+                .map_err(lua_err)?;
+            Ok(this)
+        });
+        methods.add_function("expectNoCallLine", |_, this: AnyUserData| {
+            this.borrow::<Walkthrough>()?
+                .expect_call_line(None)
+                .map_err(lua_err)?;
             Ok(this)
         });
         // `notice()` fires the quest's `onNotice` hook the way a director's
@@ -989,6 +1077,17 @@ impl UserData for Walkthrough {
             this.borrow::<Walkthrough>()?
                 .expect_gil(amount)
                 .map_err(lua_err)?;
+            Ok(this)
+        });
+        methods.add_function("expectNoNpcLsMsg", |_, this: AnyUserData| {
+            let rang = this
+                .borrow::<Walkthrough>()?
+                .step
+                .iter()
+                .any(|c| matches!(c, LuaCommand::QuestSetNpcLsFrom { .. }));
+            if rang {
+                return Err(lua_err("expected no linkpearl call".to_string()));
+            }
             Ok(this)
         });
         methods.add_function("expectNpcLsMsg", |_, (this, from): (AnyUserData, u32)| {

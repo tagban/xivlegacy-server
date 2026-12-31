@@ -402,6 +402,12 @@ impl GameTicker {
                     )
                     .await;
                 }
+                crate::runtime::quest_apply::remind_unread_npc_ls_calls(
+                    session.id,
+                    &self.registry,
+                    &self.world,
+                )
+                .await;
             }
         }
         // Deferred zone-in bundles (retail same-region pacing — see

@@ -55,3 +55,16 @@ function innDeskTalk(player, classId)
 		end
 	end
 end
+
+-- The text id of an NPC linkpearl call's next line. `packs` holds each call's
+-- lines and `msgPack` says which call. A player can open a call long after it
+-- came: with no line left to say, the call ends here (so the pearl stops
+-- glowing) and this returns nil; the caller then only closes the event.
+function nextNpcLsLine(quest, packs, msgPack, msgStep)
+	local pack = msgPack and packs[msgPack];
+	local line = pack and pack[msgStep];
+	if (line == nil) then
+		quest:EndOfNpcLsMsgs();
+	end
+	return line;
+end

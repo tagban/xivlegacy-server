@@ -7557,17 +7557,52 @@ pub(crate) async fn apply_quest_set_npc_ls_from(
     if let Err(e) = db.save_quest_npc_ls(player_id, slot, from, step).await {
         tracing::warn!(player = player_id, quest = quest_id, from, err = %e, "QuestSetNpcLsFrom: DB persist failed");
     }
-    if let Some(client) = world.client(handle.session_id).await {
-        let mut pkt = crate::packets::send::misc::build_text_sheet_no_source_auto(
-            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-            25119,
-            crate::packets::send::misc::MESSAGE_TYPE_SYSTEM,
-            &[common::luaparam::LuaParam::UInt32(from)],
-            false,
-        );
-        pkt.set_target_id(handle.session_id);
-        client.send_bytes(pkt.to_bytes()).await;
+    send_npc_ls_glow(handle.session_id, from, world).await;
+}
+
+/// "A glow emanates from the <NPC linkshell> linkpearl." (25119)
+async fn send_npc_ls_glow(session_id: u32, from: u32, world: &WorldManager) {
+    let Some(client) = world.client(session_id).await else {
+        return;
+    };
+    let mut pkt = crate::packets::send::misc::build_text_sheet_no_source_auto(
+        crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+        crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+        25119,
+        crate::packets::send::misc::MESSAGE_TYPE_SYSTEM,
+        &[common::luaparam::LuaParam::UInt32(from)],
+        false,
+    );
+    pkt.set_target_id(session_id);
+    client.send_bytes(pkt.to_bytes()).await;
+}
+
+/// At login: say again that a linkpearl glows for each quest call the player
+/// hasn't finished reading. Some quests move on only once it is read, and the
+/// line that announced it is gone from the log after a relog.
+pub(crate) async fn remind_unread_npc_ls_calls(
+    session_id: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+) {
+    let Some(handle) = registry.by_session(session_id).await else {
+        return;
+    };
+    let mut from: Vec<u32> = handle
+        .character
+        .read()
+        .await
+        .quest_journal
+        .slots
+        .iter()
+        .flatten()
+        .map(|q| q.get_npc_ls_from())
+        .filter(|&from| from != 0)
+        .collect();
+    from.sort_unstable();
+    from.dedup();
+    for from in from {
+        send_npc_ls_glow(session_id, from, world).await;
     }
 }
 

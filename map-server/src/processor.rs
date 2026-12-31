@@ -7971,7 +7971,7 @@ impl PacketProcessor {
                 return;
             }
         };
-        if let Some(e) = result.error {
+        if let Some(e) = &result.error {
             // warn — same tripwire rationale as `fire_quest_hook` (#46).
             tracing::warn!(
                 error = %e,
@@ -7980,7 +7980,14 @@ impl PacketProcessor {
                 "quest event-hook errored",
             );
         }
-        if result.commands.is_empty() {
+        // A script that failed before its `player:EndEvent()` leaves the
+        // client inside the event, unable to act: close it below.
+        let left_open = result.error.is_some()
+            && !result
+                .commands
+                .iter()
+                .any(|c| matches!(c, crate::lua::command::LuaCommand::EndEvent { .. }));
+        if result.commands.is_empty() && !left_open {
             return;
         }
 
@@ -8033,6 +8040,18 @@ impl PacketProcessor {
                 continue;
             }
             Box::pin(self.apply_login_lua_command(handle, cmd)).await;
+        }
+        if left_open {
+            let open = handle
+                .character
+                .read()
+                .await
+                .event_session
+                .current_event_owner
+                != 0;
+            if open {
+                self.end_command_event(handle).await;
+            }
         }
 
         // DON'T auto-resume here. The opening cinematic auto-resume
@@ -10299,7 +10318,7 @@ impl PacketProcessor {
     /// `player:EndEvent()` through the EventOutbox). If no quest claims
     /// the id, mirror the script's else-branch by closing the event so
     /// the client doesn't soft-lock in the LS window.
-    async fn handle_npc_ls_chat(
+    pub(crate) async fn handle_npc_ls_chat(
         &self,
         handle: &ActorHandle,
         lua_params: &[common::luaparam::LuaParam],

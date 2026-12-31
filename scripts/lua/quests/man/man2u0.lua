@@ -221,8 +221,13 @@ end
 function onNpcLS(player, quest, from, msgStep)
 	local sequence = quest:getSequence();
 
-	if (from == 1 and (sequence == SEQ_025 or sequence == SEQ_030)) then
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[1][msgStep], MESSAGE_TYPE_NPC_LINKSHELL, MOMODI_DISPLAY_ID);
+	if (from == 1 and sequence >= SEQ_025) then
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, 1, msgStep);
+		if (line == nil) then
+			player:EndEvent();
+			return;
+		end
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, MOMODI_DISPLAY_ID);
 		if (msgStep >= #NPCLS_MSGS[1]) then
 			quest:EndOfNpcLsMsgs();
 		else

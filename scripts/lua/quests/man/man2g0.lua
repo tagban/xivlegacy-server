@@ -485,15 +485,18 @@ function onNpcLS(player, quest, from, msgStep)
 	local msgPack;
 
 	if (from == 1) then
-		-- Get the right msg pack
-		if (sequence == SEQ_010 or sequence == SEQ_015) then
+		-- The latest call made by this step: one can be opened late.
+		if (sequence >= SEQ_010) then
 			msgPack = 1;
-		elseif (sequence == SEQ_030 or sequence == SEQ_035) then
-			msgPack = 2;
-		end	
-				
+		end
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, msgPack, msgStep);
+		if (line == nil) then
+			player:EndEvent();
+			return;
+		end
+
 		-- Quick way to handle all msgs nicely.
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep], MESSAGE_TYPE_NPC_LINKSHELL, 1300018); -- Miounne
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, 1300018); -- Miounne
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else

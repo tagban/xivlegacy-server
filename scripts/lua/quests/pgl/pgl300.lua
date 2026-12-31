@@ -294,8 +294,13 @@ end
 function onNpcLS(player, quest, from, msgStep)
 	local seq = quest:GetSequence();
 
-	if (from == NPCLS_MIRAGE and (seq == SEQ_020 or seq == SEQ_025)) then
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgStep], MESSAGE_TYPE_NPC_LINKSHELL, TITININ_DISPLAY_ID);
+	if (from == NPCLS_MIRAGE and seq >= SEQ_020) then
+		local line = nextNpcLsLine(quest, {NPCLS_MSGS}, 1, msgStep);
+		if (line == nil) then
+			player:EndEvent();
+			return;
+		end
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, TITININ_DISPLAY_ID);
 		if (msgStep >= #NPCLS_MSGS) then
 			quest:EndOfNpcLsMsgs();
 		else

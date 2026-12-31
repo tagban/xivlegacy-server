@@ -319,19 +319,21 @@ function onNpcLS(player, quest, from, msgStep)
 	local msgPack;
 
 	if (from == 1) then
-		if (sequence == SEQ_020 or sequence == SEQ_025) then
-			msgPack = 1;
-		elseif (sequence == SEQ_040 or sequence == SEQ_045) then
-			msgPack = 2;
-		elseif (sequence == SEQ_065 or sequence == SEQ_070) then
+		-- The latest call made by this step: one can be opened late.
+		if (sequence >= SEQ_065) then
 			msgPack = 3;
+		elseif (sequence >= SEQ_040) then
+			msgPack = 2;
+		elseif (sequence >= SEQ_020) then
+			msgPack = 1;
 		end
-		if (msgPack == nil) then
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, msgPack, msgStep);
+		if (line == nil) then
 			player:EndEvent();
 			return;
 		end
 
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep], MESSAGE_TYPE_NPC_LINKSHELL, MOMODI_DISPLAY_ID);
+		player:SendGameMessageLocalizedDisplayName(quest, line, MESSAGE_TYPE_NPC_LINKSHELL, MOMODI_DISPLAY_ID);
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else

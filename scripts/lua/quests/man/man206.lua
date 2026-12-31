@@ -380,15 +380,20 @@ function onNpcLS(player, quest, from, msgStep)
 	local msgPack;
 
 	if (from == 6) then
-		-- Get the right msg pack
-		if (sequence == SEQ_005 or sequence == SEQ_010) then
+		-- The latest call made by this step: one can be opened late.
+		if (sequence >= SEQ_005) then
 			msgPack = 1;
-		end	
-				
+		end
+		local line = nextNpcLsLine(quest, NPCLS_MSGS, msgPack, msgStep);
+		if (line == nil) then
+			player:EndEvent();
+			return;
+		end
+
 		-- Quick way to handle all msgs nicely.
 		-- The speaker is the Path companion, shown by the name the player
 		-- gave them in Man200 (not a fixed display-name id).
-		player:SendGameMessageLocalizedDisplayName(quest, NPCLS_MSGS[msgPack][msgStep] + player:GetSNpcSkin(), MESSAGE_TYPE_NPC_LINKSHELL, player:GetSNpcNickname());
+		player:SendGameMessageLocalizedDisplayName(quest, line + player:GetSNpcSkin(), MESSAGE_TYPE_NPC_LINKSHELL, player:GetSNpcNickname());
 		if (msgStep >= #NPCLS_MSGS[msgPack]) then
 			quest:EndOfNpcLsMsgs();
 		else
