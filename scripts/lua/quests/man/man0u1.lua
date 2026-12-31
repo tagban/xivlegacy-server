@@ -85,8 +85,10 @@ NIELLEFRESNE_GLD            = 1000037; -- echo scene; base Niellefresne class
 ARENA_TRIGGER               = 1090283; -- pushWithCircle at the arena gate (Slerp's ">Pushed GLD!" class)
 
 -- SEQ_045..058 — Amajina & Sons Mineral Concern (public + scene PA)
-LINETTE                     = 1000861;
-LINETTE_PUBLIC_SPAWN        = "linette"; -- her public Concern spawn (the PA copy is man0u1_linette_scene)
+LINETTE                     = 1000861; -- her public Concern spawn
+LINETTE_SCENE               = 1099101; -- her copy inside the room (#891): SetENpc is class-keyed, so
+                                       -- the public one can show the way back in without
+                                       -- lighting this one
 SHILGEN                     = 1000637;
 TYAGO_MOUI                  = 1001203;
 NORTMOEN                    = 1600042;
@@ -172,6 +174,9 @@ FLAG_ARENA_HANDOFF   = 0;
 FLAG_CALM_MADDENED   = 1; -- SEQ_057: Maddened Miner becalmed (Beckon)
 FLAG_CAMP_ECHO_SEEN  = 2; -- SEQ_065: the Ascilia echo CS has played
 FLAG_ESCORT_PAID     = 3; -- SEQ_075: the 3,000-gil escort payment is made
+FLAG_MANIC_SOOTHE    = 4; -- SEQ_057: the Manic Miner's three emotes, in any order
+FLAG_MANIC_FURIOUS   = 5;
+FLAG_MANIC_LAUGH     = 6;
 
 -- The six taught emotes (EmoteStandardCommand 100-range ids — the
 -- client-side F'lhaminn demo schedulers encode exactly these:
@@ -188,11 +193,18 @@ EMOTE_STEPS = {
 	{ eventName = "emoteDefault5", doEmoteId = 40, motionMsg = 21391 }, -- Upset    (140)
 	{ eventName = "emoteDefault6", doEmoteId = 35, motionMsg = 21341 }, -- Soothe   (135)
 };
--- Manic Miner wants Soothe → Furious → Laugh, in that order (the
--- pmeteor header's "Emotes 135, 103, 121 @ Manic Miner").
+-- Manic Miner wants Soothe, Furious and Laugh (the pmeteor header's
+-- "Emotes 135, 103, 121 @ Manic Miner"), in any order: nothing the client
+-- says asks for one (F'lhaminn: "use all that I have just shown you"), and
+-- a fixed order with no hint left a player guessing (#891).
+-- CNTR_MANIC_CALM counts the ones done, the flags say which.
 MANIC_SEQUENCE = { 6, 1, 3 };
+MANIC_FLAGS    = { [6] = FLAG_MANIC_SOOTHE, [1] = FLAG_MANIC_FURIOUS, [3] = FLAG_MANIC_LAUGH };
 -- Maddened Miner wants Beckon (header: "Emotes 108 @ Maddened Miner").
 MADDENED_STEP = 2;
+-- F'lhaminn, watching (quest-sheet lines, so in every client language):
+SAY_WELL_DONE   = 367; -- "Well done! I expected nothing less."
+SAY_USE_THEM_ALL = 350; -- "Now, use all that I have just shown you and calm those two miners down."
 
 -- NpcLS message packs — man0u1 QUEST-sheet text ids, sender Momodi
 -- (display 1500014). Pack 1 = the post-guilds Amajina recruiting call
@@ -303,7 +315,8 @@ function onStateChange(player, quest, sequence)
 		-- Miner instance #2 (same PA, reloaded) — Corguevais recovered.
 		quest:SetENpc(CORGUEVAIS_SCENE, QFLAG_TALK);
 		quest:SetENpc(FLHAMINN_SCENE);
-		quest:SetENpc(LINETTE);
+		quest:SetENpc(LINETTE, QFLAG_TALK); -- outside: the way back in
+		quest:SetENpc(LINETTE_SCENE);
 		quest:SetENpc(POPOKKULI);
 		quest:SetENpc(SESERUKKA);
 		quest:SetENpc(NITTMA_GUTTMA);
@@ -376,7 +389,8 @@ end
 -- The miner-instance crowd shared by SEQ_050/057 (pmeteor header's
 -- name/class/event table).
 function seq050_common_cast(quest, skipMiners)
-	quest:SetENpc(LINETTE);
+	quest:SetENpc(LINETTE, QFLAG_TALK); -- outside: the way back in (#534, #891)
+	quest:SetENpc(LINETTE_SCENE);
 	quest:SetENpc(CORGUEVAIS_SCENE);
 	quest:SetENpc(NITTMA_GUTTMA);
 	quest:SetENpc(TYAGO_MOUI);
@@ -404,10 +418,11 @@ function onTalk(player, quest, npc)
 	-- PA 209/5, and the only way in was Linette's SEQ_045 cutscene: a
 	-- player who logged out, disconnected or warped away mid-instance
 	-- came back to the public Concern, where F'lhaminn, the miners and
-	-- Corguevais don't exist. The public Linette now sends them back in;
-	-- the instance's own Linette keeps her lines.
+	-- Corguevais don't exist. The public Linette sends them back in and
+	-- carries the quest icon for it (#891); the instance's own Linette
+	-- (LINETTE_SCENE) keeps her lines.
 	if ((sequence == SEQ_050 or sequence == SEQ_057 or sequence == SEQ_058)
-		and classId == LINETTE and npc:GetUniqueId() == LINETTE_PUBLIC_SPAWN) then
+		and classId == LINETTE) then
 		player:EndEvent();
 		GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -97.0, 195.6, 308.0, -0.5);
 		return;
@@ -719,7 +734,7 @@ function seq050_onTalk(player, quest, npc, classId)
 			-- All six taught — the go-signal (text 350).
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent051_8");
 		end
-	elseif (classId == LINETTE) then
+	elseif (classId == LINETTE_SCENE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent050_2");
 	elseif (classId == MAUDLIN_MINER) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent050_3");
@@ -780,7 +795,7 @@ function seq058_onTalk(player, quest, npc, classId)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent060_7");
 	elseif (classId == FLHAMINN_SCENE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent1000_3");
-	elseif (classId == LINETTE) then
+	elseif (classId == LINETTE_SCENE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent050_2");
 	end
 	player:EndEvent();
@@ -907,6 +922,19 @@ function onPush(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- A character who began on the Manic Miner when the order was fixed has a
+-- count but no flags: the first ones of MANIC_SEQUENCE are done.
+function keepOldManicSteps(data)
+	for i = 1, #MANIC_SEQUENCE do
+		if (data:GetFlag(MANIC_FLAGS[MANIC_SEQUENCE[i]])) then
+			return;
+		end
+	end
+	for i = 1, math.min(data:GetCounter(CNTR_MANIC_CALM), #MANIC_SEQUENCE) do
+		data:SetFlag(MANIC_FLAGS[MANIC_SEQUENCE[i]]);
+	end
+end
+
 function onEmote(player, quest, npc, eventName)
 	local data = quest:GetData();
 	local sequence = quest:getSequence();
@@ -954,18 +982,26 @@ function onEmote(player, quest, npc, eventName)
 			end
 		end
 	elseif (sequence == SEQ_057 and performed ~= nil) then
+		local worked = false;
 		if (classId == MADDENED_MINER and not data:GetFlag(FLAG_CALM_MADDENED)) then
 			if (performed == MADDENED_STEP) then
 				data:SetFlag(FLAG_CALM_MADDENED);
+				worked = true;
 			else
 				-- Rebuff (056_1..3, texts 353/355/357), rotating on
 				-- the wrong-emote index so the barks vary.
 				callClientFunction(player, "delegateEvent", player, quest, "processEvent056_" .. ((performed % 3) + 1));
 			end
 		elseif (classId == MANIC_MINER and data:GetCounter(CNTR_MANIC_CALM) < #MANIC_SEQUENCE) then
-			local manicStep = data:GetCounter(CNTR_MANIC_CALM);
-			if (performed == MANIC_SEQUENCE[manicStep + 1]) then
+			keepOldManicSteps(data);
+			local flag = MANIC_FLAGS[performed];
+			if (flag ~= nil and not data:GetFlag(flag)) then
+				data:SetFlag(flag);
 				data:IncCounter(CNTR_MANIC_CALM);
+				worked = true;
+			elseif (flag ~= nil) then
+				-- Done already: not a wrong emote, so no rebuff.
+				player:SendGameMessage(quest, SAY_USE_THEM_ALL, 0x20);
 			else
 				-- Rebuff (055_1..3, texts 352/354/356).
 				callClientFunction(player, "delegateEvent", player, quest, "processEvent055_" .. ((performed % 3) + 1));
@@ -988,6 +1024,11 @@ function onEmote(player, quest, npc, eventName)
 			quest:UpdateENPCs();
 			GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -97.0, 195.6, 308.0, -0.5);
 			return;
+		end
+		if (worked) then
+			-- A right emote gets no line from the miner (only wrong ones
+			-- do), so F'lhaminn says it worked (#891).
+			player:SendGameMessage(quest, SAY_WELL_DONE, 0x20);
 		end
 	end
 

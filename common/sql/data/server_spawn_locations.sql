@@ -1232,7 +1232,7 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (2315, 1000683, 'man0g1_pa4_cecilia', 155, 'PrivateAreaMasterPast', 4, 208.73329162597656, 29.5, -1578.9500732421875, -0.005760669708251953, 0, 0, NULL),
 (2316, 1000682, 'man0g1_pa4_mansel', 155, 'PrivateAreaMasterPast', 4, 208.4712371826172, 29.5, -1577.7032470703125, 3.1318297386169434, 0, 1007, NULL),
 (2317, 1000741, 'man0g1_pa4_jijimaya', 155, 'PrivateAreaMasterPast', 4, 183.7240753173828, 27.50001335144043, -1594.3448486328125, 0.812190055847168, 0, 1007, NULL),
-(2400, 1000861, 'man0u1_linette_scene', 209, 'PrivateAreaMasterPast', 5, -92.38, 195.6, 313.43, -0.97, 0, 0, NULL),
+(2400, 1099101, 'man0u1_linette_scene', 209, 'PrivateAreaMasterPast', 5, -92.38, 195.6, 313.43, -0.97, 0, 0, NULL),
 (2401, 1000842, 'man0u1_flhaminn_teach', 209, 'PrivateAreaMasterPast', 5, -96.68, 195.6, 313.17, -0.66, 0, 0, NULL),
 (2402, 1001054, 'man0u1_corguevais_scene', 209, 'PrivateAreaMasterPast', 5, -106.5, 195.6, 320.0, 1.57, 0, 1000, NULL),
 (2403, 1001283, 'man0u1_manic_miner', 209, 'PrivateAreaMasterPast', 5, -108.41, 195.6, 326.53, 2.36, 0, 0, NULL),
