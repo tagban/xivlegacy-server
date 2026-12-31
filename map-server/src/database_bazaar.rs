@@ -495,6 +495,10 @@ mod tests {
     const RING: u32 = 90_948_003;
 
     async fn open() -> Database {
+        open_url().await.0
+    }
+
+    async fn open_url() -> (Database, String) {
         let url = common::test_db::fresh_blocking();
         let db = Database::open(&url).await.expect("open db");
         exec(
@@ -505,7 +509,7 @@ mod tests {
             ),
         )
         .await;
-        db
+        (db, url)
     }
 
     async fn exec(db: &Database, q: String) {
@@ -846,6 +850,108 @@ mod tests {
             ),
             snapshot
         );
+    }
+
+    /// Equip and list racing on two connections: either the helm is
+    /// listed and nothing of A's gear points at it (the equip refused), or
+    /// it stayed in the bag (the listing refused or the equip won).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn equip_and_list_racing_never_leave_a_listed_item_equipped() {
+        let (db, url) = open_url().await;
+        let db2 = Database::open(&url).await.expect("second connection");
+        for _ in 0..15 {
+            db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+            let helm = pkg(&db, A, 0)
+                .await
+                .into_iter()
+                .find(|r| r.item_id == HELM)
+                .unwrap();
+            let (listed, equipped) = tokio::join!(
+                db.bazaar_list(
+                    A,
+                    ListRequest {
+                        server_item_id: helm.unique_id,
+                        slot: helm.slot,
+                        mode: MODE_SINGLE,
+                        quantity: 1,
+                        price: 10,
+                    },
+                ),
+                db2.equip_item(A, 8, 8, helm.unique_id, false),
+            );
+            let listed = matches!(listed, Ok(Ok(_)));
+            let links = db.classes_equipping_item(A, helm.unique_id).await.unwrap();
+            let in_bazaar = pkg(&db, A, 7)
+                .await
+                .iter()
+                .any(|r| r.unique_id == helm.unique_id);
+            assert_eq!(listed, in_bazaar);
+            if listed {
+                assert!(links.is_empty(), "a listed helm is equipped: {equipped:?}");
+            } else {
+                assert!(
+                    pkg(&db, A, 0)
+                        .await
+                        .iter()
+                        .any(|r| r.unique_id == helm.unique_id)
+                );
+            }
+            exec(
+                &db,
+                format!("DELETE FROM characters_inventory_equipment WHERE characterId = {A}"),
+            )
+            .await;
+            exec(
+                &db,
+                format!(
+                    "DELETE FROM server_items_dealing WHERE id = {}",
+                    helm.unique_id
+                ),
+            )
+            .await;
+            exec(
+                &db,
+                format!(
+                    "DELETE FROM characters_inventory WHERE serverItemId = {}",
+                    helm.unique_id
+                ),
+            )
+            .await;
+        }
+    }
+
+    /// A seller whose gil plus the net fits under the cap but plus the
+    /// total doesn't is refused cleanly (SellerGilCap), not by a failed
+    /// write; one more gil of room and the sale goes through.
+    #[tokio::test]
+    async fn a_seller_near_the_gil_cap_is_refused_before_any_write() {
+        const CAP: i64 = 999_999_999;
+        for (room, sells) in [(97, false), (100, true)] {
+            let db = open().await;
+            db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+            // Total 100, tax 5, net 95: gil + net fits, gil + total doesn't
+            // when room is 97.
+            give_gil(&db, A, CAP - room).await;
+            give_gil(&db, B, 1000).await;
+            let helm = pkg(&db, A, 0).await[0].clone();
+            list(&db, A, &helm, MODE_SINGLE, 1, 100).await.unwrap();
+            let listed = pkg(&db, A, 7).await[0].clone();
+            let got = db
+                .bazaar_buy(B, A, buy_req(&listed, 1))
+                .await
+                .expect("no db error");
+            if sells {
+                got.unwrap();
+                assert_eq!(gil(&db, A).await, CAP - room + 95);
+                assert_eq!(gil(&db, B).await, 900);
+            } else {
+                assert_eq!(got.unwrap_err(), BazaarRefusal::SellerGilCap);
+                assert_eq!(gil(&db, A).await, CAP - room);
+                assert_eq!(gil(&db, B).await, 1000);
+                assert_eq!(pkg(&db, A, 7).await.len(), 1);
+                assert!(pkg(&db, B, 0).await.is_empty());
+            }
+        }
     }
 
     #[tokio::test]

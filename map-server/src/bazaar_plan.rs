@@ -501,7 +501,6 @@ pub fn plan_buy(
         .filter(|t| *t <= gil_cap)
         .ok_or(BazaarRefusal::BadPrice)?;
     let tax = tax_on(total, tax_percent);
-    let net = total - tax;
     if cat.exclusive {
         return Err(BazaarRefusal::Untradable);
     }
@@ -511,7 +510,11 @@ pub fn plan_buy(
     if buyer.gil() < total {
         return Err(BazaarRefusal::NotEnoughGil);
     }
-    if seller.gil() + net > gil_cap {
+    // The seller is paid the total and then taxed (two log lines), so
+    // their gil passes through `gil + total`: that, not the net, must fit
+    // under the cap. Our choice: a seller within the tax of the cap is
+    // refused rather than paid in one net write.
+    if seller.gil() + total > gil_cap {
         return Err(BazaarRefusal::SellerGilCap);
     }
     let whole = req.quantity == row.quantity;
@@ -1077,8 +1080,15 @@ mod tests {
             r(&b, &rich, set, cat(99), &none),
             BazaarRefusal::SellerGilCap
         );
-        // exactly at the cap after tax is fine
-        rich.currency = vec![gil(90, (CAP - 285) as i32)];
+        // Gil + net fits (285 of room) but gil + total (300) doesn't: the
+        // write would pass through the cap, so it's refused too.
+        rich.currency = vec![gil(90, (CAP - 299) as i32)];
+        assert_eq!(
+            r(&b, &rich, set, cat(99), &none),
+            BazaarRefusal::SellerGilCap
+        );
+        // Room for the whole total is fine.
+        rich.currency = vec![gil(90, (CAP - 300) as i32)];
         assert!(plan_buy(&b, &rich, &set, cat(99), &none, 5, CAP, 200).is_ok());
         let uniq = CatalogInfo {
             unique: true,

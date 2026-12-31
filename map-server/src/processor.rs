@@ -7829,11 +7829,15 @@ impl PacketProcessor {
                 snapshot.slots_unread = true;
             }
         }
-        snapshot.listed = self
-            .db
-            .listed_item_ids(snapshot.actor_id)
-            .await
-            .unwrap_or_default();
+        // Unread listings would hide a Unique item up for sale: refuse
+        // adds then, as for unread totals.
+        match self.db.listed_item_ids(snapshot.actor_id).await {
+            Ok(ids) => snapshot.listed = ids,
+            Err(e) => {
+                tracing::warn!(player = snapshot.actor_id, err = %e, "quest hook: bazaar listings failed");
+                snapshot.slots_unread = true;
+            }
+        }
         match self.db.item_slots(snapshot.actor_id).await {
             Ok(slots) => snapshot.inventory_slots = slots,
             Err(e) => {
@@ -9659,6 +9663,24 @@ impl PacketProcessor {
                 .abandon_leve_from_journal(handle, command_actor_id, &event_name, &lua_params)
                 .await
         {
+            return;
+        }
+        // The bazaar's browse window waits for the seller's listings: check
+        // the seller first, and don't open it for one who can't be browsed
+        // (#914).
+        if command_name == "BazaarCheckCommand"
+            && !crate::runtime::bazaar_apply::check(&self.registry, &self.world, handle.actor_id)
+                .await
+        {
+            Box::pin(self.apply_event_script_commands(
+                handle,
+                vec![crate::lua::command::LuaCommand::EndEvent {
+                    player_id: handle.actor_id,
+                    event_owner: command_actor_id,
+                    event_name: event_name.clone(),
+                }],
+            ))
+            .await;
             return;
         }
         let Some(lua) = self.lua.as_ref() else {

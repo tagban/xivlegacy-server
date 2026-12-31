@@ -69,7 +69,7 @@ pub struct EconomySection {
     /// trade request with the client's own "Your trade request fails."
     pub player_trade: bool,
     /// Player bazaars (#914). On by default; off refuses listing and
-    /// buying with the client's own "not available yet" line.
+    /// buying with our "The bazaar isn't available yet." line.
     pub player_bazaar: bool,
     /// The share of a bazaar sale the seller pays as tax, percent of the
     /// total, rounded down. 5 is Project Meteor's figure; no 1.0 source.

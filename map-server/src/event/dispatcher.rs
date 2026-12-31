@@ -679,10 +679,15 @@ async fn dispatch_npc_event_started(
             snapshot.slots_unread = true;
         }
     }
-    snapshot.listed = db
-        .listed_item_ids(snapshot.actor_id)
-        .await
-        .unwrap_or_default();
+    // Unread listings would hide a Unique item up for sale: refuse adds
+    // then, as for unread totals.
+    match db.listed_item_ids(snapshot.actor_id).await {
+        Ok(ids) => snapshot.listed = ids,
+        Err(e) => {
+            tracing::warn!(player = snapshot.actor_id, err = %e, "NPC event: bazaar listings failed");
+            snapshot.slots_unread = true;
+        }
+    }
     // Which item sits in which bag slot, for the shop sell windows: the
     // client returns the picked slot, and `package:GetItemAtSlot` answers
     // from this (shop salesmen, the guild counters' shard trade-in).

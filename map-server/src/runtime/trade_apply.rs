@@ -858,7 +858,14 @@ fn pair_problem_text(why: PairProblem) -> Option<u32> {
     }
 }
 
-async fn spot(registry: &ActorRegistry, world: &WorldManager, lua: Lua<'_>, actor: u32) -> Spot {
+/// Where `actor` is now (zone, private area, copy, position), for the
+/// trade and bazaar checks. `lua` is only needed for `event_owner`.
+pub(crate) async fn spot(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    lua: Lua<'_>,
+    actor: u32,
+) -> Spot {
     let mut s = Spot {
         actor,
         online: false,

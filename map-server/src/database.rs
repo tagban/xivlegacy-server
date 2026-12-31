@@ -6532,7 +6532,6 @@ impl Database {
             .await
     }
 
-    /// A character's name by id.
     /// The catalog ids in the player's bazaar (bag 7): held, for a Unique
     /// check, though not in [`Self::item_totals`] (#914).
     pub async fn listed_item_ids(&self, character_id: u32) -> Result<Vec<u32>> {
@@ -6551,6 +6550,7 @@ impl Database {
             .await
     }
 
+    /// A character's name by id.
     pub async fn character_name(&self, character_id: u32) -> Result<Option<String>> {
         self.conn
             .call_db(move |c| {

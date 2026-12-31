@@ -91,16 +91,120 @@ fn seen(viewer: u32, seller: u32, server_item_id: u64) -> Option<(u8, u32)> {
 
 /// The seller flag property (`charaWork.eventTemp.bazaarRetail`, as
 /// Meteor's `CheckBazaarFlags`): the money-bag mark on the nameplate.
+/// None while bazaars are switched off.
 pub fn flag_packets(seller: u32, on: bool) -> Vec<common::subpacket::SubPacket> {
+    if !crate::gameplay::current().player_bazaar {
+        return Vec::new();
+    }
     let mut b =
         crate::packets::send::actor::ActorPropertyPacketBuilder::new(seller, "charaWork/bazaar");
     b.add_byte("charaWork.eventTemp.bazaarRetail", u8::from(on));
     b.done()
 }
 
+/// How far apart a buyer and a seller can be to browse and buy, in
+/// yalms (3D). Our choice: no 1.0 source gives one. It is well inside the
+/// distance at which players are spawned for each other
+/// ([`crate::zone::area::BROADCAST_RADIUS`]), so a seller in range is
+/// always an actor the buyer's client has.
+pub const BAZAAR_RANGE: f32 = 15.0;
+const _: () = assert!(BAZAAR_RANGE <= crate::zone::area::BROADCAST_RADIUS);
+
+/// Why a seller's bazaar can't be browsed or bought from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unavailable {
+    Offline,
+    /// Another zone, private area or copy.
+    Apart,
+    TooFar,
+    Yourself,
+}
+
+/// The rules for browsing and buying: the seller online, in the viewer's
+/// zone, private area and copy, and within [`BAZAAR_RANGE`]. A seller busy
+/// in a menu or a cutscene is not refused.
+pub(crate) fn browse_ok(
+    viewer: &crate::runtime::trade_apply::Spot,
+    seller: &crate::runtime::trade_apply::Spot,
+) -> Result<(), Unavailable> {
+    if viewer.actor == seller.actor {
+        return Err(Unavailable::Yourself);
+    }
+    if !seller.online || !viewer.online {
+        return Err(Unavailable::Offline);
+    }
+    if viewer.zone != seller.zone
+        || viewer.area != seller.area
+        || viewer.instance != seller.instance
+    {
+        return Err(Unavailable::Apart);
+    }
+    let (a, b) = (viewer.pos, seller.pos);
+    let d = ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt();
+    if d > BAZAAR_RANGE {
+        return Err(Unavailable::TooFar);
+    }
+    Ok(())
+}
+
+async fn reachable(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    viewer: u32,
+    seller: u32,
+) -> Result<(), Unavailable> {
+    use crate::runtime::trade_apply::spot;
+    let v = spot(registry, world, None, viewer).await;
+    let s = spot(registry, world, None, seller).await;
+    browse_ok(&v, &s)
+}
+
+/// Whether `seller` is still spawned in `viewer`'s client.
+async fn spawned_for(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    viewer: u32,
+    seller: u32,
+) -> bool {
+    let Some(h) = registry.get(viewer).await else {
+        return false;
+    };
+    world
+        .session(h.session_id)
+        .await
+        .is_some_and(|s| s.known_players.contains(&seller))
+}
+
+/// `BazaarCheckCommand`, before its script opens the browse window: the
+/// target must be a seller who can be browsed now. If not, 25111 and no
+/// window, so the client never waits on listings that won't come.
+/// Returns whether the script should go on.
+pub async fn check(registry: &ActorRegistry, world: &WorldManager, viewer: u32) -> bool {
+    if !crate::gameplay::current().player_bazaar {
+        // The script gives the "not yet" line.
+        return true;
+    }
+    let target = match registry.get(viewer).await {
+        Some(h) => h.character.read().await.chara.current_target,
+        None => return false,
+    };
+    match reachable(registry, world, viewer, target).await {
+        Ok(()) => true,
+        Err(why) => {
+            tracing::info!(viewer, target, ?why, "bazaar: browse refused");
+            tell(registry, world, viewer, MSG_UNABLE).await;
+            false
+        }
+    }
+}
+
 /// Send `seller`'s bazaar (bag 7) to `viewer`'s client, as the seller's
-/// package, so the client's bazaar window has the listings to draw. Only
-/// for a seller who is online.
+/// package, so the client's bazaar window has the listings to draw
+/// (the answer to 0x0131). A seller who can't be browsed now (offline,
+/// elsewhere, out of range), or whose listings can't be read, is sent as
+/// an empty bazaar, which ends the window's "Loading...": but only while
+/// the seller is still spawned in the viewer's client, never as a package
+/// for an actor the client doesn't have.
 pub async fn show(
     registry: &ActorRegistry,
     world: &WorldManager,
@@ -109,18 +213,36 @@ pub async fn show(
     seller: u32,
 ) {
     use crate::packets::send::actor_inventory as inv;
-    if !online(registry, seller).await {
-        tracing::info!(viewer, seller, "bazaar: seller offline; not shown");
+    if !crate::gameplay::current().player_bazaar {
         return;
     }
-    let rows: Vec<InventoryItem> = match db.get_item_package(seller, u32::from(PKG_BAZAAR)).await {
-        Ok(r) => r,
-        Err(e) => {
-            tracing::error!(viewer, seller, error = %e, "bazaar: couldn't read the listings");
-            return;
+    let rows: Vec<InventoryItem> = match reachable(registry, world, viewer, seller).await {
+        Ok(()) => match db.get_item_package(seller, u32::from(PKG_BAZAAR)).await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(viewer, seller, error = %e, "bazaar: couldn't read the listings");
+                Vec::new()
+            }
+        },
+        Err(why) => {
+            tracing::info!(
+                viewer,
+                seller,
+                ?why,
+                "bazaar: seller can't be browsed; sent empty"
+            );
+            Vec::new()
         }
     };
     remember_seen(viewer, seller, &rows);
+    if !spawned_for(registry, world, viewer, seller).await {
+        tracing::info!(
+            viewer,
+            seller,
+            "bazaar: seller not spawned for the viewer; nothing sent"
+        );
+        return;
+    }
     let mut subs = vec![
         inv::build_inventory_begin_change(seller, true),
         inv::build_inventory_set_begin(seller, CAP_BAZAAR, PKG_BAZAAR),
@@ -148,6 +270,9 @@ pub async fn show(
 /// Re-read whether `seller` has listings, and send the flag to them and
 /// everyone near when it changed.
 async fn update_flag(registry: &ActorRegistry, world: &WorldManager, db: &Database, seller: u32) {
+    if !crate::gameplay::current().player_bazaar {
+        return;
+    }
     let on = match db.bazaar_is_selling(seller).await {
         Ok(v) => v,
         Err(e) => {
@@ -340,8 +465,15 @@ pub async fn buy(
         show(registry, world, db, player, seller).await;
         return;
     }
-    if !online(registry, seller).await {
+    if let Err(why) = reachable(registry, world, player, seller).await {
+        tracing::info!(
+            player,
+            seller,
+            ?why,
+            "bazaar: buy from a seller who can't be browsed"
+        );
         tell(registry, world, player, MSG_UNABLE).await;
+        show(registry, world, db, player, seller).await;
         return;
     }
     let req = BuyRequest {
@@ -523,6 +655,58 @@ async fn send_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at(actor: u32, x: f32) -> crate::runtime::trade_apply::Spot {
+        crate::runtime::trade_apply::Spot {
+            actor,
+            online: true,
+            zone: 230,
+            area: None,
+            instance: 0,
+            pos: (x, 0.0, 0.0),
+            dead: false,
+            event_owner: 0,
+        }
+    }
+
+    /// Browse and buy only from a seller online, in the same zone, private
+    /// area and copy, and within range; a seller in a menu is fine.
+    #[test]
+    fn a_seller_is_browsed_only_together_and_in_range() {
+        let me = at(1, 0.0);
+        assert_eq!(browse_ok(&me, &at(2, BAZAAR_RANGE)), Ok(()));
+        let busy = crate::runtime::trade_apply::Spot {
+            event_owner: 0xA0F0_0001,
+            ..at(2, 1.0)
+        };
+        assert_eq!(browse_ok(&me, &busy), Ok(()));
+        assert_eq!(
+            browse_ok(&me, &at(2, BAZAAR_RANGE + 0.5)),
+            Err(Unavailable::TooFar)
+        );
+        let offline = crate::runtime::trade_apply::Spot {
+            online: false,
+            ..at(2, 1.0)
+        };
+        assert_eq!(browse_ok(&me, &offline), Err(Unavailable::Offline));
+        for apart in [
+            crate::runtime::trade_apply::Spot {
+                zone: 133,
+                ..at(2, 1.0)
+            },
+            crate::runtime::trade_apply::Spot {
+                area: Some(("PrivateAreaMasterPast".into(), 1)),
+                ..at(2, 1.0)
+            },
+            crate::runtime::trade_apply::Spot {
+                instance: 4,
+                ..at(2, 1.0)
+            },
+        ] {
+            assert_eq!(browse_ok(&me, &apart), Err(Unavailable::Apart));
+        }
+        assert_eq!(browse_ok(&me, &at(1, 0.0)), Err(Unavailable::Yourself));
+    }
 
     fn deal(mode: i64, pkg: i64) -> DealArgs {
         DealArgs {
