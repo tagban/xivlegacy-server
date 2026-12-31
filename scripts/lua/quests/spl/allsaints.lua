@@ -83,6 +83,13 @@ function allSaintsExchange(player, quest, city, completeQuest)
 		callClientFunction(player, "delegateEvent", player, quest, "processEventSUMFES002", city);
 		return false;
 	end
+	-- Room first (#918): with a full bag the cookies stay and nothing is
+	-- traded; the cookies' slot counts when the payment empties it. The
+	-- first trade is the quest's turn-in, so it gets the reward line.
+	local message = (completeQuest ~= nil) and QUEST_BAG_FULL_REWARD or QUEST_BAG_FULL_ITEM;
+	if (not questBagHasRoom(player, {{prize, 1}}, {{S.COOKIE, price}}, message)) then
+		return false;
+	end
 	bag:RemoveItem(S.COOKIE, price);
 	if (completeQuest ~= nil) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEventSUMFES003", city);
