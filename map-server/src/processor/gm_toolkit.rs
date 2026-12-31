@@ -33,6 +33,7 @@
 //! the GM. Each needs the GM level `settings/commands.toml` gives it, and
 //! aiming at someone else needs `target_others`.
 
+use crate::actor::gear_rule::class_can_wear;
 use std::sync::{Arc, OnceLock};
 
 use super::PacketProcessor;
@@ -195,13 +196,17 @@ fn best<'a>(rows: impl Iterator<Item = &'a GearRow>, class_id: u8) -> Option<&'a
 fn pick_main_hand(rows: &[GearRow], class_id: u8, level: i16) -> Option<&GearRow> {
     best(
         rows.iter().filter(|r| {
-            r.main_skill == class_id && (36..=39).contains(&r.equip_point) && wearable(r, level)
+            r.main_skill == class_id
+                && (36..=39).contains(&r.equip_point)
+                && wearable(r, level)
+                && class_can_wear(r.compatibility, class_id)
         }),
         class_id,
     )
 }
 
 /// A set for the class at `level`: (gear slot, item), main hand first.
+/// Every piece passes the class rule for the class (#886).
 pub(crate) fn pick_gearset(rows: &[GearRow], class_id: u8, level: i16) -> Vec<(u16, &GearRow)> {
     let mut set = Vec::new();
     let Some(main) = pick_main_hand(rows, class_id, level) else {
@@ -211,8 +216,12 @@ pub(crate) fn pick_gearset(rows: &[GearRow], class_id: u8, level: i16) -> Vec<(u
     let off = match class_id {
         // the crafting and gathering off-hand tools
         29..=41 => best(
-            rows.iter()
-                .filter(|r| r.main_skill == class_id && r.equip_point == 40 && wearable(r, level)),
+            rows.iter().filter(|r| {
+                r.main_skill == class_id
+                    && r.equip_point == 40
+                    && wearable(r, level)
+                    && class_can_wear(r.compatibility, class_id)
+            }),
             class_id,
         ),
         // a gladiator's shield
@@ -222,6 +231,7 @@ pub(crate) fn pick_gearset(rows: &[GearRow], class_id: u8, level: i16) -> Vec<(u
                     && r.equip_point == 2
                     && r.tribe == ANY_TRIBE
                     && wearable(r, level)
+                    && class_can_wear(r.compatibility, class_id)
             }),
             class_id,
         ),
@@ -238,6 +248,7 @@ pub(crate) fn pick_gearset(rows: &[GearRow], class_id: u8, level: i16) -> Vec<(u
                     && r.tribe == ANY_TRIBE
                     && !matches!(r.compatibility, 2031..=2033 | 2119..=2128 | 2137..=2147)
                     && wearable(r, level)
+                    && class_can_wear(r.compatibility, class_id)
                     && gear_score(r, class_id) >= 0
             }),
             class_id,

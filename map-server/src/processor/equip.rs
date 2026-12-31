@@ -88,6 +88,33 @@ pub(crate) fn gear_level_class(current: u8, equip_slot: u16, catalog_id: u32) ->
     }
 }
 
+/// Who wears gear put on in `equip_slot` while worn as `current` (the
+/// class, or the job while one is on): the new class when a main hand
+/// switches class, else `current` itself.
+pub(crate) fn gear_wearer(current: u8, equip_slot: u16, catalog_id: u32) -> u8 {
+    match weapon_class(catalog_id) {
+        Some(new_class) if equip_slot == SLOT_MAINHAND && is_class_change(current, new_class) => {
+            new_class
+        }
+        _ => current,
+    }
+}
+
+/// Logs, once per id, a compatibility id the class table doesn't know; the
+/// piece still goes on (a gap in the table never takes gear away).
+fn warn_unknown_compatibility(compatibility: u32, catalog_id: u32) {
+    static SEEN: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if !seen.contains(&compatibility) {
+        seen.push(compatibility);
+        tracing::warn!(
+            compatibility,
+            item = catalog_id,
+            "EquipCommand: class line id not in the gear table; letting the piece on"
+        );
+    }
+}
+
 /// The class a main hand makes you (Meteor `ItemData.Is*Weapon`).
 pub(crate) fn weapon_class(catalog_id: u32) -> Option<u8> {
     Some(match catalog_id / 10_000 {
@@ -279,6 +306,23 @@ impl PacketProcessor {
                 level_class,
                 level,
                 "EquipCommand: below the item's required level"
+            );
+            return;
+        }
+        // Gear whose "Requires" line doesn't hold the class or job stays in
+        // the bag too; "Favors" and "Suits" lines never stop it (#886).
+        let wearer = gear_wearer(class_id, equip_slot, catalog_id);
+        let compatibility = self.db.item_compatibility(catalog_id).await.unwrap_or(0);
+        if !crate::actor::gear_rule::is_known(compatibility) {
+            warn_unknown_compatibility(compatibility, catalog_id);
+        }
+        if !crate::actor::gear_rule::class_can_wear(compatibility, wearer) {
+            tracing::warn!(
+                player = player_id,
+                item = catalog_id,
+                compatibility,
+                wearer,
+                "EquipCommand: the item's class line doesn't hold this class"
             );
             return;
         }
@@ -675,5 +719,193 @@ mod tests {
         assert_eq!(pack_graphic((1, 2, 3, 4)), 1 << 20 | 2 << 10 | 3);
         // gear folds the color into the variant
         assert_eq!(pack_graphic((0, 2, 3, 4)), 2 << 10 | (3 << 5 | 4));
+    }
+
+    /// Every class and job (`player.lua` `initClassItems`), with its
+    /// starter main hand first.
+    const KITS: &[(u8, &[u32])] = &[
+        (2, &[4020001, 8030701, 8050728, 8080601, 8090307]),
+        (3, &[4030010, 8031120, 8050245, 8080601, 8090307]),
+        (4, &[4040001, 8011001, 8050621, 8070346, 8090307]),
+        (7, &[4070001, 8030601, 8050622, 8080601, 8090307]),
+        (8, &[4080201, 8030801, 8051015, 8080501, 8090307]),
+        (22, &[5020001, 8030245, 8050346, 8080346, 8090208]),
+        (23, &[5030101, 8030445, 8050031, 8080246, 8090208]),
+        (29, &[6010001, 8050621, 8070511, 8080709, 8090007]),
+        (30, &[6020001, 8050031, 8070019, 8080016, 8090007]),
+        (31, &[6030001, 8031215, 8050030, 8080017, 8090007]),
+        (32, &[6040001, 8030032, 8050150, 8080501, 8090007]),
+        (33, &[6050003, 8010545, 8030446, 8080816, 8090007]),
+        (34, &[6060006, 8030547, 8050347, 8080347, 8090007]),
+        (35, &[6070001, 8010838, 8030546, 8050031, 8090007]),
+        (36, &[6080001, 8010646, 8031415, 8080602, 8090007]),
+        (39, &[7010005, 8050032, 8070401, 8080426, 8090907]),
+        (40, &[7020002, 8012009, 8031020, 8050450, 8090907]),
+        (41, &[7030002, 8012010, 8050622, 8080425, 8090907]),
+    ];
+    const JOBS: &[u8] = &[15, 16, 17, 18, 19, 26, 27];
+
+    async fn open_db() -> crate::database::Database {
+        crate::database::Database::open(common::test_db::fresh_blocking())
+            .await
+            .expect("open db")
+    }
+
+    /// Picking up any class's starter weapon switches to that class from
+    /// every class and job, and is judged as the new class, for its
+    /// required level and its class line alike (#886).
+    #[tokio::test]
+    async fn every_starter_weapon_goes_on_from_every_class_and_job() {
+        use crate::actor::gear_rule::class_can_wear;
+        let db = open_db().await;
+        let froms: Vec<u8> = KITS
+            .iter()
+            .map(|k| k.0)
+            .chain(JOBS.iter().copied())
+            .collect();
+        for &(to, kit) in KITS {
+            let weapon = kit[0];
+            let compat = db.item_compatibility(weapon).await.expect("compat");
+            for &from in &froms {
+                let wearer = gear_wearer(from, SLOT_MAINHAND, weapon);
+                let level_class = gear_level_class(from, SLOT_MAINHAND, weapon);
+                let own = crate::runtime::class_level::class_of_job(from).unwrap_or(from);
+                assert_eq!(level_class, to, "{weapon} from {from}: level class");
+                if own != to {
+                    assert_eq!(wearer, to, "{weapon} from {from}: wearer");
+                }
+                assert!(
+                    class_can_wear(compat, wearer),
+                    "{weapon} ({compat}) from {from}"
+                );
+            }
+        }
+    }
+
+    /// Every class and job keeps its whole starter kit and every race's
+    /// undergarments under the class rule (#886).
+    #[tokio::test]
+    async fn starter_kits_and_undergarments_pass_the_class_rule() {
+        use crate::actor::gear_rule::class_can_wear;
+        let db = open_db().await;
+        let under: Vec<u32> = (1..=16)
+            .flat_map(|i| [8_040_000 + i, 8_060_000 + i])
+            .collect();
+        for &(class, kit) in KITS {
+            let job = crate::actor::job::job_of_class(class).map(|(j, _)| j);
+            for &item in kit.iter().chain(under.iter()) {
+                let compat = db.item_compatibility(item).await.expect("compat");
+                assert!(
+                    class_can_wear(compat, class),
+                    "{item} ({compat}) on class {class}"
+                );
+                if let Some(job) = job {
+                    assert!(
+                        class_can_wear(compat, job),
+                        "{item} ({compat}) on job {job}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Off hands are judged by the class or job being played: every shield
+    /// goes on a Gladiator and a Paladin, every secondary tool on its own
+    /// craft or gathering class, and every off-hand piece on each class its
+    /// line lists (#886).
+    #[tokio::test]
+    async fn shields_and_secondary_tools_go_on_their_classes() {
+        use crate::actor::gear_rule::{class_can_wear, is_known, required_classes};
+        let db = open_db().await;
+        let rows = db.load_gear_rows().await.expect("gear rows");
+        let (mut shields, mut tools) = (0, 0);
+        for r in rows.iter() {
+            assert!(
+                is_known(r.compatibility),
+                "{} ({})",
+                r.catalog_id,
+                r.compatibility
+            );
+            let shield = r.main_skill == 10;
+            let tool = r.equip_point == 40;
+            if !shield && !tool {
+                continue;
+            }
+            if shield {
+                shields += 1;
+                // Swords' shields go on a Gladiator and a Paladin; the
+                // others (magic off hands, the Holy Shield) go on the
+                // classes their line lists, checked below.
+                let for_gla = matches!(r.compatibility, 2105 | 2106 | 2117 | 2118);
+                for c in [3, 16].into_iter().filter(|_| for_gla) {
+                    let w = gear_wearer(c, SLOT_OFFHAND, r.catalog_id);
+                    assert!(
+                        class_can_wear(r.compatibility, w),
+                        "shield {} on {c}",
+                        r.catalog_id
+                    );
+                }
+            } else {
+                tools += 1;
+                let w = gear_wearer(r.main_skill, SLOT_OFFHAND, r.catalog_id);
+                assert!(
+                    class_can_wear(r.compatibility, w),
+                    "tool {} ({}) on {}",
+                    r.catalog_id,
+                    r.compatibility,
+                    r.main_skill
+                );
+            }
+            for &c in required_classes(r.compatibility).unwrap_or(&[]) {
+                let w = gear_wearer(c, SLOT_OFFHAND, r.catalog_id);
+                assert!(
+                    class_can_wear(r.compatibility, w),
+                    "{} on listed {c}",
+                    r.catalog_id
+                );
+            }
+        }
+        assert!(
+            shields > 50 && tools > 50,
+            "shields {shields} tools {tools}"
+        );
+    }
+
+    /// `!gearset` (which equips through `equip_gear`, main hand first) still
+    /// dresses every class and job at levels 1, 25 and 50: each piece it
+    /// picks passes the class rule for whoever wears it (#886).
+    #[tokio::test]
+    async fn gearset_dresses_every_class_and_job() {
+        use crate::actor::gear_rule::class_can_wear;
+        use crate::processor::gm_toolkit::pick_gearset;
+        let db = open_db().await;
+        let rows = db.load_gear_rows().await.expect("gear rows");
+        for &(class, _) in KITS {
+            let job = crate::actor::job::job_of_class(class).map(|(j, _)| j);
+            let start = if class == 2 { 3 } else { 2 };
+            for level in [1, 25, 50] {
+                let set = pick_gearset(&rows, class, level);
+                assert!(!set.is_empty(), "class {class} at {level}: no set");
+                for (slot, r) in &set {
+                    let current = if *slot == SLOT_MAINHAND { start } else { class };
+                    let w = gear_wearer(current, *slot, r.catalog_id);
+                    assert!(
+                        class_can_wear(r.compatibility, w),
+                        "class {class} at {level}: {} ({}) {}",
+                        r.catalog_id,
+                        r.compatibility,
+                        r.name
+                    );
+                    if let Some(job) = job {
+                        assert!(
+                            class_can_wear(r.compatibility, job),
+                            "job {job} at {level}: {} ({})",
+                            r.catalog_id,
+                            r.compatibility
+                        );
+                    }
+                }
+            }
+        }
     }
 }
