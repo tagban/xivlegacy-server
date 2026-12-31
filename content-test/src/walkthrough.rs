@@ -446,6 +446,37 @@ impl Walkthrough {
         }
     }
 
+    /// The step says `text_id` (a quest-sheet or system line).
+    fn expect_game_message(&self, id: u32) -> Result<(), String> {
+        if self
+            .step
+            .iter()
+            .any(|c| matches!(c, LuaCommand::SendGameMessage { text_id, .. } if *text_id == id))
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected SendGameMessage({id}), got [{}]",
+                summarize(&self.step)
+            ))
+        }
+    }
+
+    /// The step moves the player (`DoZoneChange`) to this zone and room.
+    fn expect_zone_change(&self, zone: u32, area: &str) -> Result<(), String> {
+        if self.step.iter().any(|c| {
+            matches!(c, LuaCommand::DoZoneChange { zone_id, private_area, .. }
+                if *zone_id == zone && private_area.as_deref().unwrap_or("") == area)
+        }) {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected DoZoneChange({zone}, {area:?}), got [{}]",
+                summarize(&self.step)
+            ))
+        }
+    }
+
     fn expect_zone_change_content(&self) -> Result<(), String> {
         if self
             .step
@@ -906,6 +937,33 @@ impl UserData for Walkthrough {
                 .map_err(lua_err)?;
             Ok(this)
         });
+        // A character saved partway: preset one of the quest's counters.
+        methods.add_function(
+            "setCounter",
+            |_, (this, idx, value): (AnyUserData, usize, u16)| {
+                let mut w = this.borrow_mut::<Walkthrough>()?;
+                *w.counters
+                    .get_mut(idx)
+                    .ok_or_else(|| lua_err(format!("no counter {idx}")))? = value;
+                drop(w);
+                Ok(this)
+            },
+        );
+        methods.add_function("expectGameMessage", |_, (this, id): (AnyUserData, u32)| {
+            this.borrow::<Walkthrough>()?
+                .expect_game_message(id)
+                .map_err(lua_err)?;
+            Ok(this)
+        });
+        methods.add_function(
+            "expectZoneChange",
+            |_, (this, zone, area): (AnyUserData, u32, String)| {
+                this.borrow::<Walkthrough>()?
+                    .expect_zone_change(zone, &area)
+                    .map_err(lua_err)?;
+                Ok(this)
+            },
+        );
         methods.add_function("expectFlagSet", |_, (this, bit): (AnyUserData, u8)| {
             this.borrow::<Walkthrough>()?
                 .expect_flag_set(bit)

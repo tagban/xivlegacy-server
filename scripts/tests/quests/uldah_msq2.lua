@@ -18,6 +18,7 @@ local YOYOBINA         = 1000927
 local LULUTSU          = 1000863
 local ARENA_TRIGGER    = 1090283
 local LINETTE          = 1000861
+local LINETTE_SCENE    = 1099101 -- her copy inside the miners' room (#891)
 local FLHAMINN_SCENE   = 1000842
 local FLHAMINN         = 1000038 -- Concern-stage spawn (SEQ_075 payment)
 local FLHAMINN_GATE    = 1099100 -- gate-muster variant (seed/099); split from
@@ -35,6 +36,9 @@ local WARD_DOOR        = 1090119
 -- Quest flag bits.
 local FLAG_ARENA_HANDOFF  = 0
 local FLAG_CALM_MADDENED  = 1
+local CNTR_MANIC_CALM     = 3
+local SAY_WELL_DONE       = 367 -- "Well done! I expected nothing less."
+local SAY_USE_THEM_ALL    = 350 -- "Now, use all that I have just shown you..."
 local FLAG_CAMP_ECHO_SEEN = 2
 
 describe("Ul'dah - Court in the Sands (Man0u1)", function()
@@ -123,6 +127,43 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
             :ack():expectStartSequence(57)
     end)
 
+    -- Issue #891: the three count in any order, and one done twice doesn't
+    -- count twice or get the wrong-emote rebuff.
+    it("SEQ_057: the Manic Miner takes his three emotes in any order", function()
+        local w = walkthrough.start("Man0u1", 57)
+        w:emote(MANIC_MINER, "emoteDefault3"):expectGameMessage(SAY_WELL_DONE)
+        w:emote(MANIC_MINER, "emoteDefault3"):expectGameMessage(SAY_USE_THEM_ALL)
+            :expectNoProgress()
+        w:emote(MANIC_MINER, "emoteDefault4"):expectDelegate("processEvent055_2")
+            :ack():expectSequence(57)
+        w:emote(MANIC_MINER, "emoteDefault1"):expectGameMessage(SAY_WELL_DONE)
+        w:emote(MANIC_MINER, "emoteDefault6"):expectGameMessage(SAY_WELL_DONE)
+        w:stateChange(57):expectEnpc(MANIC_MINER, 0)
+            :expectEnpc(MADDENED_MINER, QFLAG_TALK)
+        w:emote(MADDENED_MINER, "emoteDefault2"):expectStartSequence(58)
+    end)
+
+    -- A character saved under the old fixed order (Soothe first) has the
+    -- count but no flags: Soothe stays done, Furious and Laugh are left.
+    it("SEQ_057: a character from the old fixed order keeps their progress", function()
+        local w = walkthrough.start("Man0u1", 57):setCounter(CNTR_MANIC_CALM, 1)
+        w:emote(MADDENED_MINER, "emoteDefault2"):expectFlagSet(FLAG_CALM_MADDENED)
+        w:emote(MANIC_MINER, "emoteDefault6"):expectGameMessage(SAY_USE_THEM_ALL)
+        w:emote(MANIC_MINER, "emoteDefault3"):expectGameMessage(SAY_WELL_DONE)
+        w:emote(MANIC_MINER, "emoteDefault1"):expectStartSequence(58)
+    end)
+
+    -- Outside the room (a relog into the hall, a !zone) the public Linette
+    -- is the way back in and wears the icon; the one inside doesn't.
+    it("SEQ_050/057/058: the public Linette shows and opens the way back in", function()
+        for _, seq in ipairs({ 50, 57, 58 }) do
+            local w = walkthrough.start("Man0u1", seq)
+            w:stateChange(seq):expectEnpc(LINETTE, QFLAG_TALK):expectEnpc(LINETTE_SCENE, 0)
+            w:talk(LINETTE):expectZoneChange(209, "PrivateAreaMasterPast")
+        end
+        walkthrough.start("Man0u1", 50):talk(LINETTE_SCENE):expectDelegate("processEvent050_2")
+    end)
+
     it("SEQ_057..SEQ_060: calming emotes -> Corguevais -> the escort handoff", function()
         local w = walkthrough.start("Man0u1", 57)
 
@@ -133,11 +174,12 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
 
         -- The Maddened Miner wants Beckon (emoteDefault2).
         w:emote(MADDENED_MINER, "emoteDefault2"):expectFlagSet(FLAG_CALM_MADDENED)
+            :expectGameMessage(SAY_WELL_DONE)
 
-        -- The Manic Miner wants Soothe -> Furious -> Laugh; the third emote
+        -- The Manic Miner wants Soothe, Furious and Laugh; the third emote
         -- becalms both and reloads into miner instance #2.
-        w:emote(MANIC_MINER, "emoteDefault6")
-        w:emote(MANIC_MINER, "emoteDefault1")
+        w:emote(MANIC_MINER, "emoteDefault6"):expectGameMessage(SAY_WELL_DONE)
+        w:emote(MANIC_MINER, "emoteDefault1"):expectGameMessage(SAY_WELL_DONE)
         w:emote(MANIC_MINER, "emoteDefault3"):expectStartSequence(58)
 
         -- SEQ_058: Corguevais's thanks (man0u160) -> the Gate of Nald muster.

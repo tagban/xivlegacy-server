@@ -36,7 +36,7 @@ port was built from; every retail claim below cites its source.
 | 015 | Parallel guild legs, counters GSM + GLD | both legs done → NpcLS glow → LS read → 045 | GSM: Elecotte `020` (Niellefresne echo CS, +2,000 gil), re-talk `020_2`. GLD: Yoyobina `030` (man0u130 recruit CS) → GLD lobby PA → Lulutsu `030_2` (pass check) → arena trigger push → `contentsJoinAskInBasaClass` → **coliseum content** (Man0u101) → defeat → `035` (splendid-match CS) → echo PA → Greinfarr `040` (gathering CS) → back to public. Ambient `030_3..11`, `032_2/3/4`, `1000_1/2` |
 | 045 | Go to Amajina & Sons | Linette talk | `processEvent050` (man0u150 brawl-intro CS) → miner scene PA |
 | 050 | Miner instance #1 — F'lhaminn teaches 6 emotes | 6 emotes done → 057 | teach `051_1..6` (Furious 103, Beckon 108, Laugh 121, Deny 125, Upset 140, Soothe 135 — in order), forgot-replay `051_7(quest,player,npc,51..56)`, go-signal `051_8`; crowd `050_2..14` |
-| 057 | Calm the miners: Maddened = Beckon; Manic = Soothe→Furious→Laugh | both calm → ending says (109,107,108,110,111,112,113) → 058 | rebuffs Manic `055_1..3`, Maddened `056_1..3` |
+| 057 | Calm the miners: Maddened = Beckon; Manic = Soothe, Furious and Laugh in any order (#891); each right emote says 367 | both calm → ending says (109,107,108,110,111,112,113) → 058 | rebuffs Manic `055_1..3`, Maddened `056_1..3` |
 | 058 | Miner instance #2 (reload) — Corguevais recovered | Corguevais talk | `processEvent060` (man0u160 CS: thanks + Linette assignment + F'lhaminn volunteers) → public |
 | 060 | Meet F'lhaminn at the Gate of Nald (zone 170) | gate trigger push → confirm → **escort content** (Man0u102) | gate talks (says 144/145/146), duty-start `processEvent070` (man0u170 CS) |
 | — | Escort duty: protect F'lhaminn, Gate of Nald → Camp Black Brush. 30-min timer, chinchilla (2204010) ambushes. Runs at SEQ 060 (relog → gate re-arms → retry, no rollback state needed) | arrival → director | banners 51005/50011/25018; barks 365-370/374/375; fail 371/372 |
@@ -127,9 +127,14 @@ sibling data points: 105→(5,21041), 107→(7,21061), 118→(18,21171),
 - F'lhaminn (teach): all six as emoteDefault1..6 (teach order).
 - Manic + Maddened Miner: same six conditions; the script checks the
   step — Maddened wants Beckon (emoteDefault2), Manic wants
-  Soothe→Furious→Laugh (emoteDefault6→1→3); wrong taught-emote →
+  Soothe, Furious and Laugh (emoteDefault6, 1, 3) in any order, once each
+  (quest flags 4-6, #891); a right emote says 367 ("Well done! I expected
+  nothing less."), one already done says 350; wrong taught-emote →
   rebuff bark (`055_x`/`056_x`); untaught emotes never fire (retail
   behavior — the free EmoteStandardCommand handles them).
+- Outside the room at 050/057/058 (a relog into the hall, a `!zone`), the
+  public Linette (1000861) carries the quest icon and sends you back in.
+  Her copy inside is class **1099101**, since SetENpc is class-keyed.
 
 ## Journal map markers (client quest_marker.csv 110010xx block)
 

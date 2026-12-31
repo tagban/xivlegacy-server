@@ -18766,6 +18766,22 @@ INSERT INTO `gamedata_actor_class` (`id`, `classPath`, `displayNameId`, `propert
     }
   ]
 }'),
+(1099101, '/Chara/Npc/Populace/PopulaceStandard', 1100016, 19, '{
+  "talkEventConditions": [
+    {
+      "unknown1": 4,
+      "unknown2": 0,
+      "conditionName": "talkDefault"
+    }
+  ],
+  "noticeEventConditions": [
+    {
+      "unknown1": 0,
+      "unknown2": 1,
+      "conditionName": "noticeEvent"
+    }
+  ]
+}'),
 (1200001, '', 4000257, 0, NULL),
 (1200002, '', 4000257, 0, NULL),
 (1200003, '', 4000257, 0, NULL),
