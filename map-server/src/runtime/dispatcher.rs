@@ -784,6 +784,7 @@ async fn resolve_auto_attack(
     let hook_now_ms = (common::utils::unix_timestamp() as u64).saturating_mul(1000);
     let mut hook_outbox = crate::status::StatusOutbox::new();
     let mut hook_rows: Vec<crate::status::script::HookRow> = Vec::new();
+    let mut counters: Vec<(u32, CommandResult)> = Vec::new();
     let mut hook_queue = AttackerHookQueue::default();
 
     let mut rng = ThreadRng;
@@ -922,6 +923,7 @@ async fn resolve_auto_attack(
 
         if let (Some(root), Some(atk)) = (&root, &attacker_side) {
             let (amount, enmity) = dmg_request.map_or((0, 0), |dr| (dr.amount, dr.enmity));
+            let rows_before = hook_rows.len();
             let (new_amount, new_enmity) = run_after_roll_hooks(
                 root,
                 atk,
@@ -936,6 +938,12 @@ async fn resolve_auto_attack(
                 lua,
                 hook_now_ms,
                 &mut hook_outbox,
+            );
+            take_counters(
+                &mut hook_rows,
+                rows_before,
+                defender_actor_id,
+                &mut counters,
             );
             if let Some(dr) = dmg_request.as_mut()
                 && (dr.amount, dr.enmity) != (new_amount, new_enmity)
@@ -1064,6 +1072,7 @@ async fn resolve_auto_attack(
         zone,
     )
     .await;
+    broadcast_counters(counters, registry, world, zone).await;
 
     // #28 S3.3 — HP/TP wire sync: the defender's nameplate/roster HP bar
     // and the attacker's TP gauge only move when a fresh
@@ -2719,6 +2728,7 @@ async fn resolve_action(
     let hook_now_ms = (common::utils::unix_timestamp() as u64).saturating_mul(1000);
     let mut hook_outbox = crate::status::StatusOutbox::new();
     let mut hook_rows: Vec<crate::status::script::HookRow> = Vec::new();
+    let mut counters: Vec<(u32, CommandResult)> = Vec::new();
     let mut hook_queue = AttackerHookQueue::default();
     let mut attacker_side = None;
     let hooked;
@@ -3099,6 +3109,7 @@ async fn resolve_action(
             )
         {
             let (amount, enmity) = dmg_request.map_or((0, 0), |dr| (dr.amount, dr.enmity));
+            let rows_before = hook_rows.len();
             let (new_amount, new_enmity) = run_after_roll_hooks(
                 root,
                 atk,
@@ -3114,6 +3125,7 @@ async fn resolve_action(
                 hook_now_ms,
                 &mut hook_outbox,
             );
+            take_counters(&mut hook_rows, rows_before, target_id, &mut counters);
             if let Some(dr) = dmg_request.as_mut()
                 && (dr.amount, dr.enmity) != (new_amount, new_enmity)
             {
@@ -3758,6 +3770,7 @@ async fn resolve_action(
         zone,
     )
     .await;
+    broadcast_counters(counters, registry, world, zone).await;
 
     // Knockback: push each target the hit knocked back, after the hit
     // shows (the server owns positions; a player's client is sent there).
@@ -3853,6 +3866,53 @@ pub(crate) fn self_destructs(command: &BattleCommand) -> bool {
 /// (`/Command/Game/AttackCommand`; byte-confirmed in
 /// `combat_skills.pcapng` record #3, cmd 0x5658).
 pub(crate) const AUTO_ATTACK_COMMAND_ID: u16 = 22104;
+
+/// Move the counter rows (`AddHitAction`: Vengeance, Shock Spikes,
+/// Stygian Spikes) a defender's hooks added since `from` out of the
+/// attacker's rows. Inside the attacker's packet the client names the
+/// attacker as the one countering ("The wild hog hits the wild hog", #937);
+/// they go out in their own packet from `owner` instead.
+fn take_counters(
+    rows: &mut Vec<crate::status::script::HookRow>,
+    from: usize,
+    owner: u32,
+    out: &mut Vec<(u32, CommandResult)>,
+) {
+    use crate::status::script::HookRowKind;
+    let mut i = from.min(rows.len());
+    while i < rows.len() {
+        if rows[i].kind == HookRowKind::Hit {
+            let row = rows.remove(i);
+            out.push((owner, row.to_result(owner)));
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Send each counter as its own result, with the status owner as actor.
+/// Animation and command 0, like the other rows that aren't an action of
+/// their own: a swing would play on the owner at every hit, over their own
+/// weapon skill or a Spikes caster's casting pose.
+async fn broadcast_counters(
+    counters: Vec<(u32, CommandResult)>,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    zone: &Arc<RwLock<Zone>>,
+) {
+    for (owner, row) in counters {
+        broadcast_results(
+            owner,
+            0,
+            0,
+            std::slice::from_ref(&row),
+            registry,
+            world,
+            zone,
+        )
+        .await;
+    }
+}
 
 async fn broadcast_results(
     source_actor_id: u32,
