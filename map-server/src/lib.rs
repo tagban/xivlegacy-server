@@ -258,6 +258,15 @@ pub async fn run() -> Result<()> {
             tracing::warn!(error = %e, "exclusive item list didn't load; no item shows Untradable")
         }
     }
+    match db.get_full_durability().await {
+        Ok(full) => {
+            tracing::info!(count = full.len(), "item full condition loaded");
+            crate::packets::send::actor_inventory::install_full_durability(full);
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "item full condition didn't load; gear shows 0% condition")
+        }
+    }
     match db.get_item_gamedata().await {
         Ok(items) => {
             let count = items.len();

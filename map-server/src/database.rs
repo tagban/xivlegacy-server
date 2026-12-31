@@ -1239,6 +1239,24 @@ impl Database {
             .await
     }
 
+    /// Full condition per catalog id: `gamedata_items.durability`, for the
+    /// items that have one (gear; 0 for materials, money and key items).
+    pub async fn get_full_durability(&self) -> Result<HashMap<u32, u32>> {
+        self.conn
+            .call_db(|c| {
+                let mut stmt = c.prepare(
+                    "SELECT catalogID, durability FROM gamedata_items WHERE durability > 0",
+                )?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((r.get::<_, i64>(0)? as u32, r.get::<_, i64>(1)? as u32))
+                    })?
+                    .collect::<common::sql::Result<_>>()?;
+                Ok(rows)
+            })
+            .await
+    }
+
     pub async fn get_item_gamedata(&self) -> Result<HashMap<u32, ItemData>> {
         let rows = self
             .conn
@@ -4738,6 +4756,7 @@ impl Database {
                             link_slot: 0xFFFF,
                             item_package: item_package as u16,
                             tag: ItemTag {
+                                stored: r.get::<_, Option<i64>>(2).ok().flatten().is_some(),
                                 durability: r.get::<_, u32>(12).unwrap_or_default(),
                                 main_quality: r.get::<_, u8>(13).unwrap_or_default(),
                                 param1: r.get::<_, u32>(17).unwrap_or_default(),
@@ -4788,6 +4807,7 @@ impl Database {
                         named_params! { ":id": unique_id as i64, ":d": m.durability },
                     )?;
                     item.tag = ItemTag {
+                        stored: true,
                         durability: m.durability,
                         main_quality: m.main_quality,
                         param1: m.param[0],
