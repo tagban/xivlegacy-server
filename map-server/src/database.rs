@@ -6419,6 +6419,30 @@ impl Database {
             .await
     }
 
+    /// Whether `catalog_id` is a Unique item (`gamedata_items.isRare`)
+    /// that the character already holds, in any package: the bag, key
+    /// items, currency, equipped gear (equipped items stay in their
+    /// package) and the bazaar (bag 7). The one check every Rust path
+    /// that hands out an item uses before adding it (#941); Lua `AddItem`
+    /// applies the same rule from its snapshot (#931).
+    pub async fn unique_already_held(&self, character_id: u32, catalog_id: u32) -> Result<bool> {
+        self.conn
+            .call_db(move |c| {
+                c.query_row(
+                    r"SELECT EXISTS (
+                        SELECT 1 FROM gamedata_items g
+                        WHERE g.catalogID = :i AND g.isRare <> 0
+                          AND EXISTS (
+                            SELECT 1 FROM characters_inventory ci
+                            JOIN server_items si ON si.id = ci.serverItemId
+                            WHERE ci.characterId = :c AND si.itemId = :i))",
+                    named_params! { ":c": character_id, ":i": catalog_id },
+                    |r| r.get::<_, i64>(0).map(|v| v != 0),
+                )
+            })
+            .await
+    }
+
     /// How many of item `catalog_id` the character has in package `package`.
     pub async fn item_count(
         &self,
@@ -10003,6 +10027,62 @@ mod complete_trade_tests {
             })
             .await
             .expect("sql");
+    }
+
+    /// #941: the one Unique check the server's own handouts use. A Unique
+    /// item counts as held in any package: the bag, equipped gear, key
+    /// items and a bazaar listing (bag 7); an ordinary item never does.
+    #[tokio::test]
+    async fn unique_already_held_counts_every_package() {
+        let db = open().await;
+        assert!(!db.unique_already_held(A, RING).await.unwrap());
+        for pkg in [0, 7, 100] {
+            exec(
+                &db,
+                format!("DELETE FROM characters_inventory WHERE characterId = {A}"),
+            )
+            .await;
+            exec(
+                &db,
+                format!(
+                    "INSERT INTO server_items (itemId, quantity, quality) VALUES ({RING}, 1, 1)"
+                ),
+            )
+            .await;
+            exec(
+                &db,
+                format!(
+                    "INSERT INTO characters_inventory (characterId, serverItemId, itemPackage, slot) \
+                     VALUES ({A}, LAST_INSERT_ID(), {pkg}, 0)"
+                ),
+            )
+            .await;
+            assert!(
+                db.unique_already_held(A, RING).await.unwrap(),
+                "package {pkg}"
+            );
+            assert!(!db.unique_already_held(B, RING).await.unwrap());
+        }
+        db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+        assert!(!db.unique_already_held(A, HELM).await.unwrap());
+        // Equipped: the row stays in the bag, so it counts like any other.
+        exec(
+            &db,
+            format!("DELETE FROM characters_inventory WHERE characterId = {A}"),
+        )
+        .await;
+        db.add_harvest_item(A, RING, 1, 1).await.unwrap();
+        let ring = db
+            .get_item_package(A, 0)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.item_id == RING)
+            .unwrap();
+        db.equip_item(A, 3, 12, ring.unique_id, false)
+            .await
+            .unwrap();
+        assert!(db.unique_already_held(A, RING).await.unwrap());
     }
 
     async fn give_gil(db: &Database, owner: u32, amount: i64) {

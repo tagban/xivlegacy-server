@@ -228,26 +228,58 @@ pub async fn spawn(
     );
 }
 
-/// Who gets what from one chest: `(player, item)` pairs. `on_quest`
-/// lists, per quest item, the players who are on its quest and don't
-/// hold it; `pick` chooses an index below its argument (random in play).
+/// Who gets what from one chest: `(player, item)` pairs, and the items
+/// nobody could take. `on_quest` lists, per quest item, the players who
+/// are on its quest and don't hold it; `holds` says a player already has
+/// a Unique item (#941), and they aren't in the roll for it; `pick`
+/// chooses an index below its argument (random in play). An item every
+/// player already holds is left out.
 pub fn share_loot(
     loot: &[ChestItem],
     players: &[u32],
     on_quest: impl Fn(&ChestItem) -> Vec<u32>,
+    holds: impl Fn(u32, &ChestItem) -> bool,
     mut pick: impl FnMut(usize) -> usize,
-) -> Vec<(u32, ChestItem)> {
+) -> (Vec<(u32, ChestItem)>, Vec<ChestItem>) {
     let mut out = Vec::new();
+    let mut left = Vec::new();
     for item in loot {
         if item.quest_id.is_some() {
             for p in on_quest(item) {
                 out.push((p, *item));
             }
-        } else if !players.is_empty() {
-            out.push((players[pick(players.len()) % players.len()], *item));
+            continue;
+        }
+        if players.is_empty() {
+            continue;
+        }
+        let can: Vec<u32> = players
+            .iter()
+            .copied()
+            .filter(|&p| !holds(p, item))
+            .collect();
+        if can.is_empty() {
+            left.push(*item);
+        } else {
+            out.push((can[pick(can.len()) % can.len()], *item));
         }
     }
-    out
+    (out, left)
+}
+
+/// A chest whose only item is one the opener already holds (a Unique
+/// item, not gil or a quest item) stays closed for them (#941, our
+/// choice): another player of the copy can open it.
+pub fn stays_closed_for_opener(
+    loot: &[ChestItem],
+    opener_holds: impl Fn(&ChestItem) -> bool,
+) -> Option<ChestItem> {
+    match loot {
+        [only] if only.item_id != GIL && only.quest_id.is_none() && opener_holds(only) => {
+            Some(*only)
+        }
+        _ => None,
+    }
 }
 
 /// `player:OpenDungeonChest(npc, loot)`: open the chest, hand out `loot`
@@ -275,6 +307,39 @@ pub async fn open(
     let players =
         crate::runtime::dungeon_fight::players_in_copy(world, chest.zone_id, chest.instance_id)
             .await;
+    // Who already holds each (Unique) item, for the roll and the
+    // only-item rule (#941).
+    let mut holders: HashMap<u32, Vec<u32>> = HashMap::new();
+    for item in loot {
+        if item.item_id == GIL || holders.contains_key(&item.item_id) {
+            continue;
+        }
+        let mut list = Vec::new();
+        for &p in players.iter().chain(std::iter::once(&player_id)) {
+            if !list.contains(&p) && crate::runtime::unique_items::held(db, p, item.item_id).await {
+                list.push(p);
+            }
+        }
+        holders.insert(item.item_id, list);
+    }
+    let holds = |p: u32, i: &ChestItem| holders.get(&i.item_id).is_some_and(|l| l.contains(&p));
+    if let Some(only) = stays_closed_for_opener(loot, |i| holds(player_id, i)) {
+        if let Some(c) = chests()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&chest_actor_id)
+        {
+            c.opened = false;
+        }
+        tracing::info!(
+            player = player_id,
+            item = only.item_id,
+            "dungeon chest: opener holds its only item; stays closed",
+        );
+        crate::runtime::unique_items::tell_only_one(player_id, only.item_id, registry, Some(world))
+            .await;
+        return;
+    }
     let opener = match registry.get(player_id).await {
         Some(h) => h.character.read().await.base.display_name().to_string(),
         None => String::new(),
@@ -304,18 +369,29 @@ pub async fn open(
                 .await
                 .unwrap_or(0)
                 > 0;
-            if on_quest && !holds {
+            if on_quest && !holds && !crate::runtime::unique_items::held(db, p, item.item_id).await
+            {
                 list.push(p);
             }
         }
         eligible.insert(item.item_id, list);
     }
-    let shares = share_loot(
+    let (shares, left) = share_loot(
         loot,
         &players,
         |i| eligible.get(&i.item_id).cloned().unwrap_or_default(),
+        holds,
         |n| rand::random_range(0..n),
     );
+    for item in &left {
+        tracing::info!(
+            player = player_id,
+            item = item.item_id,
+            "dungeon chest: everyone holds it; left out"
+        );
+        crate::runtime::unique_items::tell_only_one(player_id, item.item_id, registry, Some(world))
+            .await;
+    }
     let mut lines = vec![format!("{opener} opens the treasure chest.")];
     for (p, item) in &shares {
         if item.item_id == GIL {
@@ -402,19 +478,91 @@ mod tests {
 
     #[test]
     fn plain_items_go_to_the_picked_player() {
-        let got = share_loot(&[GIL_BAG], &[10, 20, 30], |_| vec![], |_| 2);
+        let (got, left) = share_loot(&[GIL_BAG], &[10, 20, 30], |_| vec![], |_, _| false, |_| 2);
         assert_eq!(got, vec![(30, GIL_BAG)]);
+        assert!(left.is_empty());
     }
 
     #[test]
     fn quest_items_go_to_everyone_on_the_quest() {
-        let got = share_loot(&[ENCHIRIDION], &[10, 20, 30], |_| vec![10, 30], |_| 0);
+        let (got, _) = share_loot(
+            &[ENCHIRIDION],
+            &[10, 20, 30],
+            |_| vec![10, 30],
+            |_, _| false,
+            |_| 0,
+        );
         assert_eq!(got, vec![(10, ENCHIRIDION), (30, ENCHIRIDION)]);
+    }
+
+    const LEGGINGS: ChestItem = ChestItem {
+        item_id: 8_081_117,
+        quantity: 1,
+        quest_id: None,
+    };
+    const BRACERS: ChestItem = ChestItem {
+        item_id: 8_070_719,
+        quantity: 1,
+        quest_id: None,
+    };
+
+    /// #941: a Unique item goes only to a player who doesn't hold it; one
+    /// that everyone holds is left out.
+    #[test]
+    fn a_unique_item_skips_players_who_hold_it() {
+        // 10 and 30 hold the leggings: the roll is 20's alone.
+        let holds = |p: u32, i: &ChestItem| i.item_id == LEGGINGS.item_id && p != 20;
+        for pick in 0..3 {
+            let (got, left) = share_loot(
+                &[LEGGINGS, BRACERS],
+                &[10, 20, 30],
+                |_| vec![],
+                holds,
+                |n| pick % n,
+            );
+            assert_eq!(got[0], (20, LEGGINGS));
+            assert_eq!(got[1].1, BRACERS);
+            assert!(left.is_empty());
+        }
+        // Everyone holds the leggings: left out, the bracers still go.
+        let (got, left) = share_loot(
+            &[LEGGINGS, BRACERS],
+            &[10, 20, 30],
+            |_| vec![],
+            |_, i| i.item_id == LEGGINGS.item_id,
+            |_| 1,
+        );
+        assert_eq!(got, vec![(20, BRACERS)]);
+        assert_eq!(left, vec![LEGGINGS]);
+    }
+
+    /// #941: a chest whose only item the opener holds stays closed for
+    /// them; with more than one item, or gil, or a quest item, it opens.
+    #[test]
+    fn a_chest_stays_closed_for_an_opener_who_holds_its_only_item() {
+        assert_eq!(
+            stays_closed_for_opener(&[LEGGINGS], |_| true),
+            Some(LEGGINGS)
+        );
+        assert_eq!(stays_closed_for_opener(&[LEGGINGS], |_| false), None);
+        assert_eq!(
+            stays_closed_for_opener(&[LEGGINGS, BRACERS], |_| true),
+            None
+        );
+        let gil = ChestItem {
+            item_id: GIL,
+            quantity: 500,
+            quest_id: None,
+        };
+        assert_eq!(stays_closed_for_opener(&[gil], |_| true), None);
+        assert_eq!(stays_closed_for_opener(&[ENCHIRIDION], |_| true), None);
+        assert_eq!(stays_closed_for_opener(&[], |_| true), None);
     }
 
     #[test]
     fn an_empty_copy_gets_nothing() {
-        assert!(share_loot(&[GIL_BAG], &[], |_| vec![], |_| 0).is_empty());
+        let (got, left) = share_loot(&[GIL_BAG], &[], |_| vec![], |_, _| false, |_| 0);
+        assert!(got.is_empty() && left.is_empty());
     }
 
     fn chest_table() -> mlua::Lua {
