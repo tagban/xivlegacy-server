@@ -900,6 +900,53 @@ pub enum LuaCommand {
         member: String,
         rank: u8,
     },
+    /// Player trading (#914, crate::runtime::trade_apply). `target` is a
+    /// character name or, from the target menu, an actor id.
+    TradeInvite {
+        player_id: u32,
+        target: String,
+    },
+    /// The invitee's answer (ConfirmTradeCommand: 1 accept, 2 refuse).
+    TradeAnswer {
+        player_id: u32,
+        accept: bool,
+    },
+    /// TradeOfferCancelCommand, or the window closed.
+    TradeCancel {
+        player_id: u32,
+    },
+    /// A trade window poll went out at `revision`.
+    TradePollSent {
+        player_id: u32,
+        revision: u64,
+    },
+    /// Put `quantity` of the stack at (`item_package`, `item_slot`) in
+    /// trade slot `trade_slot` (0-based).
+    TradeOffer {
+        player_id: u32,
+        trade_slot: u8,
+        item_package: u16,
+        item_slot: u16,
+        quantity: i32,
+    },
+    /// Clear one trade slot, or all with `None`.
+    TradeClear {
+        player_id: u32,
+        trade_slot: Option<u8>,
+    },
+    /// OK pressed (op 12).
+    TradeOk {
+        player_id: u32,
+    },
+    /// Re-edit pressed (op 13): the OK is taken back.
+    TradeReEdit {
+        player_id: u32,
+    },
+    /// Log the raw window poll answer while the window is being mapped.
+    TradeLogPoll {
+        player_id: u32,
+        values: String,
+    },
     /// The party commands (crate::parties). `target` is a character name
     /// or, from the target menu, an actor id.
     PartyInvite {

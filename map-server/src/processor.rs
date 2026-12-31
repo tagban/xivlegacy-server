@@ -8455,6 +8455,13 @@ impl PacketProcessor {
                             source,
                             group_id,
                         )
+                        .await
+                        || crate::runtime::trade_apply::answer_relation_created(
+                            &self.world,
+                            h.actor_id,
+                            source,
+                            group_id,
+                        )
                         .await)
                 {
                     return Ok(());
@@ -11221,11 +11228,18 @@ impl PacketProcessor {
                 None
             }
         };
+        // The trade as it is now, for a trade window's loop (#914).
+        let trade = self
+            .world
+            .trades
+            .lock()
+            .ok()
+            .and_then(|t| t.view(actor_id));
         let resumed = self
             .lua
             .as_ref()
             .and_then(|lua| {
-                lua.fire_player_event_and_drain_with_bag(actor_id, &pkt.lua_params, bag)
+                lua.fire_player_event_and_drain_with(actor_id, &pkt.lua_params, bag, trade)
             })
             .filter(|cmds| !cmds.is_empty());
         if let Some(cmds) = resumed {

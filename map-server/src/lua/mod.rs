@@ -1610,6 +1610,18 @@ impl LuaEngine {
         params: &[common::luaparam::LuaParam],
         bag: Option<userdata::BagView>,
     ) -> Option<Vec<LuaCommand>> {
+        self.fire_player_event_and_drain_with(player_id, params, bag, None)
+    }
+
+    /// As `fire_player_event_and_drain_with_bag`, also handing the slice
+    /// the player's trade as it is now (#914): `player:GetTradeView()`.
+    pub fn fire_player_event_and_drain_with(
+        &self,
+        player_id: u32,
+        params: &[common::luaparam::LuaParam],
+        bag: Option<userdata::BagView>,
+        trade: Option<crate::trade::TradeView>,
+    ) -> Option<Vec<LuaCommand>> {
         let parked = self.scheduler.lock().ok().and_then(|mut s| {
             s.take_event(player_id).or_else(|| {
                 if player_id != 0 {
@@ -1643,9 +1655,20 @@ impl LuaEngine {
                 bags.0.insert(player_id, bag);
             }
         }
+        if let Some(view) = trade {
+            if parked.lua.app_data_ref::<userdata::TradeViews>().is_none() {
+                parked.lua.set_app_data(userdata::TradeViews::default());
+            }
+            if let Some(mut views) = parked.lua.app_data_mut::<userdata::TradeViews>() {
+                views.0.insert(player_id, view);
+            }
+        }
         let resume_result = parked.thread.resume::<MultiValue>(args);
         if let Some(mut bags) = parked.lua.app_data_mut::<userdata::FreshBags>() {
             bags.0.remove(&player_id);
+        }
+        if let Some(mut views) = parked.lua.app_data_mut::<userdata::TradeViews>() {
+            views.0.remove(&player_id);
         }
         let parked_queue_ptr = format!("{:p}", std::sync::Arc::as_ptr(&parked.queue));
         let mut commands = CommandQueue::drain(&parked.queue);

@@ -42,3 +42,13 @@ pub fn init(rows: Vec<(u32, String)>, script_root: &Path) {
 pub fn script_name(actor_id: u32) -> Option<&'static str> {
     SCRIPTS.get()?.get(&actor_id).copied()
 }
+
+/// The actor id of command `name` (e.g. "TradeExecuteCommand"), if it has
+/// a script.
+pub fn actor_id_of(name: &str) -> Option<u32> {
+    SCRIPTS
+        .get()?
+        .iter()
+        .find(|(_, n)| **n == name)
+        .map(|(id, _)| *id)
+}

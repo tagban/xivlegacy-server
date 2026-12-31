@@ -395,6 +395,64 @@ pub async fn apply_runtime_lua_command(
                 .await;
             true
         }
+        LC::TradeInvite { player_id, target } => {
+            crate::runtime::trade_apply::invite(registry, world, db, player_id, &target).await;
+            true
+        }
+        LC::TradeAnswer { player_id, accept } => {
+            crate::runtime::trade_apply::answer(registry, world, db, player_id, accept).await;
+            true
+        }
+        LC::TradeCancel { player_id } => {
+            crate::runtime::trade_apply::end(registry, world, db, player_id, Some(player_id))
+                .await;
+            true
+        }
+        LC::TradePollSent {
+            player_id,
+            revision,
+        } => {
+            crate::runtime::trade_apply::poll_sent(world, player_id, revision);
+            true
+        }
+        LC::TradeOffer {
+            player_id,
+            trade_slot,
+            item_package,
+            item_slot,
+            quantity,
+        } => {
+            crate::runtime::trade_apply::offer(
+                world,
+                db,
+                player_id,
+                trade_slot,
+                item_package,
+                item_slot,
+                quantity,
+            )
+            .await;
+            true
+        }
+        LC::TradeClear {
+            player_id,
+            trade_slot,
+        } => {
+            crate::runtime::trade_apply::clear(world, player_id, trade_slot);
+            true
+        }
+        LC::TradeOk { player_id } => {
+            crate::runtime::trade_apply::ok(world, player_id);
+            true
+        }
+        LC::TradeReEdit { player_id } => {
+            crate::runtime::trade_apply::re_edit(world, player_id);
+            true
+        }
+        LC::TradeLogPoll { player_id, values } => {
+            tracing::info!(player = player_id, %values, "trade: window poll answer");
+            true
+        }
         LC::PartyInvite { player_id, target } => {
             crate::parties::invite(registry, world, db, player_id, &target).await;
             true
@@ -2356,7 +2414,7 @@ async fn apply_set_actor_target_animated(
 /// requires; any other value is a silent client-side drop. The
 /// event-bridge translator keeps its deliberate KickEvent exclusion
 /// (`event/lua_bridge.rs`); this arm is the one runtime home. (#28 S1.1.)
-async fn apply_kick_event(
+pub(crate) async fn apply_kick_event(
     player_id: u32,
     actor_id: u32,
     trigger: &str,

@@ -64,6 +64,7 @@ mod leve;
 mod linkshells;
 mod modules;
 mod parties;
+mod trade;
 // The Lua content runtime is the one surface the in-process test harnesses
 // (e.g. the `content-test` quest-walkthrough exe) link against.
 pub mod lua;

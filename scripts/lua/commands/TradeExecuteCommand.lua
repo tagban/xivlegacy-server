@@ -24,76 +24,53 @@ reedit: Target has canceled their accept.
 
 require ("global")
 
-function onEventStarted(player, actor, triggerName)	
-	-- Not built yet (#914): tell the player and stop here.
-	do notYetAvailable(player, TRADE_NOT_AVAILABLE); return; end
-	
-	callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandOpenTray");
-	
-	tradeOffering = player:GetTradeOfferings();
-		
+-- Stage 1 (#914): open the window and log what each poll returns.
+function onEventStarted(player, actor, triggerName)
+	local exec = GetStaticActor("TradeExecuteCommand");
+	callClientFunction(player, "delegateCommand", exec, "processTradeCommandOpenTray");
+	callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "back");
 	while (true) do
-		widgetOpen, chosenOperation, tradeSlot, itemActor, quantity, itemPackageId, itemSlot = callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processUpdateTradeCommandTrayData");
-
-		--Abort script if client script dead
-		if (widgetOpen == false or widgetOpen == nil) then
-			player:FinishTradeTransaction();
+		local view = player:GetTradeView();
+		if (view ~= nil) then
+			player:TradePollSent(view.revision);
+		end
+		local open, op, tradeSlot, itemRef, quantity, pkg, slot = callClientFunction(player, "delegateCommand", exec, "processUpdateTradeCommandTrayData");
+		player:TradeLogPoll(open, op, tradeSlot, itemRef, quantity, pkg, slot);
+		view = player:GetTradeView();
+		if (view == nil) then
 			break;
 		end
-				
-		--Handle you/target canceling/finishing the trade
-		if (not player:IsTrading() or not player:GetOtherTrader():IsTrading()) then
-			player:FinishTradeTransaction();
+		if (open == false or open == nil) then
+			GetWorldManager():CancelTrade(player);
 			break;
 		end
-		
-		--Handle target accepting
-		if (player:GetOtherTrader():IsTradeAccepted() == true) then
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "targetfix");
+		-- The partner's OK state, every poll (as Meteor).
+		if (view.partnerAccepted) then
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "targetfix");
 		else
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "reedit");
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "reedit");
 		end
-		
-		--Check if both accepted the trade
-		if (player:IsTradeAccepted() and player:GetOtherTrader():IsTradeAccepted()) then
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandCloseTray");
-			GetWorldManager():CompleteTrade(player, player:GetOtherTrader());
+		if (op == 3 or op == 4) then
+			-- The client counts packages and slots from 1.
+			player:TradeOffer(tradeSlot - 1, pkg - 1, slot - 1, quantity);
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "set");
+		elseif (op == 1) then
+			player:TradeClear(tradeSlot - 1);
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "set");
+		elseif (op == 2) then
+			player:TradeClear(nil);
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "set");
+		elseif (op == 11) then
+			GetWorldManager():CancelTrade(player);
 			break;
+		elseif (op == 12) then
+			player:TradeOk();
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "fix");
+		elseif (op == 13) then
+			player:TradeReEdit();
+			callClientFunction(player, "delegateCommand", exec, "processTradeCommandReply", "doedit");
 		end
-		
-		--Clear Item
-		if (chosenOperation == 1) then
-			player:RemoveTradeItem(tradeSlot - 1);
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "set");
-		--Clear All
-		elseif (chosenOperation == 2) then
-			player:ClearTradeItems();
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "set");
-		--Item Chosen
-		elseif (chosenOperation == 3) then
-			player:AddTradeItem(tradeSlot - 1, itemActor, quantity);	
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "set", 2, 2, 2, 2);
-		--Gil Chosen
-		elseif (chosenOperation == 4) then		
-			player:AddTradeItem(tradeSlot - 1, itemActor, quantity);
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "set");
-		--Cancel
-		elseif (chosenOperation == 11) then
-			player:FinishTradeTransaction();
-			break;
-		--OK
-		elseif (chosenOperation == 12) then
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "fix");
-			player:AcceptTrade(true);
-		--Reedit
-		elseif (chosenOperation == 13) then
-			callClientFunction(player, "delegateCommand", GetStaticActor("TradeExecuteCommand"), "processTradeCommandReply", "doedit");	
-			player:AcceptTrade(false);
-		end
-		
-		wait(1);
 	end
-	
+	callClientFunction(player, "delegateCommand", exec, "processTradeCommandCloseTray");
 	player:EndEvent();
-	
 end

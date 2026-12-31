@@ -450,6 +450,21 @@ pub(crate) async fn send_relation(
     invitee: u32,
     command: u32,
 ) {
+    send_relation_of_type(world, registry, db, inv, invitee, command, GROUP_TYPE_INVITATION)
+        .await;
+}
+
+/// As `send_relation`, for another relation group type (Meteor
+/// `TradeRelationGroup` 50002 for a trade, #914).
+pub(crate) async fn send_relation_of_type(
+    world: &WorldManager,
+    registry: &ActorRegistry,
+    db: &Database,
+    inv: Invite,
+    invitee: u32,
+    command: u32,
+    group_type: u32,
+) {
     let members: Vec<(u32, u8, String)> = vec![
         (inv.inviter, 0, name_of(db, inv.inviter).await),
         (invitee, 0, name_of(db, invitee).await),
@@ -479,7 +494,7 @@ pub(crate) async fn send_relation(
                 location,
                 seq,
                 inv.relation,
-                GROUP_TYPE_INVITATION,
+                group_type,
                 -1,
                 "",
                 2,
