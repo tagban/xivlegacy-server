@@ -36,8 +36,9 @@ function purchaseItem(player, location, itemId, quantity, quality, price, curren
         invCheck = player:GetItemPackage(location):AddItem(itemId, quantity, quality); 
     
         if (invCheck == INV_ERROR_FULL) then
-            -- Your inventory is full.
-            player:SendGameMessage(player, worldMaster, 60022, MESSAGE_TYPE_SYSTEM);
+            -- Your inventory is full. A World Master text, so the player
+            -- can't be its owner (the client would show nothing).
+            player:SendGameMessage(worldMaster, 60022, MESSAGE_TYPE_SYSTEM);
         elseif (invCheck == INV_ERROR_ALREADY_HAS_UNIQUE) then
             -- You cannot have more than one <itemId> <quality> in your possession at any given time.
             player:SendGameMessage(player, worldMaster, 40279, MESSAGE_TYPE_SYSTEM, itemId, quality);
