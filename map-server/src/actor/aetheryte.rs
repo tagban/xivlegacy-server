@@ -712,8 +712,9 @@ pub static AETHERYTE_NAMES: &[(u32, &str)] = &[
     (1280062, "Camp Bentbranch"),
     (1280063, "Camp Nine Ivies"),
     (1280064, "Camp Emerald Moss"),
-    (1280065, "Camp Tranquil"),
-    (1280066, "Camp Crimson Bark"),
+    // The client's Teleport menu and its "Teleporting to ..." line (#874).
+    (1280065, "Camp Crimson Bark"),
+    (1280066, "Camp Tranquil"),
     (1280067, "Humblehearth"),
     (1280068, "Sorrel Haven"),
     (1280069, "Five Hangs"),
