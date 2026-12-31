@@ -177,11 +177,12 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_015 and npcClassId == ENPC_NNMULIKA) then
 		if (player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_NAUTILUS, 1)) then
 			-- Bought for the sale, then fsh30620: the sale closes. It ends
-			-- on an after-warp fade.
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_NAUTILUS, 1);
+			-- on an after-warp fade. The nautilus and the gil change hands
+			-- together with the next step, after both scenes.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent015_3", CATCH_NAUTILUS, 1);
-			player:AddGil(SALE_GIL);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_NAUTILUS, 1);
+			player:AddGil(SALE_GIL);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, GUILD_SPOT);

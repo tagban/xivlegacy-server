@@ -193,9 +193,9 @@ describe("Polishing the Mast (Fsh306)", function()
 
         w:give(NAUTILUS)
         w:talk(NNMULIKA):expectDelegate("processEvent015_3"):ack()
+            :expectDelegate("processEvent020"):ack()
             :expectRemoveItem(NAUTILUS, 1)
             :expectGil(1000)
-            :expectDelegate("processEvent020"):ack()
             :expectStartSequence(20)
     end)
 
