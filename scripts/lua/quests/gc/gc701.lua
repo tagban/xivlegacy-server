@@ -39,7 +39,8 @@ Corporal does as well.
 
 -- Sequence Numbers
 SEQ_000	= 0;	-- Report to the commander and complete the duty.
-SEQ_005	= 5;	-- Report to your officer, then salute.
+SEQ_005	= 5;	-- Report to the commander, then to your officer, then salute
+				-- (#1009: the officer hears it only after the commander).
 
 -- Flags
 FLAG_BRIEFED			= 0;	-- the commander has explained the duty
@@ -129,9 +130,12 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(n.officer);
 		quest:SetENpc(n.commander, QFLAG_TALK);
 	elseif (sequence == SEQ_005) then
-		quest:SetENpc(n.commander);
-		-- talk for the report; the salute is an emote at the officer
-		quest:SetENpc(n.officer, QFLAG_REWARD, true, false, true);
+		-- The commander first (the client's step 2), then the officer
+		-- (step 3; talk for the report, the salute is an emote at him).
+		local data = quest:GetData();
+		local commanderDone = data:GetFlag(FLAG_THANKED) or data:GetFlag(FLAG_REPORTED);
+		quest:SetENpc(n.commander, commanderDone and QFLAG_NONE or QFLAG_TALK);
+		quest:SetENpc(n.officer, commanderDone and QFLAG_REWARD or QFLAG_NONE, true, false, true);
 	end
 end
 
@@ -155,11 +159,14 @@ function onTalk(player, quest, npc)
 		elseif (sequence == SEQ_000) then
 			event(player, quest, "sent");
 		elseif (sequence == SEQ_005) then
-			if (not data:GetFlag(FLAG_REPORTED)) then
+			if (data:GetFlag(FLAG_REPORTED)) then
+				event(player, quest, "reportAgain");
+			elseif (data:GetFlag(FLAG_THANKED)) then
 				event(player, quest, "report");
 				data:SetFlag(FLAG_REPORTED);
 			else
-				event(player, quest, "reportAgain");
+				-- the commander hasn't seen you off yet: go back to him
+				event(player, quest, "sent");
 			end
 		end
 	elseif (classId == n.commander) then
@@ -279,8 +286,10 @@ function abandonGc701Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation);
 end
 
+-- Quest Items (#995): slot 1 is the War Merit earned in the duty, shown
+-- as the company's merit item while it is above 0.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return quest:GetData():GetCounter(CNTR_MERIT), 0, 0, 0, 0;
 end
 
 -- The journal's step (#995), the same in all three companies: 0 the
