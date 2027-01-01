@@ -4364,6 +4364,40 @@ fn quest_enpcs(c: &crate::actor::Character, quest_id: u32) -> Vec<QuestEnpc> {
         .unwrap_or_default()
 }
 
+/// Send the finished-quest bit of `quest_id` to the player's client, so the
+/// journal's History lists it without a relog (#1024). Sent as the whole
+/// byte holding its bit, with the real bits of the quests beside it.
+pub(crate) async fn push_quest_complete_bit(
+    handle: &ActorHandle,
+    player_id: u32,
+    quest_id: u32,
+    world: &WorldManager,
+) {
+    let Some((from, to)) = crate::packets::send::player::quest_complete_push_window(quest_id)
+    else {
+        return;
+    };
+    let Some(client) = world.client(handle.session_id).await else {
+        return;
+    };
+    let (mut sub, from, to) = {
+        let c = handle.character.read().await;
+        let done = &c.quest_journal.completed;
+        crate::packets::send::player::build_quest_complete_bits(player_id, from, to, |bit| {
+            done.get(bit)
+        })
+    };
+    sub.set_target_id(handle.session_id);
+    client.send_bytes(sub.to_bytes()).await;
+    tracing::debug!(
+        player = player_id,
+        quest = quest_id,
+        from,
+        to,
+        "questCompleteS bit pushed"
+    );
+}
+
 /// Completion core shared by BOTH `CompleteQuest` drain paths — the
 /// processor's login-scoped arm (`PacketProcessor::apply_complete_quest`)
 /// and the runtime arm above — so the two can't drift. Mirrors pmeteor
@@ -4421,6 +4455,7 @@ pub(crate) async fn finish_complete_quest(
         quest = quest_id,
         "CompleteQuest applied",
     );
+    push_quest_complete_bit(handle, player_id, quest_id, world).await;
     // A job quest teaches a job action: on that job it goes on the bar
     // now; on the class it waits for the next job change (#923).
     if crate::runtime::action_bar::teaches_job_action(quest_id) {
