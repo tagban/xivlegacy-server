@@ -125,7 +125,10 @@ jobs:
       # and fails when the player keeps EXP, gil, seals or a sellable or
       # tradeable item a retake pays again, or a story item the drop doesn't
       # take back (#980; KEPT_ON_DROP in content-test lists any kept on purpose).
-      - run: cargo run --locked -p content-test -- --disconnect-gate --abandon-gate
+      # --journal-gate fails when a sequence a quest reaches is sent to the
+      # journal as a step the client doesn't have for it, or when a row in
+      # map-server/src/journal_steps.rs is for a sequence nothing reaches (#995).
+      - run: cargo run --locked -p content-test -- --disconnect-gate --abandon-gate --journal-gate
 
   # smoke boots each service in `--smoke` mode against a throwaway MariaDB DB and
   # asserts a SMOKE_OK marker + exit 0 (a bind/config/DB/catalog-load failure is

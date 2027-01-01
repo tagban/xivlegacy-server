@@ -10648,7 +10648,9 @@ impl PacketProcessor {
                     LuaParam::Int32(quest_id as i32),
                 ];
                 if tag == "qtdata" {
-                    params.push(LuaParam::Int32(sequence as i32));
+                    // The client's step for this sequence (#995).
+                    let step = crate::journal_steps::client_step(quest_id, sequence);
+                    params.push(LuaParam::Int32(step as i32));
                 }
                 if extra.is_empty() {
                     // pmeteor's C# pads at least one Nil when the unpacked
@@ -10701,7 +10703,7 @@ impl PacketProcessor {
                     LuaParam::String("requestedData".to_string()),
                     LuaParam::String("qtdata".to_string()),
                     LuaParam::Int32(quest_id as i32),
-                    LuaParam::Int32(sequence as i32),
+                    LuaParam::Int32(crate::journal_steps::client_step(quest_id, sequence) as i32),
                     LuaParam::Nil,
                 ];
                 let mut pkt = crate::packets::send::player::build_generic_data(actor_id, &params);

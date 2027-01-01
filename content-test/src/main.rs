@@ -40,8 +40,10 @@ use anyhow::Context;
 use clap::Parser;
 use mlua::{Function, Lua, Table};
 
+mod client_steps;
 mod combat;
 mod disconnect;
+mod journal;
 mod walkthrough;
 use combat::CombatWalkthrough;
 use walkthrough::Walkthrough;
@@ -85,6 +87,12 @@ struct Args {
     /// tradeable items). Story items are reported only.
     #[arg(long)]
     abandon_gate: bool,
+
+    /// CI gate (#995): explore every quest script and fail when a sequence
+    /// it reaches is sent in the journal as a step the client doesn't have,
+    /// or when map-server's journal_steps holds a row no step reaches.
+    #[arg(long)]
+    journal_gate: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -328,6 +336,26 @@ fn main() -> anyhow::Result<()> {
             "KEPT PAYOUT or KEPT STORY ITEMS finding(s): each SCAN line names the quest \
              script, the state it was dropped at and what the player kept"
         );
+    }
+    if args.journal_gate {
+        let workers = std::env::var("CONTENT_TEST_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map_or(1, |n| n.get())
+                    .min(8)
+            });
+        let problems = journal::check(&script_root, args.filter.as_deref(), workers);
+        for p in &problems {
+            println!("  JOURNAL {p}");
+            println!("        fix: {}", journal::ADVICE);
+            if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                println!("::error file=map-server/src/journal_steps.rs,title=Journal step::{p}");
+            }
+        }
+        println!("{} journal step problem(s)", problems.len());
+        gate_failures += problems.len();
     }
     if gate_failures > 0 {
         println!("{gate_failures} gate failure(s)");

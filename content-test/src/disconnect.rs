@@ -453,6 +453,71 @@ fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
     })
 }
 
+/// The sequences the explorer reaches in a quest script (#995): the
+/// sequence after every step it can play (an accept runs `onStart`), from
+/// each of the script's sequences as `explore` starts. Steps it can't fire
+/// (kills, fight wins run by a director, NPC linkpearl calls) are not in the
+/// set; `journal::check` adds the sequences those start by name.
+pub fn reached_sequences(
+    script_root: &Path,
+    rel: &str,
+    quest_id: u32,
+    min_level: u16,
+) -> Result<std::collections::BTreeSet<u32>, String> {
+    let (ex, items, _name, all_src) = load(script_root, rel, quest_id, min_level)?;
+    let blank = Outcome {
+        completed: Vec::new(),
+        added: Vec::new(),
+        inventory: Vec::new(),
+        exp: 0,
+        gil: 0,
+        seals: 0,
+        sequence: 0,
+        flags: 0,
+        counters: [0; 4],
+    };
+    let mut queue: VecDeque<(usize, Outcome)> = VecDeque::new();
+    let mut seqs = lua_sequences(&all_src);
+    if all_src.contains("SEQ_ACCEPT") {
+        seqs.insert(0, crate::walkthrough::SEQ_ACCEPT);
+    }
+    for (seed, seq) in seqs.iter().enumerate() {
+        let mut state = Outcome {
+            sequence: *seq,
+            ..blank.clone()
+        };
+        queue.push_back((seed, state.clone()));
+        state.inventory = items.iter().map(|&id| (id, 99)).collect();
+        state.inventory.sort();
+        queue.push_back((seed, state));
+    }
+    let mut budget = vec![0usize; seqs.len()];
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut reached = std::collections::BTreeSet::new();
+    while let Some((seed, start)) = queue.pop_front() {
+        if budget[seed] >= MAX_STATES || !seen.insert(format!("{start:?}")) {
+            continue;
+        }
+        budget[seed] += 1;
+        for (hook, class) in ex.steps(&start) {
+            let Some(done) = ex.step(&start, &hook, class) else {
+                continue;
+            };
+            let done = done.outcome;
+            if done.completed.contains(&quest_id) {
+                continue;
+            }
+            if done.sequence != crate::walkthrough::SEQ_ACCEPT {
+                reached.insert(done.sequence);
+            }
+            if start_of(&done) != start {
+                queue.push_back((seed, start_of(&done)));
+            }
+        }
+    }
+    Ok(reached)
+}
+
 /// Most states a completion search visits.
 const MAX_SEARCH: usize = 120;
 
