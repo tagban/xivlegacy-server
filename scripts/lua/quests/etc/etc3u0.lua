@@ -42,6 +42,23 @@ FLAG_TALKED_LETTICE		 	= 3;
 FLAG_TALKED_ZOENGTERBIN		= 4;
 FLAG_TALKED_THIMM	 		= 5;
 
+-- Quest Items: each giver's list of names, a key item from their first talk
+-- until Fruhybolg takes them all (#995). The client's list names pair with
+-- each giver's own words (the Japanese text): Journal slots 1-5 in id order.
+LIST_COMPANIONS		= 11000167;	-- Zoengterbin
+LIST_CHAMPIONS		= 11000168;	-- Lettice
+LIST_IMPOVERISHED	= 11000169;	-- Thimm
+LIST_ADORING		= 11000170;	-- Vannes
+LIST_ELITE			= 11000171;	-- Jeger
+LISTS = { LIST_COMPANIONS, LIST_CHAMPIONS, LIST_IMPOVERISHED, LIST_ADORING, LIST_ELITE };
+LIST_OF = {
+	[ZOENGTERBIN] = LIST_COMPANIONS,
+	[LETTICE] = LIST_CHAMPIONS,
+	[THIMM] = LIST_IMPOVERISHED,
+	[VANNES] = LIST_ADORING,
+	[JEGER] = LIST_ELITE,
+};
+
 -- Quest Counters
 COUNTER_TALKED              = 0;
 
@@ -49,7 +66,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)	
@@ -134,6 +152,8 @@ function onTalk(player, quest, npc, eventName)
 		        
 		-- Increase objective counter & play relevant messages
 		if (incCounter == true) then
+            player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(LIST_OF[npcClassId], 1, 1);
+            attentionMessage(player, 25246, LIST_OF[npcClassId], 1);
             local counterAmount = data:IncCounter(COUNTER_TALKED);
 
             attentionMessage(player, 51062, 0, counterAmount, 5); -- You have passed on word of the rite. (... of 5)
@@ -157,6 +177,11 @@ function onTalk(player, quest, npc, eventName)
 			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", REWARD_EXP, 1, 1);
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(8081118, 1, 1); -- Sheepskin Leggings
+			-- The lists, taken if held (a save from before #995 never had
+			-- them), with no scene between the take and the completion.
+			for _, item in ipairs(LISTS) do
+				player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(item, 1);
+			end
             player:CompleteQuest(quest);
 		end
 	end
@@ -174,6 +199,16 @@ function seq000_checkCondition(data)
 			data:GetFlag(FLAG_TALKED_THIMM));
 end
 
+
+-- The journal's Quest Items (#995): slots 1-5 the lists held.
+function getJournalInformation(player, quest)
+	local keys = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local v = {};
+	for i, item in ipairs(LISTS) do
+		v[i] = keys:HasItem(item) and 1 or 0;
+	end
+	return v[1], v[2], v[3], v[4], v[5];
+end
 
 function getJournalMapMarkerList(player, quest)
     local sequence = quest:getSequence();

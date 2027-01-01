@@ -45,11 +45,16 @@ CAMP_OUTSIDE			= {172, -1725.0, 57.0, 101.0, 3.14};
 
 GC_IMMORTAL_FLAMES		= 3;
 
+-- Quest Item: Taylor's Letter, his terms: a key item from his answer until
+-- Aubrey reads it (#995).
+ITEM_LETTER = 11000252;
+
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -96,6 +101,8 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_030 and classId == TAYLOR) then
 		-- the report, and his backing
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_040");
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_LETTER, 1, 1);
+		attentionMessage(player, 25246, ITEM_LETTER, 1);
 		quest:StartSequence(SEQ_040);
 	elseif (sequence == SEQ_040 and classId == TAYLOR) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_040_1");
@@ -104,6 +111,9 @@ function onTalk(player, quest, npc)
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:EndEvent();
+		-- Taken if held (a save from before #995 never had it), with no scene
+		-- between the take and the completion.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_LETTER, 1);
 		player:CompleteQuest(quest);
 		return;
 	end
@@ -157,8 +167,9 @@ function warpTo(player, spot)
 	GetWorldManager():DoZoneChange(player, spot[1], nil, 0, 15, spot[2], spot[3], spot[4], spot[5]);
 end
 
+-- The journal's Quest Items (#995): slot 1 the item while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_LETTER) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

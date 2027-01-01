@@ -54,11 +54,16 @@ ENTRY_LEVEL			= 45;
 
 -- Rewards
 
+-- Quest Item: Divine Impetus, the missing theologian's book, found on the
+-- primus ordinarius and read by Coultenet (#995).
+ITEM_BOOK = 11000225;
+
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -106,6 +111,9 @@ function onTalk(player, quest, npc)
 			callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:EndEvent();
+			-- Taken if held (a save from before #995 never had it), with no
+			-- scene between the take and the completion.
+			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_BOOK, 1);
 			player:CompleteQuest(quest);
 			return;
 		end
@@ -124,12 +132,16 @@ end
 function onKillBNpc(player, quest, bnpc)
 	if (quest:GetSequence() == SEQ_005 and bnpc == BNPC_PRIMUS) then
 		attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
+		-- Only on the change to SEQ_010: a second kill gives nothing.
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_BOOK, 1, 1);
+		attentionMessage(player, 25246, ITEM_BOOK, 1);
 		quest:StartSequence(SEQ_010);
 	end
 end
 
+-- The journal's Quest Items (#995): slot 1 the book while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_BOOK) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -129,6 +129,14 @@ KILL_COUNTER			= 0;
 -- Key items
 STRONGBOX_KEY			= 11000434;
 SCHEMATICS				= 11000433;
+-- The leaders' letters of terms (#995), named for their writers. The
+-- Seedseer's letter and the first leader's go together to the second leader,
+-- who takes both; the second leader's own letter is never handed over.
+LETTER_KAN_E_SENNA		= 11000435;
+LETTER_MERLWYB			= 11000436;
+LETTER_RAUBAHN			= 11000437;
+-- Each leader's own letter.
+LEADER_LETTER = { [MERLWYB] = LETTER_MERLWYB, [RAUBAHN] = LETTER_RAUBAHN };
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
 REWARD_SEALS			= 2000;
@@ -152,7 +160,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -253,6 +262,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == KAN_E_SENNA and sequence == SEQ_010) then
 		-- her terms, and the letter (either answer carries it)
 		callClientFunction(player, "delegateEvent", player, quest, "processEventSenna02", NATION);
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(LETTER_KAN_E_SENNA, 1, 1);
+		attentionMessage(player, 25246, LETTER_KAN_E_SENNA, 1);
 		quest:StartSequence(SEQ_015);
 	elseif (classId == CID and sequence == SEQ_015) then
 		-- should the alliance be remade?
@@ -270,6 +281,17 @@ function onTalk(player, quest, npc)
 		end
 	elseif ((sequence == SEQ_020 or sequence == SEQ_025) and classId == routeLeader(sequence)) then
 		callClientFunction(player, "delegateEvent", player, quest, LEADERS[classId].terms, NATION);
+		if (sequence == SEQ_020) then
+			-- the first leader's own terms, with the Seedseer's enclosed
+			local letter = LEADER_LETTER[classId];
+			player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(letter, 1, 1);
+			attentionMessage(player, 25246, letter, 1);
+		else
+			-- the second leader reads both; taken if held (a save from
+			-- before #995 never had them)
+			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(LETTER_KAN_E_SENNA, 1);
+			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(LEADER_LETTER[n.route[1]], 1);
+		end
 		quest:StartSequence(sequence == SEQ_020 and SEQ_025 or SEQ_030);
 	elseif (sequence == SEQ_030 and classId == MESSENGER[n.route[2]].npc) then
 		-- Mor Dhona, southwest of Camp Brittlebark; then "Exit?" (1 = yes)
@@ -292,6 +314,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == CID and sequence == SEQ_050) then
 		-- Gaius, the schematics, and the council
 		callClientFunction(player, "delegateEvent", player, quest, "processEventCid07");
+		-- Cid keeps the schematics to study them (#995); taken if held.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(SCHEMATICS, 1);
 		quest:StartSequence(SEQ_055);
 	elseif (classId == EBRELNAUX) then
 		callClientFunction(player, "delegateEvent", player, quest, sequence >= SEQ_050 and "processEventEbrelnaux2" or "processEventEbrelnaux1");
@@ -318,10 +342,12 @@ function onTalk(player, quest, npc)
 	elseif (classId == n.marshal and sequence == SEQ_065) then
 		callClientFunction(player, "delegateEvent", player, quest, n.marshalEvent);
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
-		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(SCHEMATICS, 1);
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(n.company, REWARD_SEALS);
 		player:EndEvent();
+		-- A save already past Cid from before #995 still holds the
+		-- schematics: taken if held, next to the completion.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(SCHEMATICS, 1);
 		player:CompleteQuest(quest);
 		return;
 	elseif (classId == n.leader and sequence == SEQ_065) then
@@ -384,8 +410,12 @@ function onKillBNpc(player, quest, bnpc)
 	end
 end
 
+-- The journal's Quest Items (#995): slot 1 the schematics, 2 the strongbox
+-- key, 3-5 the letters of Kan-E-Senna, Merlwyb and Raubahn, while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keys = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keys:HasItem(item) and 1 or 0 end
+	return held(SCHEMATICS), held(STRONGBOX_KEY), held(LETTER_KAN_E_SENNA), held(LETTER_MERLWYB), held(LETTER_RAUBAHN);
 end
 
 function getJournalMapMarkerList(player, quest)
