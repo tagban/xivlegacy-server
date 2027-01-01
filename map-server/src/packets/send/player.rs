@@ -297,3 +297,256 @@ mod grand_company_tests {
         assert_eq!(&p.data[..4], &[3, 127, 127, 31]);
     }
 }
+
+// --- Finished quests (journal History) --------------------------------------
+
+/// The client's work-sync group for `playerWork.questScenarioComplete`
+/// (a 2048-entry boolean array, one per quest id 110001-112048). The
+/// journal's History categories ask for it through a 0x012F bitfield
+/// request with this path and a window of indexes (#1024).
+pub const QUEST_COMPLETE_TARGET: &str = "playerWork/questCompleteS";
+/// The property the window's bits land in.
+pub const QUEST_COMPLETE_PROPERTY: &str = "playerWork.questScenarioComplete";
+/// On the wire the window is 0-based: index `w` is quest `110001 + w`, the
+/// same as bit `w` of the completion bitstream. (The client's Lua array is
+/// 1-based, `questScenarioComplete[q - 110000]`; the client converts.)
+/// Seen in the client: Main Scenario asks for 0-58, Maelstrom 1400-1598,
+/// side quests 599-970. The client lays a reply's slice down from the
+/// start of the byte holding `from` (bit `from & !7`), not from `from`
+/// itself, so replies are cut on whole bytes.
+pub const QUEST_COMPLETE_FIRST_INDEX: u16 = 0;
+pub const QUEST_COMPLETE_LAST_INDEX: u16 = 2047;
+/// The widest window one reply carries (96 bytes of bits): the slice, its
+/// 6-byte header and the 31-byte target tail have to fit the 136-byte
+/// 0xA8 body. The client's widest History category (side quests,
+/// 110600-110971) is 372 entries.
+pub const QUEST_COMPLETE_MAX_SPAN: u16 = 767;
+
+/// The window a reply answers: `from..=to` clamped to the client's
+/// indexes, a reversed window swapped, widened to whole bytes (`from`
+/// down to a multiple of 8, `to` up to the end of its byte) and no wider
+/// than [`QUEST_COMPLETE_MAX_SPAN`]. The extra bits are real completion
+/// data for the neighbouring quests.
+pub fn quest_complete_window(from: u16, to: u16) -> (u16, u16) {
+    let clamp = |v: u16| v.clamp(QUEST_COMPLETE_FIRST_INDEX, QUEST_COMPLETE_LAST_INDEX);
+    let (a, b) = (clamp(from), clamp(to));
+    let (from, to) = if a <= b { (a, b) } else { (b, a) };
+    let from = from & !7;
+    let to = (to | 7).min(QUEST_COMPLETE_LAST_INDEX);
+    (from, to.min(from + QUEST_COMPLETE_MAX_SPAN))
+}
+
+/// The slice for the window `from..=to` (from [`quest_complete_window`]):
+/// index `from + j` at bit `j % 8` of byte `j / 8`, set when
+/// `done(from + j)` says that quest is finished. The length follows
+/// `Bitstream.GetSlice`, the shape the client already accepts for the
+/// aetheryte reply: `(to - from) / 8`, plus one for a partial byte, plus a
+/// trailing 0x03 byte. On a whole-byte window that is every byte; on any
+/// other window an index past the last data byte is left out.
+pub fn quest_complete_slice(from: u16, to: u16, done: impl Fn(usize) -> bool) -> Vec<u8> {
+    let span = (to - from) as usize;
+    let mut slice = vec![0u8; span / 8 + usize::from(!span.is_multiple_of(8)) + 1];
+    let data_bytes = slice.len() - 1;
+    for j in 0..=span {
+        if j / 8 >= data_bytes {
+            break;
+        }
+        if done(from as usize + j) {
+            slice[j / 8] |= 1 << (j % 8);
+        }
+    }
+    slice[data_bytes] = 0x03;
+    slice
+}
+
+/// 0x0137 SetActorProperty in bitfield mode: the finished-quest bits for
+/// the window `from..=to` of `playerWork/questCompleteS`. The window is
+/// clamped first; the reply names the window it answers, and the client's
+/// `processUpdateQuestComplete` redraws the History list for it.
+/// `done(bit)` reads the completion bitstream (bit 0 = 110001).
+pub fn build_quest_complete_bits(
+    actor_id: u32,
+    from: u16,
+    to: u16,
+    done: impl Fn(usize) -> bool,
+) -> (SubPacket, u16, u16) {
+    let (from, to) = quest_complete_window(from, to);
+    let slice = quest_complete_slice(from, to, done);
+    let mut data = body(0xA8);
+    let id = common::utils::murmur_hash2(QUEST_COMPLETE_PROPERTY, 0);
+    data[1] = slice.len() as u8;
+    data[2..6].copy_from_slice(&id.to_le_bytes());
+    let mut cur = 6usize;
+    data[cur..cur + slice.len()].copy_from_slice(&slice);
+    cur += slice.len();
+    data[cur] = 0x82u8 + 5 + QUEST_COMPLETE_TARGET.len() as u8;
+    data[cur + 1] = 0x09;
+    data[cur + 2..cur + 4].copy_from_slice(&from.to_le_bytes());
+    data[cur + 4..cur + 6].copy_from_slice(&to.to_le_bytes());
+    cur += 6;
+    data[cur..cur + QUEST_COMPLETE_TARGET.len()].copy_from_slice(QUEST_COMPLETE_TARGET.as_bytes());
+    cur += QUEST_COMPLETE_TARGET.len();
+    data[0] = (cur - 1) as u8;
+    (
+        SubPacket::new(OP_SET_ACTOR_PROPERTY, actor_id, data),
+        from,
+        to,
+    )
+}
+
+/// The window to push when quest `quest_id` is finished during the
+/// session: the byte that holds its index. `None` outside 110001-112048.
+pub fn quest_complete_push_window(quest_id: u32) -> Option<(u16, u16)> {
+    let idx = quest_id.checked_sub(110_001)?;
+    if idx > QUEST_COMPLETE_LAST_INDEX as u32 {
+        return None;
+    }
+    Some(quest_complete_window(idx as u16, idx as u16))
+}
+
+#[cfg(test)]
+mod quest_complete_tests {
+    use super::*;
+
+    fn tail(p: &SubPacket) -> (u8, Vec<u8>, u16, u16, String) {
+        let d = &p.data;
+        let len = d[1] as usize;
+        let slice = d[6..6 + len].to_vec();
+        let t = 6 + len;
+        assert_eq!(d[t], 0x82 + 5 + QUEST_COMPLETE_TARGET.len() as u8);
+        assert_eq!(d[t + 1], 0x09);
+        let from = u16::from_le_bytes([d[t + 2], d[t + 3]]);
+        let to = u16::from_le_bytes([d[t + 4], d[t + 5]]);
+        let path =
+            String::from_utf8(d[t + 6..t + 6 + QUEST_COMPLETE_TARGET.len()].to_vec()).unwrap();
+        assert_eq!(d[0] as usize, t + 6 + QUEST_COMPLETE_TARGET.len() - 1);
+        (d[1], slice, from, to, path)
+    }
+
+    /// The indexes a client sets from a reply: slice bit j at `from + j`.
+    fn set_indexes(p: &SubPacket) -> Vec<usize> {
+        let (_, slice, from, _, _) = tail(p);
+        let (_, data) = slice.split_last().unwrap();
+        (0..data.len() * 8)
+            .filter(|j| data[j / 8] >> (j % 8) & 1 == 1)
+            .map(|j| from as usize + j)
+            .collect()
+    }
+
+    #[test]
+    fn main_scenario_window_carries_the_finished_quests() {
+        // The client asks for 0-58 (110001-110059); 110001, 110013 and
+        // 110059 are finished.
+        let done = |b: usize| matches!(b, 0 | 12 | 58);
+        let (p, from, to) = build_quest_complete_bits(7, 0, 58, done);
+        assert_eq!((from, to), (0, 63));
+        let (len, slice, f, t, path) = tail(&p);
+        assert_eq!((f, t), (0, 63));
+        assert_eq!(path, QUEST_COMPLETE_TARGET);
+        // 8 data bytes + the 0x03 byte
+        assert_eq!(len, 9);
+        assert_eq!(slice[0], 0b0000_0001);
+        assert_eq!(slice[1], 0b0001_0000); // 110013 = j 12
+        assert_eq!(slice[7], 0b0000_0100); // 110059 = j 58
+        assert_eq!(slice[8], 0x03);
+        assert_eq!(
+            &p.data[2..6],
+            &common::utils::murmur_hash2(QUEST_COMPLETE_PROPERTY, 0).to_le_bytes()
+        );
+        assert_eq!(set_indexes(&p), vec![0, 12, 58]);
+    }
+
+    #[test]
+    fn an_unaligned_window_starts_at_its_byte() {
+        // Side quests 110600-110971 are asked for as 599-970; the client
+        // lays the slice down from bit 592. 110633 finished, 110627 not.
+        let done = |b: usize| matches!(b, 632 | 969);
+        let (p, from, to) = build_quest_complete_bits(7, 599, 970, done);
+        assert_eq!((from, to), (592, 975));
+        assert_eq!(set_indexes(&p), vec![632, 969]);
+    }
+
+    #[test]
+    fn maelstrom_window_is_offset() {
+        let done = |b: usize| b == 1400 || b == 1409; // 111401, 111410
+        let (p, _, _) = build_quest_complete_bits(7, 1400, 1598, done);
+        let (_, _, f, t, _) = tail(&p);
+        assert_eq!((f, t), (1400, 1599));
+        assert_eq!(set_indexes(&p), vec![1400, 1409]);
+    }
+
+    #[test]
+    fn nothing_finished_sends_no_bits() {
+        let (p, _, _) = build_quest_complete_bits(7, 599, 970, |_| false);
+        let (_, slice, _, _, _) = tail(&p);
+        let (last, data) = slice.split_last().unwrap();
+        assert_eq!(*last, 0x03);
+        assert!(data.iter().all(|b| *b == 0));
+        assert!(set_indexes(&p).is_empty());
+    }
+
+    #[test]
+    fn the_last_window_reaches_bit_2047() {
+        let done = |b: usize| b == 2047;
+        let (p, from, to) = build_quest_complete_bits(7, 2041, 2047, done);
+        assert_eq!((from, to), (2040, 2047));
+        let (_, slice, _, _, _) = tail(&p);
+        assert_eq!(slice, vec![0b1000_0000, 0x03]);
+    }
+
+    #[test]
+    fn every_window_carries_every_finished_bit_it_names() {
+        let done = |b: usize| b.is_multiple_of(3);
+        for (f, t) in [
+            (0, 0),
+            (0, 8),
+            (7, 16),
+            (599, 970),
+            (1400, 1598),
+            (2040, 2047),
+            (1000, 2047),
+        ] {
+            let (p, from, to) = build_quest_complete_bits(7, f, t, done);
+            let want: Vec<usize> = (from as usize..=to as usize).filter(|b| done(*b)).collect();
+            assert_eq!(set_indexes(&p), want, "window {f}-{t}");
+        }
+    }
+
+    #[test]
+    fn bad_windows_are_clamped_not_panicking() {
+        assert_eq!(quest_complete_window(0, 0), (0, 7));
+        assert_eq!(quest_complete_window(58, 0), (0, 63));
+        assert_eq!(quest_complete_window(3000, 5000), (2040, 2047));
+        assert_eq!(
+            quest_complete_window(0, u16::MAX),
+            (0, QUEST_COMPLETE_MAX_SPAN)
+        );
+        for (f, t) in [
+            (0, 0),
+            (2047, 2047),
+            (u16::MAX, 0),
+            (1, u16::MAX),
+            (5, 5),
+            (u16::MAX, u16::MAX),
+        ] {
+            let (p, from, to) = build_quest_complete_bits(7, f, t, |_| true);
+            let (_, _, pf, pt, _) = tail(&p);
+            assert_eq!((pf, pt), (from, to));
+            assert!(from <= to && to <= QUEST_COMPLETE_LAST_INDEX);
+        }
+    }
+
+    #[test]
+    fn push_window_for_a_finished_quest() {
+        assert_eq!(quest_complete_push_window(110_001), Some((0, 7)));
+        assert_eq!(quest_complete_push_window(110_013), Some((8, 15)));
+        assert_eq!(quest_complete_push_window(112_048), Some((2040, 2047)));
+        assert_eq!(quest_complete_push_window(110_000), None);
+        assert_eq!(quest_complete_push_window(112_049), None);
+        // 110013 finished during the session: its bit goes out with the
+        // real bits of its byte (110009 finished earlier, 110010 not).
+        let (from, to) = quest_complete_push_window(110_013).unwrap();
+        let (p, _, _) = build_quest_complete_bits(7, from, to, |b| b == 12 || b == 8);
+        assert_eq!(set_indexes(&p), vec![8, 12]);
+    }
+}
