@@ -109,7 +109,7 @@ pub async fn apply_runtime_lua_command(
             player_id,
             quest_id,
         } => {
-            apply_add_quest(player_id, quest_id, registry, db, lua).await;
+            apply_add_quest(player_id, quest_id, registry, db, world, lua).await;
             true
         }
         LC::CompleteQuest {
@@ -4154,12 +4154,45 @@ pub async fn apply_add_quest(
     quest_id: u32,
     registry: &ActorRegistry,
     db: &Database,
+    world: &WorldManager,
     lua: Option<&Arc<LuaEngine>>,
 ) {
     let Some(handle) = registry.get(player_id).await else {
         return;
     };
-    let save_tuple = {
+    if !add_quest_to_journal(&handle, player_id, quest_id, db, world, lua).await {
+        return;
+    }
+    if let Some(lua_engine) = lua {
+        fire_quest_hook(
+            &handle,
+            quest_id,
+            "onStart",
+            Vec::new(),
+            lua_engine,
+            registry,
+            db,
+            None,
+        )
+        .await;
+    }
+}
+
+/// Accept core shared by BOTH `AddQuest` drain paths (the processor's and
+/// the runtime's), like [`finish_complete_quest`]: the journal slot, its
+/// DB row, the client's journal slot (`playerWork.questScenario[slot]`,
+/// pmeteor `SendQuestClientUpdate`) and the 25224 "accepted" line. Without
+/// the slot packet the open journal only lists the quest after a re-zone.
+/// Returns whether the quest was added (the caller then fires `onStart`).
+pub(crate) async fn add_quest_to_journal(
+    handle: &ActorHandle,
+    player_id: u32,
+    quest_id: u32,
+    db: &Database,
+    world: &WorldManager,
+    lua: Option<&Arc<LuaEngine>>,
+) -> bool {
+    let (slot, actor_id) = {
         let mut c = handle.character.write().await;
         if c.quest_journal.has(quest_id) {
             tracing::debug!(
@@ -4167,7 +4200,7 @@ pub async fn apply_add_quest(
                 quest = quest_id,
                 "AddQuest skipped — already in journal",
             );
-            return;
+            return false;
         }
         if c.quest_journal.is_completed(quest_id) {
             tracing::debug!(
@@ -4175,7 +4208,7 @@ pub async fn apply_add_quest(
                 quest = quest_id,
                 "AddQuest skipped — already completed",
             );
-            return;
+            return false;
         }
         let actor_id = crate::actor::quest::quest_actor_id(quest_id);
         let name = lua
@@ -4186,13 +4219,13 @@ pub async fn apply_add_quest(
             tracing::warn!(
                 player = player_id,
                 quest = quest_id,
-                "AddQuest failed — journal full",
+                "AddQuest failed — journal full (16 slots)",
             );
-            return;
+            return false;
         };
+        c.quest_offers_stale = true;
         (slot as i32, actor_id)
     };
-    let (slot, actor_id) = save_tuple;
     if let Err(e) = db
         .save_quest(player_id, slot, actor_id, 0, 0, 0, 0, 0, 0)
         .await
@@ -4210,19 +4243,48 @@ pub async fn apply_add_quest(
         slot,
         "AddQuest applied",
     );
-    if let Some(lua_engine) = lua {
-        fire_quest_hook(
-            &handle,
-            quest_id,
-            "onStart",
-            Vec::new(),
-            lua_engine,
-            registry,
-            db,
-            None,
-        )
-        .await;
+    send_journal_slot(handle, world, slot as u32, actor_id, 25224, quest_id).await;
+    true
+}
+
+/// Tell the player's client that a journal slot changed: the slot's
+/// quest actor (0 when emptied), then the system line `text_id` naming
+/// the quest (25224 accepted, 25236 abandoned).
+async fn send_journal_slot(
+    handle: &ActorHandle,
+    world: &WorldManager,
+    slot: u32,
+    quest_actor_id: u32,
+    text_id: u16,
+    quest_id: u32,
+) {
+    let session_id = handle.session_id;
+    if session_id == 0 {
+        return;
     }
+    let Some(client) = world.client(session_id).await else {
+        return;
+    };
+    for mut sub in crate::packets::send::actor::build_player_journal_property(
+        handle.actor_id,
+        &[(slot, quest_actor_id)],
+    ) {
+        sub.set_target_id(session_id);
+        client.send_bytes(sub.to_bytes()).await;
+    }
+    // Header source = WorldMaster (the client dispatches by header source;
+    // it must be an always-present static actor, never the player —
+    // Garlemald-Server #28 crash RCA).
+    let mut pkt = crate::packets::send::misc::build_text_sheet_no_source_auto(
+        crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+        crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+        text_id,
+        crate::packets::send::misc::MESSAGE_TYPE_SYSTEM,
+        &[common::luaparam::LuaParam::UInt32(quest_id)],
+        /* prefer_alt */ false,
+    );
+    pkt.set_target_id(session_id);
+    client.send_bytes(pkt.to_bytes()).await;
 }
 
 pub async fn apply_complete_quest(
@@ -4310,6 +4372,7 @@ pub(crate) async fn finish_complete_quest(
             })
             .unwrap_or_default();
         c.quest_journal.complete(quest_id);
+        c.quest_offers_stale = true;
         (slot.map(|s| s as i32), enpcs)
     };
     if let Some(slot) = removed_slot
@@ -4439,18 +4502,36 @@ pub async fn apply_abandon_quest(
         )
         .await;
     }
-    let had = {
+    remove_quest_from_journal(&handle, player_id, quest_id, db, world).await;
+}
+
+/// Drop core shared by BOTH `AbandonQuest` drain paths, run after
+/// `onFinish(false)`: the journal slot, its DB row, the emptied client
+/// slot and the 25236 "abandoned" line (C# `WorldManager.AbandonQuest`).
+/// The offers are marked stale so the giver offers the quest again.
+pub(crate) async fn remove_quest_from_journal(
+    handle: &ActorHandle,
+    player_id: u32,
+    quest_id: u32,
+    db: &Database,
+    world: &WorldManager,
+) {
+    let slot = {
         let mut c = handle.character.write().await;
-        c.quest_journal.remove(quest_id).is_some()
+        let slot = c.quest_journal.slot_of(quest_id);
+        if c.quest_journal.remove(quest_id).is_some() {
+            c.quest_offers_stale = true;
+        }
+        slot
     };
-    if !had {
+    let Some(slot) = slot else {
         tracing::debug!(
             player = player_id,
             quest = quest_id,
             "AbandonQuest skipped — not in journal",
         );
         return;
-    }
+    };
     if let Err(e) = db.remove_quest(player_id, quest_id).await {
         tracing::warn!(
             error = %e,
@@ -4459,7 +4540,8 @@ pub async fn apply_abandon_quest(
             "AbandonQuest DB delete failed",
         );
     }
-    tracing::info!(player = player_id, quest = quest_id, "AbandonQuest applied",);
+    tracing::info!(player = player_id, quest = quest_id, "AbandonQuest applied");
+    send_journal_slot(handle, world, slot as u32, 0, 25236, quest_id).await;
 }
 
 pub async fn apply_quest_start_sequence(
@@ -10909,6 +10991,86 @@ mod complete_quest_turn_in_tests {
             result.commands,
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Accepting and dropping on the runtime path update the open journal
+    /// (the slot's quest, then 0) with the accepted / abandoned lines, and
+    /// mark the offers stale so the giver offers the quest again.
+    #[tokio::test]
+    async fn runtime_accept_and_drop_update_the_open_journal() {
+        use crate::data::ClientHandle;
+        use common::db::ConnCallExt;
+
+        const PLAYER_ID: u32 = 62;
+        const SESSION_ID: u32 = 43;
+        const QUEST_ID: u32 = 110_668;
+
+        let db = crate::database::Database::open(tempdb()).await.unwrap();
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (62, 0, 0, 0, 'Journal')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let registry = ActorRegistry::new();
+        let mut character = Character::new(PLAYER_ID);
+        // Two quests held already, so the new one lands in slot 2.
+        for id in [110_002, 110_003] {
+            character
+                .quest_journal
+                .add(Quest::new(quest_actor_id(id), String::new()));
+        }
+        character.quest_offers_level = Some(1);
+        let handle = ActorHandle::new(PLAYER_ID, ActorKindTag::Player, 100, SESSION_ID, character);
+        registry.insert(handle.clone()).await;
+        let world = WorldManager::new();
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+        world
+            .register_client(SESSION_ID, ClientHandle::new(SESSION_ID, tx))
+            .await;
+        let slot_id = common::utils::murmur_hash2("playerWork.questScenario[2]", 0);
+        let journal_slot = |packets: &[Vec<u8>], value: u32| {
+            packets.iter().any(|p| {
+                p.windows(b"playerWork/journal".len())
+                    .any(|w| w == b"playerWork/journal")
+                    && p.windows(8)
+                        .any(|w| w[..4] == slot_id.to_le_bytes() && w[4..] == value.to_le_bytes())
+            })
+        };
+        let drain = |rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>| {
+            let mut v = Vec::new();
+            while let Ok(p) = rx.try_recv() {
+                v.push(p);
+            }
+            v
+        };
+        let wm = crate::packets::send::misc::WORLD_MASTER_ACTOR_ID.to_le_bytes();
+
+        apply_add_quest(PLAYER_ID, QUEST_ID, &registry, &db, &world, None).await;
+        let packets = drain(&mut rx);
+        assert!(
+            journal_slot(&packets, quest_actor_id(QUEST_ID)),
+            "accept must put the quest in the client's journal slot 2",
+        );
+        assert!(packets.iter().any(|p| p.len() >= 8 && p[4..8] == wm));
+        assert!(handle.character.read().await.quest_offers_stale);
+
+        handle.character.write().await.quest_offers_stale = false;
+        apply_abandon_quest(PLAYER_ID, QUEST_ID, true, &registry, &db, &world, None).await;
+        let packets = drain(&mut rx);
+        assert!(
+            journal_slot(&packets, 0),
+            "a drop must empty the client's journal slot 2",
+        );
+        assert!(packets.iter().any(|p| p.len() >= 8 && p[4..8] == wm));
+        let c = handle.character.read().await;
+        assert!(!c.quest_journal.has(QUEST_ID));
+        assert!(c.quest_offers_stale);
     }
 
     /// Completion must clear the journal slot (questScenario wire-clear),
