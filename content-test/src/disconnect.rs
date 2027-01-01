@@ -912,11 +912,37 @@ impl Paid {
 /// every state a disconnect can save), drop it at each state short of
 /// completion (`onFinish(player, quest, false)`, as `AbandonQuest` runs),
 /// and report what the player keeps: EXP, gil, seals, and items the quest
-/// gave on balance, Unique ones left out. A retake pays those again, so
+/// gave on balance (Unique story items left out: a second can't be had).
+/// A retake pays those again, so
 /// EXP, gil, seals and sellable or tradeable items are KEPT PAYOUT (fails
 /// the gate); items only good for the quest are KEPT STORY ITEMS (report
 /// only). A quest with no offer (`SEQ_ACCEPT`) is reported as one that
 /// can't be taken again; the server refuses the journal's drop for those.
+/// The search key for a drop state: the quest's sequence and flags, its
+/// counters held to 8, each item's change from the start (99 of every
+/// script item) held to -2..=2, and which quests were completed or added.
+/// EXP, gil and seal totals are left out. So a talk that can be repeated (a
+/// give, a hand-in, a reward, a talk counter like Pgl200's) makes no new
+/// state; its first passes already show what a drop after it keeps. No
+/// script compares a counter with more than 5 today.
+fn drop_key(state: &Outcome) -> String {
+    let items: Vec<(u32, i32)> = state
+        .inventory
+        .iter()
+        .map(|&(id, q)| (id, q.clamp(0, 101)))
+        .map(|(id, q)| (id, if q > 2 { (q - 99).clamp(-2, 2) + 99 } else { q }))
+        .filter(|&(_, d)| d != 0)
+        .collect();
+    format!(
+        "{} {:#x} {:?} {items:?} {:?} {:?}",
+        state.sequence,
+        state.flags,
+        state.counters.map(|c| c.min(8)),
+        state.completed,
+        state.added
+    )
+}
+
 pub fn abandon(
     script_root: &Path,
     rel: &str,
@@ -937,7 +963,10 @@ pub fn abandon(
         added: Vec::new(),
         // The script's items on hand, so hand-ins go through.
         inventory: {
-            let mut v: Vec<(u32, i32)> = items.iter().map(|&id| (id, 99)).collect();
+            let mut v: Vec<(u32, i32)> = items
+                .iter()
+                .map(|&id| (id, if ex.uniques.contains(&id) { 0 } else { 99 }))
+                .collect();
             v.sort();
             v
         },
@@ -955,8 +984,13 @@ pub fn abandon(
     let mut reported: HashSet<String> = HashSet::new();
     // Story items any drop keeps, reported once for the quest.
     let mut story_kept: std::collections::BTreeSet<u32> = Default::default();
+    let mut capped = false;
     while let Some((state, paid, path)) = queue.pop_front() {
-        if seen.len() >= MAX_DROP_STATES || !seen.insert(format!("{state:?}")) {
+        if seen.len() >= MAX_DROP_STATES {
+            capped = true;
+            break;
+        }
+        if !seen.insert(drop_key(&state)) {
             continue;
         }
         if state.sequence != crate::walkthrough::SEQ_ACCEPT {
@@ -977,11 +1011,17 @@ pub fn abandon(
             let mut gained: Vec<(u32, i32)> = kept
                 .items
                 .iter()
-                .filter(|(id, q)| **q > 0 && !ex.uniques.contains(id))
+                .filter(|(_, q)| **q > 0)
                 .map(|(id, q)| (*id, *q))
                 .collect();
             gained.sort();
             let table = item_table(script_root);
+            // A Unique story item can't be had twice. A Unique item that
+            // sells or trades can: sell it, drop, retake, get another.
+            gained.retain(|(id, _)| {
+                !(ex.uniques.contains(id)
+                    && table.get(id).copied().unwrap_or_default().story_only())
+            });
             let (story_items, payout_items): (Vec<_>, Vec<_>) = gained
                 .into_iter()
                 .partition(|(id, _)| table.get(id).copied().unwrap_or_default().story_only());
@@ -1042,6 +1082,16 @@ pub fn abandon(
                 }
             }
         }
+    }
+    if capped {
+        findings.push(Finding {
+            quest: name.clone(),
+            cut: 0,
+            step: "drop".to_string(),
+            problems: vec![format!(
+                "CAPPED: stopped after {MAX_DROP_STATES} states; later drops weren't checked"
+            )],
+        });
     }
     if !story_kept.is_empty() {
         findings.push(Finding {
