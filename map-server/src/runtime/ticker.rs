@@ -672,11 +672,75 @@ impl GameTicker {
         tracing::info!(player = handle.actor_id, "chocobo rental ended");
     }
 
+    /// A rental kept on foot (#987: a relog in a town, a private area or a
+    /// duty) gets its bird back once the player may ride: time left, alive,
+    /// on foot and passive (not fighting), no event playing on the client,
+    /// no zone change in flight, and riding allowed here
+    /// (`world_manager::may_ride_here`, the zone-in remount's check). Same
+    /// live steps as the chocobo lender's `mountChocobo`, so the rider and
+    /// everyone nearby see it at once.
+    async fn remount_kept_rental(&self, handle: &ActorHandle, zone_can_ride: bool) {
+        use crate::actor::{MAIN_STATE_MOUNTED, MAIN_STATE_PASSIVE};
+        let now = common::utils::unix_timestamp() as u32;
+        let kept = |c: &crate::actor::Character| {
+            c.chara.rental_expire_time > now
+                && c.chara.mount_state == 0
+                && c.base.current_main_state == MAIN_STATE_PASSIVE
+                && !c.ai_container.is_engaged()
+        };
+        if !zone_can_ride || !kept(&*handle.character.read().await) {
+            return;
+        }
+        if crate::event::dispatcher::in_event_with_client(handle.actor_id) {
+            return;
+        }
+        let Some(session) = self.world.session(handle.session_id).await else {
+            return;
+        };
+        if session.reload_in_flight
+            || session.pending_zone_in.is_some()
+            || session.warp_position_pending
+            || !crate::world_manager::may_ride_here(zone_can_ride, &session)
+        {
+            return;
+        }
+        let minutes_left = {
+            let mut c = handle.character.write().await;
+            // The locks were let go for the session read: recheck.
+            if !kept(&c) {
+                return;
+            }
+            c.chara.mount_state = 1;
+            c.chara.rental_min_left = rental_minutes_left(c.chara.rental_expire_time, now);
+            c.chara.rental_min_left
+        };
+        let (id, reg, world) = (handle.actor_id, &*self.registry, &*self.world);
+        crate::runtime::quest_apply::apply_change_music(id, 64, reg, world).await;
+        crate::runtime::quest_apply::apply_send_mount_appearance(id, reg, world).await;
+        crate::runtime::quest_apply::apply_change_speed(id, 0.0, 5.0, 10.0, 10.0, reg, world).await;
+        crate::runtime::quest_apply::apply_change_state(
+            id,
+            MAIN_STATE_MOUNTED,
+            reg,
+            world,
+            self.lua.as_ref(),
+        )
+        .await;
+        tracing::info!(
+            player = id,
+            minutes_left,
+            "kept rental: back on the bird where riding is allowed",
+        );
+    }
+
     async fn tick_zone(&self, now_ms: u64, zone_id: u32, zone: &Arc<RwLock<Zone>>) {
         let actors = self.registry.actors_in_zone(zone_id).await;
         // Hoist the zone's `is_inn` flag once per tick so the per-actor
         // rest-bonus loop doesn't have to re-acquire the read lock.
-        let zone_is_inn = { zone.read().await.core.is_inn };
+        let (zone_is_inn, zone_can_ride) = {
+            let z = zone.read().await;
+            (z.core.is_inn, z.core.can_ride_chocobo)
+        };
         // Everyone's level, once per tick: the zone's own actor views
         // don't carry it, and the aggro level-gap rule needs it.
         let mut levels: std::collections::HashMap<u32, i16> =
@@ -779,8 +843,12 @@ impl GameTicker {
             }
 
             // Chocobo rental expiry (#981): see `end_rental_if_expired`.
+            // Then a rental kept on foot (#987) gets its bird back once the
+            // player is somewhere riding is allowed (a seamless walk out of
+            // a town never runs the zone-in remount).
             if matches!(handle.kind, ActorKindTag::Player) {
                 self.end_rental_if_expired(&handle).await;
+                self.remount_kept_rental(&handle, zone_can_ride).await;
             }
 
             // Inn auto-accrual — Tier 4 #17 follow-up. While the

@@ -2654,10 +2654,7 @@ impl WorldManager {
         // bird (#987), only where riding is allowed: not in a town, a
         // private area or a duty copy. There the time keeps running and
         // the next zone-in that allows riding remounts.
-        let can_ride_here = zone_arc.read().await.core.can_ride_chocobo
-            && session.current_private_area_name.is_none()
-            && session.active_content_script.is_none();
-        if can_ride_here {
+        if may_ride_here(zone_arc.read().await.core.can_ride_chocobo, &session) {
             remount_kept_rental(&actor_handle).await;
         }
         let (
@@ -6127,6 +6124,15 @@ mod quest_enpc_spawn_tests {
             .expect("talk status");
         assert_eq!(&talk.data[..4], &0u32.to_le_bytes());
     }
+}
+
+/// Riding is allowed where the zone says so, outside private areas and
+/// duties. Shared by the zone-in remount and the ticker's (#987), and by
+/// nothing else on purpose: the two must agree.
+pub(crate) fn may_ride_here(zone_can_ride: bool, session: &Session) -> bool {
+    zone_can_ride
+        && session.current_private_area_name.is_none()
+        && session.active_content_script.is_none()
 }
 
 /// Back on a rented bird at zone-in (#987): the rental's time is left, the

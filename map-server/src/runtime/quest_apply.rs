@@ -1652,7 +1652,7 @@ pub(crate) async fn apply_actor_engage(
 /// wolves in `SimpleContent30010` need this to stand up instead of lying in
 /// the default passive state). Without this applier the LuaCommand falls
 /// through to the unhandled-tag log and the actor stays in its spawn pose.
-async fn apply_change_state(
+pub(crate) async fn apply_change_state(
     actor_id: u32,
     main_state: u16,
     registry: &ActorRegistry,
@@ -2027,7 +2027,7 @@ async fn apply_play_animation(
 /// Music track mode is 0 (immediate switch); MUSIC_CROSSFADE etc. are
 /// available constants but not currently parameterised — pmeteor's Lua
 /// API takes a single id.
-async fn apply_change_music(
+pub(crate) async fn apply_change_music(
     player_id: u32,
     music_id: u16,
     registry: &ActorRegistry,
@@ -2083,7 +2083,7 @@ async fn apply_reset_music(player_id: u32, registry: &ActorRegistry, world: &Wor
 /// `PopulaceChocoboLender`; before this the `ChangeSpeed` Lua binding was
 /// a no-op stub, so those scripts printed their confirmation but never
 /// changed the client's movement speed.
-async fn apply_change_speed(
+pub(crate) async fn apply_change_speed(
     player_id: u32,
     stop: f32,
     walk: f32,
