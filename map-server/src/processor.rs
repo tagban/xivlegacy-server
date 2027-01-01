@@ -8975,6 +8975,14 @@ impl PacketProcessor {
         {
             self.send_quest_journal_data(&handle, session_id, &lua_params_for_cmd)
                 .await;
+            // Answered here in full (reply + EndEvent), so the on-disk
+            // commands/RequestQuestJournalCommand.lua must not run too: it
+            // sent a second qtdata after ours, carrying `GetPhase()`
+            // (counter 0, nearly always 0) and none of the
+            // getJournalInformation values. The client kept that last one,
+            // so every quest's journal showed its first step only, and its
+            // empty qtmap could clear the journal map (#992).
+            return Ok(());
         }
 
         // NPC linkshell chat — the client opened the flashing linkpearl.
