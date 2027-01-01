@@ -192,10 +192,13 @@ end
 
 -- Quest Items (#995): slot 1 the gauntlet, slot 5 the cooling plate, each
 -- while held.
+-- Slots 2-4 are what the Current text prints (#1016): the time limit in
+-- minutes (slot 2), the party size (slot 3, a number word) and the entry
+-- level (slot 4), the same constants the guard uses.
 function getJournalInformation(player, quest)
 	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
 	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
-	return held(SHATTERED_GAUNTLET), 0, 0, 0, held(COOLING_PLATE);
+	return held(SHATTERED_GAUNTLET), TIME_LIMIT, PARTY_MAX, ENTRY_LEVEL, held(COOLING_PLATE);
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -148,10 +148,12 @@ function onTalk(player, quest, npc)
 end
 
 -- Quest Items (#995): slot 1 the gallipot while held.
+-- Slot 5 is the hearths to light, which the Current text prints as a
+-- number word (#1016).
 function getJournalInformation(player, quest)
 	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
 	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
-	return held(ITEM_GALLIPOT), 0, 0, 0, 0;
+	return held(ITEM_GALLIPOT), 0, 0, 0, #ENPC_HEARTHS;
 end
 
 function getJournalMapMarkerList(player, quest)
