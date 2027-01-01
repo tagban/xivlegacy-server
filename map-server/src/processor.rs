@@ -6298,6 +6298,7 @@ impl PacketProcessor {
         if let Err(e) = self.db.save_player_current_job(player_id, job_id).await {
             tracing::warn!(player = player_id, job_id, err = %e, "SetCurrentJob: saving the job failed");
         }
+        crate::runtime::dispatcher::preload_jump_terrain(&handle, &self.world).await;
         let bytes =
             crate::packets::send::player::build_set_current_job(actor_id, job_id as u32).to_bytes();
         crate::runtime::dispatcher::send_to_self_if_player(
@@ -11377,6 +11378,7 @@ impl PacketProcessor {
             // The zone-in rebuilt the map: an always-open town gate needs
             // opening again on the player's next step near it (#356).
             crate::town_gates::reset(h.actor_id);
+            crate::runtime::dispatcher::preload_jump_terrain(&h, &self.world).await;
             crate::runtime::monster_mode::after_zone_in(&self.registry, &self.world, h.actor_id)
                 .await;
             crate::linkshells::send_login(&self.registry, &self.world, &self.db, h.actor_id).await;

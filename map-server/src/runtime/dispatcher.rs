@@ -1463,6 +1463,26 @@ const ELUSIVE_JUMP_ID: u16 = 27267;
 /// ours (unsourced).
 pub(crate) const ELUSIVE_JUMP_YALMS: f32 = 10.0;
 
+/// The dragoon job (actor::job::JOBS: lancer -> dragoon).
+pub(crate) const DRAGOON_JOB: u16 = 19;
+
+/// Elusive Jump needs the zone's terrain to find the landing spot, and the
+/// terrain loads on first use, which made the first jump in a zone stay put
+/// (#964). So a dragoon's zone starts loading when they zone in or become a
+/// dragoon: only for dragoons, so no one else pays for it. `preload` does
+/// nothing where the zone is loaded or has no terrain (towns).
+pub(crate) async fn preload_jump_terrain(
+    handle: &crate::runtime::ActorHandle,
+    world: &WorldManager,
+) {
+    if handle.character.read().await.chara.current_job != DRAGOON_JOB {
+        return;
+    }
+    if let Some(zone) = world.zone(handle.zone_id).await {
+        crate::terrain::preload(&zone.read().await.core.zone_name);
+    }
+}
+
 /// A physical attack on a dragoon in the air misses: the normal miss
 /// roll, with no chance to hit.
 fn miss_while_airborne(defender: &crate::actor::Character, result: &mut CommandResult) {
