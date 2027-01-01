@@ -241,6 +241,9 @@ const MAX_CALLS: usize = 16;
 fn fire_step(w: &mut Walkthrough, hook: &str, class: u32) -> Result<(), String> {
     let args = if is_win(hook) {
         Vec::new()
+    } else if hook == KILL {
+        // As the server fires it: the fallen battle NPC's class id.
+        vec![QuestHookArg::Int(i64::from(class))]
     } else {
         let mut args = vec![w.make_npc(class)];
         if hook == "onEmote" {
@@ -279,6 +282,75 @@ fn is_win(hook: &str) -> bool {
 
 /// The shim's dispatcher for a job quest's registered fight win.
 const JOB_WIN: &str = "__jobWin";
+
+/// A kill step: `onKillBNpc(bnpcClassId)`, as the server fires it when a
+/// battle NPC the player fought falls.
+const KILL: &str = "onKillBNpc";
+
+/// The battle NPCs a script's `onKillBNpc` can be handed: every class id it
+/// names (2,000,000-2,999,999; an item id in that range is left out).
+fn kill_targets(script_root: &Path, src: &str) -> Vec<u32> {
+    if !src.contains("function onKillBNpc") {
+        return Vec::new();
+    }
+    let table = item_table(script_root);
+    let mut out: Vec<u32> = lua_integers(src)
+        .into_iter()
+        .filter_map(|n| u32::try_from(n).ok())
+        .filter(|n| (2_000_000..3_000_000).contains(n) && !table.contains_key(n))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The zones a script's talks can ask for (`player:GetZoneID()`): every
+/// zone id it names, as `server_zones` lists them. Only zone 0 when it
+/// never asks.
+fn script_zones(script_root: &Path, src: &str) -> Vec<u32> {
+    let mut out = vec![0];
+    if !src.contains("GetZoneID") {
+        return out;
+    }
+    static ZONES: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
+    let zones = ZONES.get_or_init(|| {
+        let data = script_root.join("../../common/sql/data/server_zones.sql");
+        std::fs::read_to_string(data)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.strip_prefix('(')?.split(',').next()?.trim().parse().ok())
+            .filter(|&z| z != 0)
+            .collect()
+    });
+    // With the libraries it requires beyond quests/ (dungeon.lua names the
+    // dungeons' zones); global and quest name every town.
+    let mut text = src.to_string();
+    for line in src.lines() {
+        if let Some(rest) = line.trim().strip_prefix("require")
+            && let Some(name) = rest.split('"').nth(1)
+            && !name.starts_with("quests/")
+            && name != "global"
+            && name != "quest"
+            && let Ok(lib) = std::fs::read_to_string(script_root.join(format!("{name}.lua")))
+        {
+            text.push('\n');
+            text.push_str(&lib);
+        }
+    }
+    for n in lua_integers(&text) {
+        if let Ok(n) = u32::try_from(n)
+            && zones.contains(&n)
+            && !out.contains(&n)
+        {
+            out.push(n);
+        }
+    }
+    out
+}
+
+/// The six elemental crystals (fire first). Scripts pick one by offset from
+/// the first (`FIRE_CRYSTAL + element - 1`), so naming any means all six.
+const ELEMENTAL_CRYSTALS: std::ops::RangeInclusive<u32> = 1_000_009..=1_000_014;
 
 /// Job quests keep their fight wins in `jobQuest.fights`, not in a global
 /// the runner can fire: run them through a copy of the script with a
@@ -345,7 +417,22 @@ pub fn blocks_ci(problem: &str) -> bool {
 /// (quest script, catalog id, why). Every other story item a quest gives
 /// goes back when the quest is dropped (`returnQuestItems` in quest.lua),
 /// or `--abandon-gate` fails.
-pub const KEPT_ON_DROP: &[(&str, u32, &str)] = &[];
+pub const KEPT_ON_DROP: &[(&str, u32, &str)] = &[
+    (
+        "sum6a0",
+        10_011_126,
+        "Inferno Tapers drop from kills while the quest is open and are \
+         collected toward the lamp; a retake still needs them and they come \
+         only from kills, so a drop keeping them pays nothing twice",
+    ),
+    (
+        "sum6g0",
+        10_011_155,
+        "Vortex Headdresses drop from kills while the quest is open and are \
+         collected toward the lamp; a retake still needs them and they come \
+         only from kills, so a drop keeping them pays nothing twice",
+    ),
+];
 
 /// What a script author should do about a problem that fails the gate.
 pub fn advice(problem: &str) -> &'static str {
@@ -604,6 +691,14 @@ struct Explorer<'a> {
     wins: Vec<String>,
     /// The script's items that are Unique.
     uniques: Vec<u32>,
+    /// Battle NPCs whose kill is a step (`kill_targets`); the drop search
+    /// fills it.
+    kills: Vec<u32>,
+    /// The zone the player stands in for the next steps (0 unless the drop
+    /// search tries the script's zones, see `script_zones`).
+    zone: std::cell::Cell<u32>,
+    /// Every roll lucky (`Walkthrough::lucky_rolls`); the drop search sets it.
+    lucky: bool,
     /// Whether the quest can still be completed from a state.
     finishable: HashMap<String, bool>,
 }
@@ -624,6 +719,10 @@ impl Explorer<'_> {
             state,
         );
         let _ = w.run(&Action::Unique(self.uniques.clone()));
+        w.set_zone(self.zone.get());
+        if self.lucky {
+            w.lucky_rolls();
+        }
         w
     }
 
@@ -643,6 +742,9 @@ impl Explorer<'_> {
         }
         if !marked.is_empty() {
             out.extend(self.wins.iter().map(|w| (w.clone(), 0)));
+        }
+        if state.sequence != crate::walkthrough::SEQ_ACCEPT {
+            out.extend(self.kills.iter().map(|&b| (KILL.to_string(), b)));
         }
         out
     }
@@ -785,6 +887,18 @@ fn load<'a>(
             items.push(n);
         }
     }
+    // Crystals sit below the item range above (which NPC class ids share):
+    // one named is all six (a burial or hand-in that picks by element).
+    if lua_integers(&all_src)
+        .into_iter()
+        .any(|n| u32::try_from(n).is_ok_and(|n| ELEMENTAL_CRYSTALS.contains(&n)))
+    {
+        for id in ELEMENTAL_CRYSTALS {
+            if !items.contains(&id) {
+                items.push(id);
+            }
+        }
+    }
     let hooks: Vec<String> = ["onTalk", "onPush", "onEmote"]
         .into_iter()
         .filter(|h| all_src.contains(&format!("function {h}")))
@@ -821,6 +935,9 @@ fn load<'a>(
             .into_iter()
             .collect(),
         finishable: HashMap::new(),
+        kills: Vec::new(),
+        zone: std::cell::Cell::new(0),
+        lucky: false,
     };
 
     Ok((ex, items, name, all_src))
@@ -1028,6 +1145,8 @@ struct Paid {
     gil: i64,
     seals: i64,
     items: HashMap<u32, i32>,
+    /// The quest's sequence, flags and counters at each state on the path.
+    visited: Vec<(u32, u32, [u16; 4])>,
 }
 
 impl Paid {
@@ -1051,6 +1170,18 @@ impl Paid {
         for id in ids {
             let d = count(after, id) - count(before, id);
             if d != 0 {
+                *p.items.entry(id).or_insert(0) += d;
+            }
+        }
+        p
+    }
+
+    /// `add`, counting only the story-only items (see `ItemInfo::story_only`).
+    fn add_story(&self, before: &Outcome, after: &Outcome, table: &HashMap<u32, ItemInfo>) -> Paid {
+        let all = Paid::default().add(before, after);
+        let mut p = self.clone();
+        for (id, d) in all.items {
+            if table.get(&id).copied().unwrap_or_default().story_only() {
                 *p.items.entry(id).or_insert(0) += d;
             }
         }
@@ -1100,7 +1231,10 @@ pub fn abandon(
     quest_id: u32,
     min_level: u16,
 ) -> Result<Vec<Finding>, String> {
-    let (ex, items, name, all_src) = load(script_root, rel, quest_id, min_level)?;
+    let (mut ex, items, name, all_src) = load(script_root, rel, quest_id, min_level)?;
+    ex.kills = kill_targets(script_root, &all_src);
+    let zones = script_zones(script_root, &all_src);
+    ex.lucky = true;
     if !all_src.contains("SEQ_ACCEPT") {
         return Ok(vec![Finding {
             quest: name,
@@ -1129,7 +1263,23 @@ pub fn abandon(
         counters: [0; 4],
     };
     let mut queue: VecDeque<(Outcome, Paid, Vec<String>)> =
-        VecDeque::from([(offer, Paid::default(), Vec::new())]);
+        VecDeque::from([(offer.clone(), Paid::default(), Vec::new())]);
+    // Then every sequence the script names, as `explore` seeds them: a step
+    // a director runs (a fight's end, a duty's scene) starts the next
+    // sequence where the search can't follow. What a seed pays counts from
+    // the seed on, so these find what the later steps give.
+    for seq in lua_sequences(&all_src) {
+        if seq != crate::walkthrough::SEQ_ACCEPT {
+            queue.push_back((
+                Outcome {
+                    sequence: seq,
+                    ..offer.clone()
+                },
+                Paid::default(),
+                vec![format!("seed at sequence {seq}")],
+            ));
+        }
+    }
     let mut seen: HashSet<String> = HashSet::new();
     let mut findings = Vec::new();
     let mut reported: HashSet<String> = HashSet::new();
@@ -1146,6 +1296,7 @@ pub fn abandon(
         }
         if state.sequence != crate::walkthrough::SEQ_ACCEPT {
             // Drop here.
+            ex.zone.set(0);
             let mut w = ex.at(&state);
             let _ = w.fire("onFinish", vec![QuestHookArg::Bool(false)]);
             let kept = paid.add(&state, &w.outcome());
@@ -1202,11 +1353,20 @@ pub fn abandon(
                 }
             }
         }
-        for (hook, class) in ex.steps(&state) {
+        for ((hook, class), zone) in ex
+            .steps(&state)
+            .into_iter()
+            .flat_map(|s| zones.iter().map(move |&z| (s.clone(), z)))
+        {
+            ex.zone.set(zone);
             let Some(clean) = ex.step(&state, &hook, class) else {
                 continue;
             };
-            let label = format!("{hook}({class})");
+            let label = if zone == 0 {
+                format!("{hook}({class})")
+            } else {
+                format!("{hook}({class}) in zone {zone}")
+            };
             let mut next_states = Vec::new();
             if !clean.outcome.completed.contains(&quest_id) {
                 next_states.push((clean.outcome.clone(), label.clone()));
@@ -1232,7 +1392,20 @@ pub fn abandon(
                 if next != state {
                     let mut p = path.clone();
                     p.push(l);
-                    queue.push_back((next, paid.add(&state, &o), p));
+                    // A step that brings the quest back to where it already
+                    // stood on this path closes a loop the player can run
+                    // again without a drop (an event's drop on every kill, a
+                    // Bombard's ash at each burst): that pays per loop, not
+                    // per take. Only its story items count.
+                    let here = (state.sequence, state.flags, state.counters);
+                    let there = (o.sequence, o.flags, o.counters);
+                    let mut now = if there == here || paid.visited.contains(&there) {
+                        paid.add_story(&state, &o, item_table(script_root))
+                    } else {
+                        paid.add(&state, &o)
+                    };
+                    now.visited.push(here);
+                    queue.push_back((next, now, p));
                 }
             }
         }
@@ -1266,4 +1439,131 @@ pub fn abandon(
         });
     }
     Ok(findings)
+}
+
+#[cfg(test)]
+mod drop_gate_tests {
+    //! The drop search on small quests in `testdata/drop`, one for each way
+    //! it used to miss what a drop keeps (#1030).
+    use super::*;
+
+    fn problems(fixture: &str) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
+        // Quest scripts load from `<root>/quests/<rel>`.
+        let rel = format!("../../../content-test/testdata/drop/{fixture}.lua");
+        abandon(&root, &rel, 999_001, 1)
+            .unwrap_or_else(|e| panic!("{fixture}: {e}"))
+            .into_iter()
+            .flat_map(|f| f.problems)
+            .collect()
+    }
+
+    fn keeps_the_story_item(fixture: &str) {
+        let found = problems(fixture);
+        assert!(
+            found
+                .iter()
+                .any(|p| p.starts_with("KEPT STORY ITEMS") && p.contains("11000096")),
+            "{fixture}: expected the story item kept on a drop, got {found:?}"
+        );
+    }
+
+    #[test]
+    fn an_offer_that_checks_has_quest_is_taken() {
+        keeps_the_story_item("offer_hasquest");
+    }
+
+    #[test]
+    fn a_kill_is_a_step() {
+        keeps_the_story_item("kill_gift");
+    }
+
+    #[test]
+    fn a_sequence_a_director_starts_is_searched() {
+        keeps_the_story_item("director_step");
+    }
+
+    #[test]
+    fn a_talk_that_checks_the_zone_is_tried_there() {
+        keeps_the_story_item("zone_talk");
+    }
+
+    #[test]
+    fn an_elemental_crystal_is_in_the_bag() {
+        keeps_the_story_item("crystal_burial");
+    }
+
+    #[test]
+    fn a_rare_drop_is_always_found() {
+        keeps_the_story_item("rare_drop");
+    }
+
+    /// Man304 (#1030): dropped at any step and taken again with what the
+    /// drop left in the bag, it can still be finished, and the drop takes
+    /// the unaspected crystal back. A save from before the row, still
+    /// holding that crystal, can take it again and finish it too.
+    #[test]
+    fn man304_is_finished_after_a_drop_at_every_step() {
+        const UNASPECTED: u32 = 11_000_096;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
+        let (mut ex, _, _, src) = load(&root, "man/man304.lua", 110_016, 1).unwrap();
+        ex.lucky = true;
+        // What a player brings: five crystals of each element.
+        let crystals: Vec<(u32, i32)> = ELEMENTAL_CRYSTALS.map(|id| (id, 5)).collect();
+        let offer = Outcome {
+            completed: Vec::new(),
+            added: Vec::new(),
+            inventory: crystals.clone(),
+            exp: 0,
+            gil: 0,
+            seals: 0,
+            sequence: crate::walkthrough::SEQ_ACCEPT,
+            flags: 0,
+            counters: [0; 4],
+        };
+        assert!(
+            ex.can_reach(&offer, None),
+            "Man304 can't be finished from the offer"
+        );
+        let held = |o: &Outcome| o.inventory.iter().any(|&(i, q)| i == UNASPECTED && q > 0);
+        for seq in lua_sequences(&src) {
+            let mut bag = crystals.clone();
+            if seq == 10 {
+                // buried: the crystal is held until Hedyn takes it
+                bag.push((UNASPECTED, 1));
+            }
+            let at = Outcome {
+                sequence: seq,
+                inventory: bag,
+                ..offer.clone()
+            };
+            let mut w = ex.at(&at);
+            w.fire("onFinish", vec![QuestHookArg::Bool(false)]).unwrap();
+            let left = w.outcome();
+            assert!(!held(&left), "drop at {seq}: the unaspected crystal stays");
+            let retake = Outcome {
+                inventory: left.inventory,
+                ..offer.clone()
+            };
+            assert!(
+                ex.can_reach(&retake, None),
+                "drop at {seq}: the retake can't be finished"
+            );
+        }
+        let mut leftover = offer.clone();
+        leftover.inventory.push((UNASPECTED, 1));
+        assert!(
+            ex.can_reach(&leftover, None),
+            "a save holding the crystal from an earlier drop can't finish a retake"
+        );
+    }
+
+    #[test]
+    fn loot_on_every_kill_is_no_payout() {
+        let found = problems("kill_loot");
+        assert!(
+            !found.iter().any(|p| p.starts_with("KEPT PAYOUT")),
+            "kill_loot: a per-kill drop isn't a payout a retake repeats, got {found:?}"
+        );
+    }
 }
