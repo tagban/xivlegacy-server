@@ -259,3 +259,44 @@ pub const ITEM_RULES: &[ItemRule] = &[
     ItemRule { quest: 111831, slot: 4, lo: 1, hi: 4294967295, outside: false, item: 11000436, steps: &[0, 3, 5, 10, 15, 20, 25, 28, 30, 35, 40, 45, 50, 55, 60] },
     ItemRule { quest: 111831, slot: 5, lo: 1, hi: 4294967295, outside: false, item: 11000437, steps: &[0, 3, 5, 10, 15, 20, 25, 28, 30, 35, 40, 45, 50, 55, 60] },
 ];
+
+/// The slots (1-5) the Current text prints, by step: as digits (`Number`),
+/// as a word for 1-10 and digits otherwise (`Words`), or inside another tag
+/// (an item name, `Other`). Read from the number tags in the text rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Printed {
+    Number,
+    Words,
+    Other,
+}
+
+/// (quest, slot, how, steps)
+#[rustfmt::skip]
+pub const PRINTED_SLOTS: &[(u32, usize, Printed, &[u32])] = &[
+    (110013, 3, Printed::Other, &[10]),
+    (110019, 3, Printed::Other, &[20, 25]),
+    (110636, 5, Printed::Words, &[0]),
+    (110640, 5, Printed::Words, &[1]),
+    (110655, 5, Printed::Words, &[0]),
+    (110656, 5, Printed::Words, &[0, 1, 2]),
+    (110658, 5, Printed::Words, &[0, 1]),
+    (110659, 5, Printed::Words, &[0, 1]),
+    (110660, 5, Printed::Words, &[1, 2]),
+    (110662, 5, Printed::Words, &[0, 1]),
+    (110675, 5, Printed::Words, &[0, 1]),
+    (110676, 5, Printed::Words, &[0, 1]),
+    (110680, 5, Printed::Words, &[0, 1]),
+    (110681, 5, Printed::Words, &[1]),
+    (111222, 1, Printed::Other, &[0]),
+    (111410, 2, Printed::Number, &[2]),
+    (111410, 4, Printed::Number, &[0, 1, 2]),
+    (111411, 2, Printed::Number, &[3]),
+    (111411, 4, Printed::Number, &[0, 2, 3]),
+    (111610, 2, Printed::Number, &[1]),
+    (111610, 4, Printed::Number, &[0, 1]),
+    (111611, 2, Printed::Number, &[2]),
+    (111611, 4, Printed::Number, &[0, 1, 2]),
+    (111810, 3, Printed::Words, &[1]),
+    (111810, 4, Printed::Number, &[0, 1, 2]),
+    (111811, 4, Printed::Number, &[0, 1, 2]),
+];
