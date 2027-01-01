@@ -26,3 +26,7 @@ function onTalk(player, quest, npc, eventName) gospelTalk(CITY, player, quest, n
 function onKillBNpc(player, quest, bnpc) gospelKill(player, quest, bnpc); end
 function getJournalInformation(player, quest) return gospelJournal(player, quest); end
 function getJournalMapMarkerList(player, quest) end
+-- The journal's step (#995): 1 once the helper has explained (one sequence).
+function getJournalStep(player, quest)
+	return quest:GetData():GetFlag(GOSPEL_FLAG_HELPER) and 1 or 0;
+end

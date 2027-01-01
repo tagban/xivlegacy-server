@@ -204,6 +204,15 @@ function getJournalInformation(player, quest)
 	return 0, 0, 0, 0, 0;
 end
 
+-- The journal's step (#995): with all five talismans delivered, the
+-- client's step 1 (report back to Peneli Zuneli); otherwise the map's.
+function getJournalStep(player, quest)
+	if (quest:GetSequence() == SEQ_000 and delivered(quest:GetData()) == #RECIPIENTS) then
+		return 1;
+	end
+	return nil;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return;
 end

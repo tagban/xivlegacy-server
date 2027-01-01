@@ -10612,28 +10612,26 @@ impl PacketProcessor {
             let quest_state = {
                 let c = handle.character.read().await;
                 c.quest_journal.get(quest_id).map(|q| {
-                    (
-                        q.get_sequence(),
-                        crate::lua::LuaQuestHandle {
-                            player_id: actor_id,
-                            quest_id,
-                            has_quest: true,
-                            sequence: q.get_sequence(),
-                            flags: q.get_flags(),
-                            counters: [
-                                q.get_counter(0),
-                                q.get_counter(1),
-                                q.get_counter(2),
-                                q.get_counter(3),
-                            ],
-                            npc_ls_from: q.get_npc_ls_from(),
-                            npc_ls_msg_step: q.get_npc_ls_msg_step(),
-                            queue: crate::lua::command::CommandQueue::new(),
-                        },
-                    )
+                    let make = || crate::lua::LuaQuestHandle {
+                        player_id: actor_id,
+                        quest_id,
+                        has_quest: true,
+                        sequence: q.get_sequence(),
+                        flags: q.get_flags(),
+                        counters: [
+                            q.get_counter(0),
+                            q.get_counter(1),
+                            q.get_counter(2),
+                            q.get_counter(3),
+                        ],
+                        npc_ls_from: q.get_npc_ls_from(),
+                        npc_ls_msg_step: q.get_npc_ls_msg_step(),
+                        queue: crate::lua::command::CommandQueue::new(),
+                    };
+                    (q.get_sequence(), make(), make())
                 })
             };
-            if let Some((sequence, quest_handle)) = quest_state {
+            if let Some((sequence, quest_handle, step_handle)) = quest_state {
                 let (tag, getter) = if map_code.is_none() {
                     ("qtdata", "getJournalInformation")
                 } else {
@@ -10648,8 +10646,18 @@ impl PacketProcessor {
                     LuaParam::Int32(quest_id as i32),
                 ];
                 if tag == "qtdata" {
-                    // The client's step for this sequence (#995).
-                    let step = crate::journal_steps::client_step(quest_id, sequence);
+                    // The client's step for this sequence (#995): the
+                    // script's own `getJournalStep` where it has one (a
+                    // step inside a sequence, from its flags or counters),
+                    // else the map.
+                    let own = self
+                        .call_journal_getter(handle, quest_id, "getJournalStep", step_handle)
+                        .await;
+                    let step = match own.first() {
+                        Some(LuaParam::Int32(n)) if *n >= 0 => *n as u32,
+                        Some(LuaParam::UInt32(n)) => *n,
+                        _ => crate::journal_steps::client_step(quest_id, sequence),
+                    };
                     params.push(LuaParam::Int32(step as i32));
                 }
                 if extra.is_empty() {

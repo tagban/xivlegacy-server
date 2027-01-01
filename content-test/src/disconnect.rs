@@ -458,12 +458,22 @@ fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
 /// each of the script's sequences as `explore` starts. Steps it can't fire
 /// (kills, fight wins run by a director, NPC linkpearl calls) are not in the
 /// set; `journal::check` adds the sequences those start by name.
+/// What the explorer reached in one quest script (#995).
+#[derive(Default)]
+pub struct Reached {
+    /// The sequences after its steps.
+    pub sequences: std::collections::BTreeSet<u32>,
+    /// (sequence, step) for every state where the script's own
+    /// `getJournalStep` gave a step.
+    pub own_steps: std::collections::BTreeSet<(u32, u32)>,
+}
+
 pub fn reached_sequences(
     script_root: &Path,
     rel: &str,
     quest_id: u32,
     min_level: u16,
-) -> Result<std::collections::BTreeSet<u32>, String> {
+) -> Result<Reached, String> {
     let (ex, items, _name, all_src) = load(script_root, rel, quest_id, min_level)?;
     let blank = Outcome {
         completed: Vec::new(),
@@ -493,12 +503,17 @@ pub fn reached_sequences(
     }
     let mut budget = vec![0usize; seqs.len()];
     let mut seen: HashSet<String> = HashSet::new();
-    let mut reached = std::collections::BTreeSet::new();
+    let mut reached = Reached::default();
     while let Some((seed, start)) = queue.pop_front() {
         if budget[seed] >= MAX_STATES || !seen.insert(format!("{start:?}")) {
             continue;
         }
         budget[seed] += 1;
+        if start.sequence != crate::walkthrough::SEQ_ACCEPT
+            && let Some(step) = ex.at(&start).journal_step()?
+        {
+            reached.own_steps.insert((start.sequence, step));
+        }
         for (hook, class) in ex.steps(&start) {
             let Some(done) = ex.step(&start, &hook, class) else {
                 continue;
@@ -508,7 +523,7 @@ pub fn reached_sequences(
                 continue;
             }
             if done.sequence != crate::walkthrough::SEQ_ACCEPT {
-                reached.insert(done.sequence);
+                reached.sequences.insert(done.sequence);
             }
             if start_of(&done) != start {
                 queue.push_back((seed, start_of(&done)));

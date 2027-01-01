@@ -283,5 +283,21 @@ function getJournalInformation(player, quest)
 	return 0, 0, 0, 0, 0;
 end
 
+-- The journal's step (#995), the same in all three companies: 0 the
+-- briefing, 1 the duty, 2 back to the commander, 3 back to headquarters,
+-- 4 the salute.
+function getJournalStep(player, quest)
+	local data = quest:GetData();
+	if (quest:GetSequence() == SEQ_000) then
+		return data:GetFlag(FLAG_BRIEFED) and 1 or 0;
+	elseif (quest:GetSequence() == SEQ_005) then
+		if (data:GetFlag(FLAG_REPORTED)) then
+			return 4;
+		end
+		return data:GetFlag(FLAG_THANKED) and 3 or 2;
+	end
+	return nil;
+end
+
 function getJournalMapMarkerList(player, quest)
 end

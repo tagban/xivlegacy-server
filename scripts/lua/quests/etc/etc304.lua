@@ -183,6 +183,13 @@ function getJournalInformation(player, quest)
 	return prayed(quest), #MARKS, 0, 0, 0;
 end
 
+-- The journal's step (#995): the client has one per mark, 5 apart, naming
+-- the next mark to pray at; the last (60) stays up if the final scenes were
+-- cut short.
+function getJournalStep(player, quest)
+	return 5 * math.min(prayed(quest), #MARKS - 1);
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MRKR_FIRST + math.floor(quest:GetSequence() / 10);
 end
