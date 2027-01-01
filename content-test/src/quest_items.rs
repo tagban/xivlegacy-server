@@ -53,24 +53,14 @@ use crate::quest_item_rules::{ITEM_RULES, ItemRule, PRINTED_SLOTS, Printed};
 /// which needs quest work first. Remove a row when its fix lands.
 #[rustfmt::skip]
 pub const KNOWN: &[(u32, &str)] = &[
-    (110016, "Man304: batch 3"),
-    (110300, "Wdk200: batch 3"),
-    (110302, "Wdk306: batch 3"),
-    (110322, "Bsm306: batch 3"),
-    (110361, "Gld300: batch 3"),
-    (110362, "Gld306: batch 3"),
-    (110380, "Tan200: batch 3"),
-    (110402, "Wvr306: batch 3"),
-    (110421, "Alc300: batch 3"),
-    (110442, "Cul306: batch 3"),
-    (110460, "Min200: batch 3"),
-    (110481, "Hrv300: batch 3"),
-    (110482, "Hrv306: batch 3"),
-    (110801, "Spl0i3: batch 3"),
-    (110802, "Spl0i4: batch 3"),
-    (110828, "Etc5g0: batch 3"),
-    (110838, "Etc5l0: batch 3"),
-    (111817, "Gcu301: batch 3"),
+    (
+        110442,
+        "Cul306: slot 4 lists the devilshroom at 0-9 before it is given, and the text reads 10 or more as the meatball ready",
+    ),
+    (
+        110828,
+        "Etc5g0: the well-worn bag is announced at accept (message 25246) but never an item, so it is listed by step from the first state",
+    ),
     (110101, "Exc300: batch 4"),
     (110695, "Etc3u0: batch 4"),
     (110772, "Wld0l2: batch 4"),
