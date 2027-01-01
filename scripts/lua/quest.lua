@@ -68,3 +68,92 @@ function nextNpcLsLine(quest, packs, msgPack, msgStep)
 	end
 	return line;
 end
+
+-- The story items each quest gives, as { catalog id, the most it gives } (#980).
+-- A quest dropped before it is done takes them back: returnQuestItems, from its
+-- onFinish. content-test --abandon-gate fails on a quest that leaves one behind.
+QUEST_STORY_ITEMS = {
+	[110262] = { { 11000101, 1 } }, -- Cnj306
+	[110300] = { { 11000067, 1 } }, -- Wdk200
+	[110301] = { { 11000029, 1 } }, -- Wdk300
+	[110321] = { { 11000022, 1 } }, -- Bsm300
+	[110322] = { { 11000052, 1 } }, -- Bsm306
+	[110360] = { { 11000110, 1 }, { 11000111, 1 }, { 11000112, 1 }, { 11000113, 1 }, { 11000121, 1 } }, -- Gld200
+	[110361] = { { 11000114, 1 }, { 11000122, 1 }, { 11000123, 1 }, { 11000124, 1 } }, -- Gld300
+	[110362] = { { 11000117, 1 }, { 11000118, 1 }, { 11000119, 1 } }, -- Gld306
+	[110380] = { { 11000044, 1 }, { 11000046, 1 } }, -- Tan200
+	[110381] = { { 11000021, 1 } }, -- Tan300
+	[110382] = { { 11000048, 1 } }, -- Tan306
+	[110400] = { { 11000055, 1 } }, -- Wvr200
+	[110401] = { { 11000139, 1 } }, -- Wvr300
+	[110420] = { { 11000076, 1 } }, -- Alc200
+	[110421] = { { 11000041, 1 } }, -- Alc300
+	[110422] = { { 11000078, 1 } }, -- Alc306
+	[110442] = { { 11000072, 2 }, { 11000074, 1 }, { 11000075, 1 } }, -- Cul306
+	[110481] = { { 11000085, 1 } }, -- Hrv300
+	[110482] = { { 11000123, 1 } }, -- Hrv306
+	[110501] = { { 11000025, 1 } }, -- Fsh300
+	[110627] = { { 11000351, 1 } }, -- Sum6a0
+	[110642] = { { 11000174, 1 } }, -- Etc1l9
+	[110654] = { { 11000140, 1 } }, -- Etc1g0
+	[110655] = { { 11000141, 1 } }, -- Etc1g1
+	[110668] = { { 11000202, 2 } }, -- Etc2g4
+	[110669] = { { 11000221, 2 } }, -- Etc2g5
+	[110682] = { { 11000165, 2 } }, -- Etc1u7
+	[110683] = { { 11000166, 2 } }, -- Etc1u8
+	[110690] = { { 11000219, 2 } }, -- Etc2u5
+	[110744] = { { 11000175, 1 } }, -- Etc3l1
+	[110745] = { { 11000203, 2 } }, -- Etc3l2
+	[110818] = { { 11000222, 1 } }, -- Etc200
+	[110867] = { { 11000352, 1 } }, -- Sum6g0
+	[111410] = { { 11000263, 1 }, { 11000267, 1 }, { 11000268, 1 } }, -- Com5l0
+	[111411] = { { 11000269, 1 } }, -- Com5l1
+	[111420] = { { 11000408, 1 } }, -- Gcl304
+	[111427] = { { 11000421, 1 } }, -- Gcl102
+	[111430] = { { 11000431, 1 }, { 11000432, 1 } }, -- Gcl104
+	[111605] = { { 11000271, 1 } }, -- Com0g5
+	[111610] = { { 11000260, 1 } }, -- Com5g0
+	[111617] = { { 11000402, 1 } }, -- Gcg301
+	[111620] = { { 11000409, 1 }, { 11000410, 1 }, { 11000411, 1 } }, -- Gcg304
+	[111627] = { { 11000422, 2 } }, -- Gcg102
+	[111630] = { { 11000431, 1 }, { 11000432, 1 } }, -- Gcg104
+	[111810] = { { 11000261, 1 }, { 11000262, 1 } }, -- Com5u0
+	[111811] = { { 11000265, 1 } }, -- Com5u1
+	[111817] = { { 11000406, 1 } }, -- Gcu301
+	[111820] = { { 11000412, 1 } }, -- Gcu304
+	[111827] = { { 11000421, 1 } }, -- Gcu102
+	[111830] = { { 11000431, 1 }, { 11000432, 1 } }, -- Gcu104
+};
+
+-- The quest's story items go back when it is dropped (completed == false).
+-- An item another of the player's quests also lists stays: that quest may
+-- still need it. TakeBackItem takes no more than the player holds.
+function returnQuestItems(player, quest, completed)
+	if (completed) then
+		return;
+	end
+	local questId = quest:getQuestId();
+	local items = QUEST_STORY_ITEMS[questId];
+	if (items == nil) then
+		return;
+	end
+	for _, entry in ipairs(items) do
+		local itemId, most = entry[1], entry[2];
+		if (not otherQuestUses(player, questId, itemId)) then
+			player:TakeBackItem(itemId, most);
+		end
+	end
+end
+
+function otherQuestUses(player, questId, itemId)
+	for otherId, items in pairs(QUEST_STORY_ITEMS) do
+		if (otherId ~= questId and player:HasQuest(otherId)) then
+			for _, entry in ipairs(items) do
+				if (entry[1] == itemId) then
+					return true;
+				end
+			end
+		end
+	end
+	return false;
+end

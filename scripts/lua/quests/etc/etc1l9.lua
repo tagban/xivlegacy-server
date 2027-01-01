@@ -48,7 +48,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function shellIndex(classId)

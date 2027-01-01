@@ -123,7 +123,8 @@ jobs:
       # that leaves a quest stuck or pays a reward twice (#969).
       # --abandon-gate drops every quest at each state short of completion
       # and fails when the player keeps EXP, gil, seals or a sellable or
-      # tradeable item a retake pays again; story items are reported only.
+      # tradeable item a retake pays again, or a story item the drop doesn't
+      # take back (#980; KEPT_ON_DROP in content-test lists any kept on purpose).
       - run: cargo run --locked -p content-test -- --disconnect-gate --abandon-gate
 
   # smoke boots each service in `--smoke` mode against a throwaway MariaDB DB and

@@ -2140,6 +2140,21 @@ impl PacketProcessor {
                 )
                 .await;
             }
+            LC::TakeBackItem {
+                actor_id,
+                catalog_id,
+                quantity,
+            } => {
+                crate::runtime::quest_apply::apply_take_back_item(
+                    actor_id,
+                    catalog_id,
+                    quantity,
+                    &self.registry,
+                    Some(&self.world),
+                    &self.db,
+                )
+                .await;
+            }
             LC::RemoveItemAtSlot {
                 actor_id,
                 item_package,

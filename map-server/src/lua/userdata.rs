@@ -2612,6 +2612,22 @@ impl UserData for LuaPlayer {
         methods.add_method("HasQuest", |_, this, v: Value| {
             Ok(quest_arg_to_id(&v).is_some_and(|id| this.snapshot.active_quests.contains(&id)))
         });
+        // `player:TakeBackItem(catalogId, quantity)`: up to that many of a
+        // quest's story item, from whichever bag holds it (#980).
+        methods.add_method(
+            "TakeBackItem",
+            |_, this, (catalog_id, quantity): (u32, i32)| {
+                push(
+                    &this.queue,
+                    LuaCommand::TakeBackItem {
+                        actor_id: this.snapshot.actor_id,
+                        catalog_id,
+                        quantity,
+                    },
+                );
+                Ok(())
+            },
+        );
         methods.add_method("IsQuestCompleted", |_, this, v: Value| {
             Ok(quest_arg_to_id(&v).is_some_and(|id| this.snapshot.completed_quests.contains(&id)))
         });

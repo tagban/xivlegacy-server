@@ -618,6 +618,14 @@ pub enum LuaCommand {
         /// How many to remove (defaults to 1 in the binding).
         quantity: i32,
     },
+    /// `player:TakeBackItem(catalogId, quantity)`: take up to `quantity`
+    /// of a quest's story item from whichever bag holds it, the key-item
+    /// bag first, then the normal bag (#980). Fewer held = fewer taken.
+    TakeBackItem {
+        actor_id: u32,
+        catalog_id: u32,
+        quantity: i32,
+    },
     /// `package:RemoveItemAtSlot(slot[, quantity])`: take from the stack at
     /// one slot (the shop sell window, discard). `None` = the whole stack.
     /// Applied only when the slot holds at least that many (#907).
