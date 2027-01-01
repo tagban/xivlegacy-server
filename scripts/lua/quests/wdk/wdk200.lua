@@ -51,8 +51,11 @@ ENPC_STURDY_BRANCH	= 1091101; -- ??? at Quarrymill
 ENPC_SUPPLE_BRANCH	= 1091102;
 ENPC_BLOOMING_BRANCH = 1091103;
 
--- Key items
-ITEM_ATRIUM_ARROW		= 11000067;
+-- Key items: the children's arrows for the Gods' Quiver, then Wybir's
+-- cracked bow until the new one is made (the client's quest items, #1004).
+ITEM_VIBRANT_ARROWS		= 11000026;
+ITEM_SPLINTERED_BOW		= 11000061;
+ITEM_ATRIUM_ARROW		= 11000067;	-- given before #1004; old saves at SEQ_010 may hold it
 -- The branches go in the normal bag: they are the quest recipes' material.
 ITEM_BLOOMING_BRANCH	= 11000062;
 ITEM_SUPPLE_BRANCH		= 11000063;
@@ -191,7 +194,12 @@ function onTalk(player, quest, npc, eventName)
 		-- wdk20020: the arrows delivered, and the cracked bow. It ends on an
 		-- after-warp fade.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
-		keyItems:RemoveItem(ITEM_ATRIUM_ARROW, 1);
+		if (keyItems:HasItem(ITEM_VIBRANT_ARROWS)) then
+			keyItems:RemoveItem(ITEM_VIBRANT_ARROWS, 1);
+		else
+			keyItems:RemoveItem(ITEM_ATRIUM_ARROW, 1);
+		end
+		keyItems:AddItem(ITEM_SPLINTERED_BOW, 1, 1);
 		quest:StartSequence(SEQ_020);
 		player:EndEvent();
 		warpTo(player, WYBIR_SPOT);
@@ -233,6 +241,10 @@ function onTalk(player, quest, npc, eventName)
 			-- The supple bow: just right. It ends on an after-warp fade.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent025");
 			bag:RemoveItem(branch.bow, 1);
+			-- the new bow replaces the cracked one (saves from before #1004 hold none)
+			if (keyItems:HasItem(ITEM_SPLINTERED_BOW)) then
+				keyItems:RemoveItem(ITEM_SPLINTERED_BOW, 1);
+			end
 			quest:StartSequence(SEQ_025);
 			player:EndEvent();
 			warpTo(player, WYBIR_SPOT);
@@ -261,7 +273,7 @@ function onPush(player, quest, npc, eventName)
 		-- wdk20010: the children, and their arrows for the Gods' Quiver. It
 		-- ends on an after-warp fade.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_ATRIUM_ARROW, 1, 1);
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_VIBRANT_ARROWS, 1, 1);
 		quest:StartSequence(SEQ_010);
 		player:EndEvent();
 		warpTo(player, ORCHARD_SPOT);
