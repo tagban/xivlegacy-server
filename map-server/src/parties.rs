@@ -193,6 +193,12 @@ pub(crate) fn join_for_test(inviter: u32, invitee: u32) -> Option<Vec<u32>> {
     join(inviter, invitee)
 }
 
+/// Take `actor` out of their party, as leaving does, without the packets.
+#[cfg(test)]
+pub(crate) fn leave_for_test(actor: u32) -> Vec<u32> {
+    remove(actor)
+}
+
 fn join(inviter: u32, invitee: u32) -> Option<Vec<u32>> {
     let mut t = table();
     if t.of.contains_key(&invitee) {

@@ -261,6 +261,32 @@ pub async fn dispatch_status_event(
 // Battle events
 // ---------------------------------------------------------------------------
 
+/// 0x0195 SetEnmityIndicator to everyone near `owner_actor_id`, unless the
+/// owner is a player.
+///
+/// The 1.23b client's handler (`HateStatusReceiver`, 0x0089D030) casts the
+/// packet's actor to `NpcBase` and writes the target into the result without
+/// a null check. A player actor isn't an `NpcBase`, so the packet crashes
+/// every client that can see that player: sheathing mid-fight took down the
+/// party member's client (launcher #117).
+async fn broadcast_enmity_gem(
+    world: &WorldManager,
+    registry: &ActorRegistry,
+    zone: &Arc<RwLock<Zone>>,
+    owner_actor_id: u32,
+    target_actor_id: u32,
+    hate_amount: u16,
+) {
+    use crate::runtime::actor_registry::ActorKindTag;
+    match registry.get(owner_actor_id).await {
+        Some(owner) if owner.kind != ActorKindTag::Player => {}
+        _ => return,
+    }
+    let gem =
+        tx::actor_battle::build_set_enmity_indicator(owner_actor_id, target_actor_id, hate_amount);
+    broadcast_around_actor(world, registry, zone, owner_actor_id, gem.to_bytes()).await;
+}
+
 pub async fn dispatch_battle_event(
     event: &BattleEvent,
     registry: &ActorRegistry,
@@ -283,12 +309,15 @@ pub async fn dispatch_battle_event(
             // C# fork comes through entirely via 0x00DB SetActorTarget
             // (which drives only the in-world reticle, not the hate
             // gem on the nameplate).
-            let sub = tx::actor_battle::build_set_enmity_indicator(
+            broadcast_enmity_gem(
+                world,
+                registry,
+                zone,
                 *owner_actor_id,
                 *target_actor_id,
                 100,
-            );
-            broadcast_around_actor(world, registry, zone, *owner_actor_id, sub.to_bytes()).await;
+            )
+            .await;
             // Seed the hate container so `most_hated()` resolves to the target
             // we just engaged. Without this, the very next combat tick sees
             // `most_hated == None` and `should_deaggro` immediately disengages
@@ -343,12 +372,15 @@ pub async fn dispatch_battle_event(
         BattleEvent::Disengage { owner_actor_id } => {
             tracing::debug!(owner = owner_actor_id, kind = ?event_tag(event), "battle event");
             // Clear the hate gem — (no target, hate=0).
-            let sub = tx::actor_battle::build_set_enmity_indicator(
+            broadcast_enmity_gem(
+                world,
+                registry,
+                zone,
                 *owner_actor_id,
                 tx::actor_battle::NO_ENMITY_TARGET,
                 0,
-            );
-            broadcast_around_actor(world, registry, zone, *owner_actor_id, sub.to_bytes()).await;
+            )
+            .await;
             // State trio back to passive. The helper's corpse guard
             // keeps a dead actor dead (the death path owns the DEAD
             // trio; overwriting it would stand the corpse back up).
@@ -411,8 +443,7 @@ pub async fn dispatch_battle_event(
             } else {
                 0
             };
-            let sub = tx::actor_battle::build_set_enmity_indicator(*owner_actor_id, target, hate);
-            broadcast_around_actor(world, registry, zone, *owner_actor_id, sub.to_bytes()).await;
+            broadcast_enmity_gem(world, registry, zone, *owner_actor_id, target, hate).await;
         }
         BattleEvent::DoBattleAction {
             owner_actor_id,
@@ -2387,7 +2418,9 @@ const COVER_RANGE_YALMS: f32 = 8.0;
 
 /// The paladin covering `defender` (pmeteor `covered.lua` onPreAction,
 /// which only reassigned a local there): the Covered effect's source,
-/// alive, in the same zone and within [`COVER_RANGE_YALMS`].
+/// still in `defender`'s party ("against target party member", client
+/// text; Cover's main target is party only), alive, in the same zone and
+/// within [`COVER_RANGE_YALMS`].
 async fn covering_actor(
     registry: &ActorRegistry,
     defender: &crate::runtime::actor_registry::ActorHandle,
@@ -2401,7 +2434,10 @@ async fn covering_actor(
             common::Vector3::new(d.base.position_x, d.base.position_y, d.base.position_z),
         )
     };
-    if source == 0 || source == defender.actor_id {
+    if source == 0
+        || source == defender.actor_id
+        || !crate::parties::members_of(defender.actor_id).contains(&source)
+    {
         return None;
     }
     let h = registry.get(source).await?;

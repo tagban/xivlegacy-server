@@ -82,7 +82,8 @@ pub const HATE_AMOUNT_LOCKED: u16 = 0xFFFF;
 
 /// 0x0195 SetEnmityIndicator. `bnpc_actor_id` MUST be the bnpc emitting
 /// hate — the client routes the gem update to that actor's nameplate
-/// via the SubPacket source_id.
+/// via the SubPacket source_id. Never a player's id: the client writes the
+/// target through a failed cast to `NpcBase` and crashes (launcher #117).
 pub fn build_set_enmity_indicator(
     bnpc_actor_id: u32,
     target_actor_id: u32,
