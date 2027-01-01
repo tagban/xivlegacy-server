@@ -123,6 +123,7 @@ pub enum Arg {
     Npc(u32),
     Int(i64),
     Str(String),
+    Bool(bool),
 }
 
 /// One state-changing thing a spec did to a walkthrough. Every spec method
@@ -284,6 +285,7 @@ impl Walkthrough {
                         Arg::Npc(class_id) => self.make_npc(*class_id),
                         Arg::Int(v) => QuestHookArg::Int(*v),
                         Arg::Str(v) => QuestHookArg::Str(v.clone()),
+                        Arg::Bool(v) => QuestHookArg::Bool(*v),
                     })
                     .collect();
                 self.fire(hook, args)?;
@@ -1151,6 +1153,18 @@ impl UserData for Walkthrough {
                 .act(Action::Fire {
                     hook: "onStart".to_string(),
                     args: Vec::new(),
+                    drive_time: false,
+                })
+                .map_err(lua_err)?;
+            Ok(this)
+        });
+        // `w:finish(completed)`: the quest's onFinish, as the server runs it
+        // when the quest completes (true) or ends without completing (false).
+        methods.add_function("finish", |_, (this, completed): (AnyUserData, bool)| {
+            this.borrow_mut::<Walkthrough>()?
+                .act(Action::Fire {
+                    hook: "onFinish".to_string(),
+                    args: vec![Arg::Bool(completed)],
                     drive_time: false,
                 })
                 .map_err(lua_err)?;

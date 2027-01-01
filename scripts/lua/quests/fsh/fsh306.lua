@@ -18,7 +18,7 @@ Some pullers got an extension, so you go to ask for one too: at the
 netmaster's door Sisipu and Maisie were turned away (fsh30630), and the
 Echo shows why he makes new pullers dance in their underclothes (fsh30640,
 fsh30650, fsh30660). N'nmulika pays 36,000 gil and 3,600 experience
-(processEvent070).
+(processEvent070); the 1,000 gil for the nautilus is paid together with it.
 
 Wawalago has no class path in 1.23b: his meeting plays when you next speak
 with N'nmulika. Sisipu stands at her public spawn in the guild (31044, see
@@ -177,12 +177,12 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_015 and npcClassId == ENPC_NNMULIKA) then
 		if (player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_NAUTILUS, 1)) then
 			-- Bought for the sale, then fsh30620: the sale closes. It ends
-			-- on an after-warp fade. The nautilus and the gil change hands
-			-- together with the next step, after both scenes.
+			-- on an after-warp fade. The nautilus changes hands together
+			-- with the next step, after both scenes; the sale's gil is paid
+			-- together with the completion.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent015_3", CATCH_NAUTILUS, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_NAUTILUS, 1);
-			player:AddGil(SALE_GIL);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, GUILD_SPOT);
@@ -217,6 +217,7 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent070");
 		-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 		player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
+		player:AddGil(SALE_GIL);
 		player:AddGil(REWARD_GIL);
 		player:CompleteQuest(quest);
 	elseif (TALKS[seq] ~= nil and TALKS[seq][npcClassId] ~= nil) then

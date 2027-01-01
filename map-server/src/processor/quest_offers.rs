@@ -52,6 +52,72 @@ fn is_offerable(script_name: &str, has_prerequisite: bool) -> bool {
     !script_name.starts_with("man") || has_prerequisite
 }
 
+/// Client system text: story quests can't be abandoned.
+const TEXT_STORY_NOT_ABANDONED: u16 = 25233;
+/// Client system text: this quest (the param) can't be abandoned now.
+const TEXT_CANNOT_ABANDON: u16 = 25229;
+
+/// The client text to refuse dropping `quest_id` with, or `None` when it
+/// may be dropped. Only a quest its giver would offer again may be
+/// dropped (the offers' own rule): dropping an opening quest left the
+/// main story unreachable. A quest not in the catalog isn't refused.
+pub(crate) fn drop_refusal(engine: &crate::lua::LuaEngine, quest_id: u32) -> Option<u16> {
+    let meta = engine
+        .catalogs()
+        .quests
+        .read()
+        .ok()?
+        .get(&quest_id)
+        .cloned()?;
+    refusal_text(&meta.class_name, quest_id, meta.prerequisite)
+}
+
+/// `drop_refusal` for a quest's script name and prerequisite column.
+fn refusal_text(class_name: &str, quest_id: u32, prerequisite: u32) -> Option<u16> {
+    let name = class_name.to_lowercase();
+    if is_offerable(&name, !prerequisites(quest_id, prerequisite).is_empty()) {
+        return None;
+    }
+    Some(if name.starts_with("man") {
+        TEXT_STORY_NOT_ABANDONED
+    } else {
+        TEXT_CANNOT_ABANDON
+    })
+}
+
+/// Refuse dropping `quest_id` when `drop_refusal` says so, telling the
+/// player why. True when refused: the caller then changes nothing (no
+/// `onFinish`, the quest stays in the journal).
+pub(crate) async fn refuse_drop(
+    handle: &ActorHandle,
+    quest_id: u32,
+    engine: &crate::lua::LuaEngine,
+    world: &crate::world_manager::WorldManager,
+) -> bool {
+    let Some(text_id) = drop_refusal(engine, quest_id) else {
+        return false;
+    };
+    tracing::info!(
+        player = handle.actor_id,
+        quest = quest_id,
+        text_id,
+        "AbandonQuest refused: the quest would not be offered again",
+    );
+    if let Some(client) = world.client(handle.session_id).await {
+        let mut pkt = crate::packets::send::misc::build_text_sheet_no_source_auto(
+            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+            crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
+            text_id,
+            crate::packets::send::misc::MESSAGE_TYPE_SYSTEM,
+            &[common::luaparam::LuaParam::UInt32(quest_id)],
+            false,
+        );
+        pkt.set_target_id(handle.session_id);
+        client.send_bytes(pkt.to_bytes()).await;
+    }
+    true
+}
+
 /// Quests that follow any one of several others, which the single
 /// `prerequisite` column can't say: Fade to White follows whichever
 /// nation's level 13 quest the player finished, and The Usual Suspect
@@ -710,6 +776,22 @@ mod tests {
         assert!(!is_offerable("trl0l1", false));
         assert!(is_offerable("etc1l1", false));
         assert!(is_offerable("wld0l1", false));
+    }
+
+    #[test]
+    fn only_quests_offered_again_can_be_dropped() {
+        // The opening story quests are never offered: refused, with the
+        // client's main-scenario text.
+        assert_eq!(refusal_text("Man0l1", 110002, 0), Some(25233));
+        assert_eq!(refusal_text("Man0u0", 110009, 0), Some(25233));
+        // Default-talk carriers and tutorials: the plain refusal.
+        assert_eq!(refusal_text("DftSea", 110000, 0), Some(25229));
+        assert_eq!(refusal_text("Trl0g1", 110000, 0), Some(25229));
+        // The story from level 8 on, and other quests, are offered again.
+        assert_eq!(refusal_text("Man1l0", 110003, 110002), None);
+        assert_eq!(refusal_text("Fsh306", 110502, 0), None);
+        // A story quest whose prerequisite is "any one of" (Fade to White).
+        assert_eq!(refusal_text("Man200", 110013, 0), None);
     }
 
     #[test]

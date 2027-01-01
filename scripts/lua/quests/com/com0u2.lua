@@ -41,13 +41,15 @@ function onStateChange(player, quest, sequence)
 	end
 end
 
--- The closing scene, the EXP and the completion: after the enlistment,
--- or from SEQ_000 when a disconnect cut the talk short (#969).
+-- The closing scene, the EXP, the seals and the completion: after the
+-- enlistment, or from SEQ_000 when a disconnect cut the talk short (#969).
 local function finish(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEventAUBREYFinal");
 	player:EndEvent();
 	-- The offer window promises this EXP (#736).
 	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
+	-- The recruit's seals are paid together with the completion.
+	player:AddSeals(COMPANY, RECRUIT_SEALS);
 	player:CompleteQuest(quest);
 end
 
@@ -57,7 +59,6 @@ function onTalk(player, quest, npc)
 		if (joined == 1) then
 			player:AcceptQuest(quest, true);
 			player:JoinGC(COMPANY);
-			player:AddSeals(COMPANY, RECRUIT_SEALS);
 			finish(player, quest);
 			return;
 		end

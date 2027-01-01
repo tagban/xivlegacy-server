@@ -67,7 +67,7 @@ pub(crate) mod gm_spawn;
 pub(crate) mod gm_toolkit;
 pub(crate) mod items;
 mod monster_points;
-mod quest_offers;
+pub(crate) mod quest_offers;
 
 /// `OP_RX_PARTY_CHAT`'s first u32 for linkshell chat (`/l`).
 const GROUP_CHAT_LINKSHELL: u32 = 109;
@@ -1837,8 +1837,10 @@ impl PacketProcessor {
             LC::AbandonQuest {
                 player_id,
                 quest_id,
+                from_journal,
             } => {
-                self.apply_abandon_quest(player_id, quest_id).await;
+                self.apply_abandon_quest(player_id, quest_id, from_journal)
+                    .await;
                 self.refresh_quest_offers_for(player_id).await;
             }
             LC::DoEmote {
@@ -7718,10 +7720,16 @@ impl PacketProcessor {
     /// `player:AbandonQuest(id)` / `player:RemoveQuest(id)` — drop the
     /// active slot and fire `onFinish(player, quest, false)` so scripts
     /// can distinguish completion from abandonment via the boolean arg.
-    async fn apply_abandon_quest(&self, player_id: u32, quest_id: u32) {
+    async fn apply_abandon_quest(&self, player_id: u32, quest_id: u32, from_journal: bool) {
         let Some(handle) = self.registry.get(player_id).await else {
             return;
         };
+        if from_journal
+            && let Some(engine) = self.lua.as_ref()
+            && quest_offers::refuse_drop(&handle, quest_id, engine, &self.world).await
+        {
+            return;
+        }
         // Fire onFinish first (same reasoning as CompleteQuest).
         self.fire_quest_hook(
             &handle,
