@@ -38,8 +38,12 @@ Marcelloix dozing where wdk30660 opens. After wdk30640 you speak with each
 child (one line each, processEvent040_2-7) and the sixth line leads into
 wdk30650; then the children talk about their drawings (050_3-7),
 Marcelloix dozes (050_2), Ryd asks for your drawing (processEvent055), and
-you rouse Marcelloix for wdk30660. Which child says which line is a guess
-(cast order); the client's scripts don't say.
+you rouse Marcelloix for wdk30660. The client's scripts don't say which
+child says which line; the cuts' cast order is used (Sansa, Powle,
+Nicoliaux, Aunillie, Elyn, Ryd), and the English lines fit it: in each
+fetish set the third line is a boy's (Powle), the fourth is where
+Nicoliaux takes your fetish (S002_4), and the last stutters, as Ryd does
+in Wdk300 and in processEvent055.
 
 Journal: rows 127-136 of the quest journal sheet. Map markers: see MARKERS.
 
@@ -79,7 +83,7 @@ MIRROR_ZONE			= 150;
 
 -- The children at the Mirror, in the cuts' cast order, with their line
 -- after wdk30640 (SEQ_045) and about their drawings (SEQ_050). Ryd's
--- drawing talk is processEvent055 itself. Who says which is a guess.
+-- drawing talk is processEvent055 itself. Speakers by cast order (header).
 CHILDREN = {
 	{ id = ENPC_SANSA,		flag = 0, arrived = "processEvent040_2", drawing = "processEvent050_3" },
 	{ id = ENPC_POWLE,		flag = 1, arrived = "processEvent040_3", drawing = "processEvent050_4" },
@@ -244,7 +248,7 @@ function onTalk(player, quest, npc, eventName)
 		if (bag:HasItem(ITEM_FAIRWEATHER_FETISH)) then
 			-- He takes yours; wdk30620: Marcelloix is back with leave. It ends
 			-- on an after-warp fade.
-			callClientFunction(player, "delegateEvent", player, quest, "processEventS002_2");
+			callClientFunction(player, "delegateEvent", player, quest, "processEventS002_4");
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			bag:RemoveItem(ITEM_FAIRWEATHER_FETISH, 1);
 			quest:StartSequence(SEQ_020);
@@ -278,7 +282,12 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, child.arrived);
 		data:SetFlag(child.flag);
 		if (allChildrenHeard(data)) then
-			afterWarpScene(player, quest, "processEvent050", SEQ_050, DOZE_SPOT);
+			-- The step lands before the scene, so a disconnect during it
+			-- loses only the scene (#969): Ryd has the icon at SEQ_050.
+			quest:StartSequence(SEQ_050);
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent050");
+			player:EndEvent();
+			warpTo(player, DOZE_SPOT);
 			return;
 		end
 	elseif (seq == SEQ_050 and npcClassId == ENPC_RYD) then

@@ -298,7 +298,7 @@ describe("Spanning the Spectrum (Wdk306)", function()
         local w = walkthrough.start("Wdk306", 10)
 
         w:give(FETISH, 1)
-        w:talk(NICOLIAUX):expectDelegate("processEventS002_2"):ack()
+        w:talk(NICOLIAUX):expectDelegate("processEventS002_4"):ack()
             :expectDelegate("processEvent020"):ack()
             :expectRemoveItem(FETISH, 1)
             :expectStartSequence(20)
@@ -340,6 +340,19 @@ describe("Spanning the Spectrum (Wdk306)", function()
         w:talk(RYD):expectDelegate("processEvent040_7"):ack()
             :expectDelegate("processEvent050"):ack()
             :expectStartSequence(50)
+    end)
+
+    -- A disconnect during wdk30650 keeps the step: the quest is at 050
+    -- while the scene's client call is still open, with Ryd's icon.
+    it("SEQ_045: the last child's line takes the step before the rain", function()
+        local w = walkthrough.start("Wdk306", 45)
+        for flag = 0, 4 do
+            w:setFlag(flag)
+        end
+        w:talk(RYD):expectDelegate("processEvent040_7"):ack()
+            :expectDelegate("processEvent050")
+            :expectSequence(50)
+        w:stateChange(50):expectEnpc(RYD, QFLAG_TALK)
     end)
 
     it("SEQ_050: drawings, Marcelloix dozing, and Ryd's request", function()
