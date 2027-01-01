@@ -17274,6 +17274,114 @@ async fn sheathe_mid_combat_flushes_battle_states_and_stops_auto_attack() {
     }
 }
 
+/// Launcher #117: the client crashes on a 0x0195 enmity gem whose actor is a
+/// player (it casts the actor to `NpcBase` unchecked). A player standing next
+/// to someone who sheathes mid-fight must get the pose change and no gem for
+/// them; a monster's own gem still goes out.
+#[tokio::test]
+async fn sheathing_mid_fight_sends_no_enmity_gem_for_the_player() {
+    use crate::battle::outbox::BattleEvent;
+    use crate::packets::opcodes::{OP_SET_ACTOR_STATE, OP_SET_ENMITY_INDICATOR};
+    use crate::runtime::dispatcher::dispatch_battle_event;
+
+    let scene = sheathe_scene().await;
+    let zone = scene.world.zone(100).await.expect("zone");
+
+    // A second player 5 yalms away, watching.
+    let mut watcher = Character::new(3);
+    watcher.base.position_x = 5.0;
+    scene
+        .registry
+        .insert(ActorHandle::new(3, ActorKindTag::Player, 100, 43, watcher))
+        .await;
+    let (tx, mut watcher_rx) = mpsc::channel::<Vec<u8>>(512);
+    scene
+        .world
+        .register_client(43, ClientHandle::new(43, tx))
+        .await;
+    let mut ob = AreaOutbox::new();
+    zone.write().await.core.add_actor(
+        StoredActor {
+            actor_id: 3,
+            kind: ActorKind::Player,
+            position: Vector3::new(5.0, 0.0, 0.0),
+            grid: (0, 0),
+            is_alive: true,
+        },
+        &mut ob,
+    );
+    let count = |subs: &[common::subpacket::SubPacket], opcode: u16, source: u32| {
+        subs.iter()
+            .filter(|s| s.game_message.opcode == opcode && s.header.source_id == source)
+            .count()
+    };
+
+    // The player fights the wolf, then sheathes.
+    {
+        let handle = scene.registry.get(1).await.expect("player handle");
+        let mut c = handle.character.write().await;
+        c.base.current_main_state = crate::actor::MAIN_STATE_ACTIVE;
+    }
+    scene.processor.apply_player_set_target(42, 2, true).await;
+    let engaged = parse_all_subpackets(&mut watcher_rx);
+    assert_eq!(count(&engaged, OP_SET_ENMITY_INDICATOR, 1), 0);
+    let kept = scene
+        .processor
+        .flush_battle_states_on_sheathe(vec![crate::lua::LuaCommandKind::ChangeState {
+            actor_id: 1,
+            main_state: crate::actor::MAIN_STATE_PASSIVE,
+        }])
+        .await;
+    assert!(
+        kept.is_empty(),
+        "the sheathe went through the Disengage arm"
+    );
+    let sheathed = parse_all_subpackets(&mut watcher_rx);
+    assert_eq!(
+        count(&sheathed, OP_SET_ACTOR_STATE, 1),
+        1,
+        "the watcher sees the weapon put away"
+    );
+    assert_eq!(
+        count(&sheathed, OP_SET_ENMITY_INDICATOR, 1),
+        0,
+        "a gem for a player crashes the watcher's client"
+    );
+
+    // All three battle events, for the player and then for the wolf.
+    for (owner, target, gems) in [(1u32, 2u32, 0usize), (2, 1, 3)] {
+        for event in [
+            BattleEvent::Engage {
+                owner_actor_id: owner,
+                target_actor_id: target,
+            },
+            BattleEvent::TargetChange {
+                owner_actor_id: owner,
+                new_target_actor_id: Some(target),
+            },
+            BattleEvent::Disengage {
+                owner_actor_id: owner,
+            },
+        ] {
+            dispatch_battle_event(
+                &event,
+                &scene.registry,
+                &scene.world,
+                &zone,
+                None,
+                Some(&scene.db),
+            )
+            .await;
+        }
+        let subs = parse_all_subpackets(&mut watcher_rx);
+        assert_eq!(
+            count(&subs, OP_SET_ENMITY_INDICATOR, owner),
+            gems,
+            "gems for actor {owner}"
+        );
+    }
+}
+
 /// A spell cast on yourself mid-fight (Cure, Cura, Stoneskin) must survive
 /// the 0x00CD packets the client sends while it is placed: first
 /// `selected = 0xC0000000` (no such actor), then the monster being fought
