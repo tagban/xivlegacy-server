@@ -213,6 +213,14 @@ function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:getSequence()];
 end
 
+-- Quest Items (#995): at step 7 the client lists the gramophone case for
+-- slot 1 = 1, and another case (11000008) for anything else. Step 7 is
+-- sent only while the case is in the bag, so slot 1 follows the bag.
+-- Slot 2 (the trembler) lists nothing in the client; left 0.
+function getJournalInformation(player, quest)
+	return hasItem(player, ITEM_GRAMOPHONE_CASE) and 1 or 0, 0, 0, 0, 0;
+end
+
 -- The journal's step (#995): with the case made and in the bag, the
 -- client's step 7 (take it to Mimidoa); otherwise the map's.
 function getJournalStep(player, quest)

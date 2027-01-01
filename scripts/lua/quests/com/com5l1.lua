@@ -171,8 +171,12 @@ function onPush(player, quest, npc)
 	player:EndEvent();
 end
 
+-- Quest Items (#995): slot 1 the medallion (11000269), slot 5 the dowsing
+-- rod (11000270), each while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(MEDALLION), 0, 0, 0, held(DOWSING_ROD);
 end
 
 function getJournalMapMarkerList(player, quest)

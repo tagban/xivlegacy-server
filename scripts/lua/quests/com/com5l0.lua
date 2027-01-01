@@ -205,8 +205,20 @@ function onPush(player, quest, npc)
 	player:EndEvent();
 end
 
+-- Quest Items (#995): slot 5 picks one item: 1 the petition, 2 the sealed
+-- urn, 3 the accumulator. The quest trades one for the next, so the latest
+-- one held wins.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local held = 0;
+	if (keyItems:HasItem(BLACKENED_ACCUMULATOR)) then
+		held = 3;
+	elseif (keyItems:HasItem(SEALED_URN)) then
+		held = 2;
+	elseif (keyItems:HasItem(PETITION)) then
+		held = 1;
+	end
+	return 0, 0, 0, 0, held;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -83,8 +83,10 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_000 and classId == FULKE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEventStartAfter");
 	elseif (sequence == SEQ_010 and classId == FULKE) then
-		-- the letter was Ala Mhigan; take it to Radulf
+		-- the letter was Ala Mhigan; take it to Radulf. The scene opens on
+		-- the letter in the player's hand: it becomes theirs to deliver here.
 		callClientFunction(player, "delegateEvent", player, quest, "processEventFulke");
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(IMPERIAL_LETTER, 1, 1);
 		quest:StartSequence(SEQ_015);
 	elseif (sequence == SEQ_015 and classId == FULKE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEventFulkeFree");
@@ -137,8 +139,13 @@ function startCom0g4Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation, 0x16);
 end
 
+-- Quest Items (#995): slot 1 the letter while it is to be delivered (step
+-- 015; saves from before it was given still see it listed there), slot 2
+-- the designs while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local delivering = quest:GetSequence() == SEQ_015 and 1 or 0;
+	local designs = player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(MAGITEK_DESIGNS) and 1 or 0;
+	return delivering, designs, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

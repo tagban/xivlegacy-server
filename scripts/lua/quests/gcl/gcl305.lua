@@ -95,8 +95,10 @@ function onKillBNpc(player, quest, bnpc)
 	end
 end
 
+-- Quest Items (#995): slot 1 lists the nightshades from 1 up; it is the
+-- nightshades slain, so nothing shows before the first.
 function getJournalInformation(player, quest)
-	return NIGHTSHADES_NEEDED;
+	return quest:GetData():GetCounter(COUNTER_NIGHTSHADES), 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

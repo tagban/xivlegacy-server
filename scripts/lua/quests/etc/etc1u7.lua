@@ -125,8 +125,11 @@ function loseEtc1u7Fight(player, timedOut)
 	questBattle.leave(player, FIGHT);
 end
 
+-- Quest Items (#995): slot 1 the clasp while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(ITEM_CLASP), 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

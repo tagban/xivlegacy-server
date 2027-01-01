@@ -171,8 +171,11 @@ function startCom0u4Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation, 0x16);
 end
 
+-- Quest Items (#995): slots 1-3 the three arms contracts, each while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(WOOLVALE_CONTRACT), held(STRAIGHT_EDGE_CONTRACT), held(GIGAS_FORGE_CONTRACT), 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -95,8 +95,10 @@ function onKillBNpc(player, quest, bnpc)
 	end
 end
 
+-- Quest Items (#995): slot 1 lists the slugs from 1 up; it is the slugs
+-- slain, so nothing shows before the first.
 function getJournalInformation(player, quest)
-	return SLUGS_NEEDED;
+	return quest:GetData():GetCounter(COUNTER_SLUGS), 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

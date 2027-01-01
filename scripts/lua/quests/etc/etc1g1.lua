@@ -147,8 +147,11 @@ function onTalk(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- Quest Items (#995): slot 1 the gallipot while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(ITEM_GALLIPOT), 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
