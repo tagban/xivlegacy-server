@@ -826,6 +826,30 @@ impl Walkthrough {
         }
     }
 
+    /// The quest's own journal step at the tracked state (#995): what its
+    /// `getJournalStep` returns, or `None` without one (or a `nil`: the
+    /// server then sends the mapped step).
+    pub(crate) fn journal_step(&self) -> Result<Option<u32>, String> {
+        let params = self
+            .engine
+            .call_quest_getter(
+                &self.script_path,
+                "getJournalStep",
+                self.snapshot(),
+                self.handle(),
+            )
+            .map_err(|e| format!("getJournalStep errored: {e}"))?;
+        match params.first() {
+            None | Some(LuaParam::Nil) => Ok(None),
+            Some(LuaParam::Int32(n)) if *n >= 0 => Ok(Some(*n as u32)),
+            Some(LuaParam::UInt32(n)) => Ok(Some(*n)),
+            Some(other) => Err(format!(
+                "getJournalStep returned {other:?} at sequence {}: a step number or nil",
+                self.sequence
+            )),
+        }
+    }
+
     /// Run the quest's `getJournalMapMarkerList` getter against the tracked
     /// state (same direct-call path the live journal pane uses) and compare
     /// the returned marker ids, in order, against the spec's expectation.

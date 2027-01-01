@@ -172,5 +172,14 @@ function getJournalInformation(player, quest)
 	return 0, 0, 0, 0, 0;
 end
 
+-- The journal's step (#995), the same in all three companies: 0 the hunt,
+-- 5 the report, 10 the salute.
+function getJournalStep(player, quest)
+	if (quest:GetSequence() == SEQ_005) then
+		return quest:GetData():GetFlag(FLAG_REPORTED) and 10 or 5;
+	end
+	return nil;
+end
+
 function getJournalMapMarkerList(player, quest)
 end

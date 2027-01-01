@@ -135,3 +135,13 @@ MARKERS = {
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:getSequence()];
 end
+
+-- The journal's step (#995): with a pixie remora in the bag, the client's
+-- step 7 (bring them to Maisie); otherwise the map's.
+function getJournalStep(player, quest)
+	if (quest:GetSequence() == SEQ_010
+		and player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_PIXIE_REMORA, 1)) then
+		return 7;
+	end
+	return nil;
+end

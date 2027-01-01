@@ -124,7 +124,7 @@ fn started_by_name(script_root: &Path, rel: &str, quest_id: u32) -> BTreeSet<u32
 }
 
 /// What exploring one script reached, or why it couldn't run.
-type Reached = std::sync::Mutex<Option<Result<BTreeSet<u32>, String>>>;
+type Reached = std::sync::Mutex<Option<Result<crate::disconnect::Reached, String>>>;
 
 /// Check every quest script (those whose path contains `filter`). Returns
 /// the problems, one line each.
@@ -165,11 +165,14 @@ pub fn check(script_root: &Path, filter: Option<&str>, workers: usize) -> Vec<St
     let mut scripted = BTreeSet::new();
     for ((rel, id, class, _), result) in jobs.iter().zip(results) {
         scripted.insert(*id);
+        let own_steps;
         let reached = match result.into_inner().unwrap() {
-            Some(Ok(mut r)) => {
-                r.extend(started_by_name(script_root, rel, *id));
-                r.remove(&crate::walkthrough::SEQ_ACCEPT);
-                r
+            Some(Ok(r)) => {
+                own_steps = r.own_steps;
+                let mut seqs = r.sequences;
+                seqs.extend(started_by_name(script_root, rel, *id));
+                seqs.remove(&crate::walkthrough::SEQ_ACCEPT);
+                seqs
             }
             Some(Err(e)) => {
                 problems.push(format!("{class} ({id}): explore failed: {e} [{rel}]"));
@@ -185,6 +188,14 @@ pub fn check(script_root: &Path, filter: Option<&str>, workers: usize) -> Vec<St
             // The client has no journal text for it: nothing to show wrong.
             Some([]) | None => {}
             Some(steps) => {
+                for &(seq, step) in &own_steps {
+                    if !steps.contains(&step) {
+                        problems.push(format!(
+                            "{class} ({id}): getJournalStep gives step {step} at sequence {seq}, \
+                             which the client doesn't have (its steps: {steps:?})"
+                        ));
+                    }
+                }
                 for &seq in &reached {
                     let step = client_step(*id, seq);
                     if !steps.contains(&step) {
