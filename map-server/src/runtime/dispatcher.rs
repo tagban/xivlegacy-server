@@ -6537,7 +6537,13 @@ pub(crate) async fn apply_die(
     // A rider falls off: the ride (and any rental) ends with the death, so
     // the player revives on foot at walking speed (#981).
     if was_riding {
-        crate::runtime::quest_apply::end_ride_quietly(owner_actor_id, registry, world).await;
+        crate::runtime::quest_apply::end_ride_quietly(
+            owner_actor_id,
+            registry,
+            world,
+            db.map(|d| d.as_ref()),
+        )
+        .await;
     }
     // Retail rides npcWork.hateType=4 with the death state (pcap kill
     // sequences pack it with the hp=0 stateAtQuicklyForAll) — the

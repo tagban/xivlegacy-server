@@ -372,6 +372,9 @@ pub struct ChocoboData {
     pub has_goobbue: bool,
     pub chocobo_appearance: u8,
     pub chocobo_name: String,
+    /// When a rented chocobo's time is up (unix seconds), 0 = no rental
+    /// (#987).
+    pub rental_expire_time: u32,
 }
 
 /// One row of `gamedata_quests` — the metadata catalog ported from

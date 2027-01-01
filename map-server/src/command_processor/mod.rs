@@ -1101,6 +1101,12 @@ impl CommandProcessor {
             c.base.current_main_state = crate::actor::MAIN_STATE_MOUNTED;
             c.chara.new_main_state = crate::actor::MAIN_STATE_MOUNTED;
         }
+        crate::runtime::quest_apply::save_rental_end(
+            &self.db,
+            chara_id,
+            now + (minutes as u32 * 60),
+        )
+        .await;
         format!(
             "rented chocobo for {name} ({minutes}m; expires at unix {})",
             now + (minutes as u32 * 60)
@@ -1125,6 +1131,7 @@ impl CommandProcessor {
             c.base.current_main_state = crate::actor::MAIN_STATE_PASSIVE;
             c.chara.new_main_state = crate::actor::MAIN_STATE_PASSIVE;
         }
+        crate::runtime::quest_apply::save_rental_end(&self.db, chara_id, 0).await;
         format!("dismounted {name}")
     }
 

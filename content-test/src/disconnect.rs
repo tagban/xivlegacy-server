@@ -453,11 +453,6 @@ fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
     })
 }
 
-/// The sequences the explorer reaches in a quest script (#995): the
-/// sequence after every step it can play (an accept runs `onStart`), from
-/// each of the script's sequences as `explore` starts. Steps it can't fire
-/// (kills, fight wins run by a director, NPC linkpearl calls) are not in the
-/// set; `journal::check` adds the sequences those start by name.
 /// What the explorer reached in one quest script (#995).
 #[derive(Default)]
 pub struct Reached {
@@ -468,6 +463,11 @@ pub struct Reached {
     pub own_steps: std::collections::BTreeSet<(u32, u32)>,
 }
 
+/// The sequences the explorer reaches in a quest script (#995): the
+/// sequence after every step it can play (an accept runs `onStart`), from
+/// each of the script's sequences as `explore` starts. Steps it can't fire
+/// (kills, fight wins run by a director, NPC linkpearl calls) are not in the
+/// set; `journal::check` adds the sequences those start by name.
 pub fn reached_sequences(
     script_root: &Path,
     rel: &str,
