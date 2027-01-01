@@ -138,14 +138,17 @@ function onTalk(player, quest, npc, eventName)
 		if (player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_SALVE, 1)) then
 			-- The salve, and Damielliot wakes (alc30610, alc30620,
 			-- after-warp fade).
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_SALVE, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_SALVE, 1);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, ULDAH_ZONE, SICKROOM_SPOT);
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent009_2");
+		-- Made and then lost (an older disconnect during the hand-in, #969):
+		-- the poultice again, to make another.
+		questRegiveMaterials(player, ITEM_SALVE, {{ITEM_POULTICE, 1}});
 	elseif (seq == SEQ_020 and npcClassId == ENPC_NOGELOIX) then
 		-- alc30630: the news, and payment.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030");

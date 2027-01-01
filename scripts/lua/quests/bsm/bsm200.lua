@@ -160,8 +160,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_010 and npcClassId == ENPC_MIMIDOA) then
 		if (hasItem(player, ITEM_GRAMOPHONE_CASE)) then
 			-- Not good enough: practice on a trembler; Iofa has the recipe.
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_GRAMOPHONE_CASE, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEventS010_1");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_GRAMOPHONE_CASE, 1);
 			quest:StartSequence(SEQ_015);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent007_2");
@@ -178,8 +178,8 @@ function onTalk(player, quest, npc, eventName)
 		if (hasItem(player, ITEM_TREMBLER)) then
 			-- bsm20020: the final judgement, and payment. It ends on an
 			-- after-warp fade.
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_TREMBLER, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_TREMBLER, 1);
 			-- No reward window (#664): the 1.23b client has no reward rows for this quest.
 			player:AddExp(REWARD_EXP, player.charaWork.parameterSave.state_mainSkill[0], 0);
 			player:AddGil(REWARD_GIL);

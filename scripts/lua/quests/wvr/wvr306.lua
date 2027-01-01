@@ -180,11 +180,15 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_010 and npcClassId == ENPC_DEAUSTIE) then
 		if (itemCount(player, ITEM_GLOVES) >= GLOVES_NEEDED) then
 			-- wvr30610: the gloves, the prince and his love.
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_GLOVES, GLOVES_NEEDED);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_GLOVES, GLOVES_NEEDED);
 			quest:StartSequence(SEQ_020);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_2");
+			-- The step needed all ten pairs, so fewer here were lost (an
+			-- older disconnect during the hand-in, #969): back to the mines,
+			-- where the silk and the recipe are.
+			quest:StartSequence(SEQ_009);
 		end
 	elseif (seq == SEQ_030 and npcClassId == ENPC_DEAUSTIE) then
 		-- wvr30630: the Sunsilk Troupe's secret, and payment.

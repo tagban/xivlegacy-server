@@ -195,8 +195,8 @@ function onTalk(player, quest, npc, eventName)
 		end
 	elseif (seq == SEQ_010 and npcClassId == ENPC_NOGELOIX) then
 		-- The grass handed over; S'lyhhia is waiting for you.
-		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_STARFALL_GRASS, 1);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_STARFALL_GRASS, 1);
 		quest:StartSequence(SEQ_015);
 	elseif (seq == SEQ_015 and npcClassId == ENPC_SLYHHIA) then
 		-- A story for the children (alc30020, the choice is in the

@@ -157,13 +157,16 @@ function onTalk(player, quest, npc, eventName)
 		local go = callClientFunction(player, "delegateEvent", player, quest, "processEvent015_6");
 		if (go == 1 and hasItem(player, ITEM_MEDICINE)) then
 			-- alc20020: Damielliot stirs, briefly (after-warp fade).
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_MEDICINE, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_MEDICINE, 1);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, ULDAH_ZONE, SLYHHIA_SPOT);
 			return;
 		end
+		-- Made and then lost (an older disconnect during the hand-in, #969):
+		-- the mole again, to make another.
+		questRegiveMaterials(player, ITEM_MEDICINE, {{ITEM_MOLE, 1}});
 	elseif (seq == SEQ_020 and npcClassId == ENPC_NOGELOIX) then
 		-- alc20030: the assessor turned away, and payment.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030");

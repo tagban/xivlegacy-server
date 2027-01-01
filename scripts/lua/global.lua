@@ -289,3 +289,28 @@ function questBagHasRoom(player, gives, takes, message)
 	player:SendGameMessage(GetWorldMaster(), message or QUEST_BAG_FULL_ITEM, MESSAGE_TYPE_SYSTEM);
 	return false;
 end
+
+-- A quest's story materials, given once by an earlier step, given again when
+-- the player holds neither them nor the item they are made into (#969: a
+-- disconnect during a hand-in's scene used to take the made item and keep
+-- the step). `materials` is a list of {catalogId, quantity}; only the ones
+-- not held are given. Returns true when it gave something.
+function questRegiveMaterials(player, product, materials)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	if (bag:HasItem(product, 1)) then
+		return false;
+	end
+	local missing = {};
+	for _, m in ipairs(materials) do
+		if (not bag:HasItem(m[1], 1)) then
+			missing[#missing + 1] = m;
+		end
+	end
+	if (#missing == 0 or not questBagHasRoom(player, missing)) then
+		return false;
+	end
+	for _, m in ipairs(missing) do
+		bag:AddItem(m[1], m[2], 1);
+	end
+	return true;
+end

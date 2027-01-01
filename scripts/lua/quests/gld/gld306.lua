@@ -173,11 +173,15 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_015 and npcClassId == ENPC_ELECOTTE) then
 		if (bag:HasItem(ITEM_HEARTSTRIKE_REPLICA, 1)) then
 			-- gld30615: the replica, and Colbernoux's return.
-			bag:RemoveItem(ITEM_HEARTSTRIKE_REPLICA, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
+			bag:RemoveItem(ITEM_HEARTSTRIKE_REPLICA, 1);
 			quest:StartSequence(SEQ_020);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010_2");
+			-- Made and then lost (an older disconnect during the hand-in,
+			-- #969): the materials again, to make another.
+			questRegiveMaterials(player, ITEM_HEARTSTRIKE_REPLICA,
+				{{ITEM_PURE_METAL_ORE, 1}, {ITEM_GLASS_SHARDS, 1}, {ITEM_SILVERWATER, 1}});
 		end
 	elseif (seq == SEQ_040 and npcClassId == ENPC_COLBERNOUX) then
 		-- Payment, and Colbernoux asks to be alone.

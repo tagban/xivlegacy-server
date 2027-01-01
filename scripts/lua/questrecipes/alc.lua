@@ -4,7 +4,7 @@
 -- Alc200: Faustigeant's medicine for Damielliot, from the reagent Nomomo
 -- sells at Camp Black Brush and eye drops, as the journal lists.
 QuestRecipes.add({
-	quest = 110420, sequences = { 10 },
+	quest = 110420, sequences = { 10, 15 },   -- 15: made again after a loss (#969)
 	resultItemID = 11000077, resultQuantity = 1,
 	classId = 35, level = 18,
 	crystalId1 = 1000007, crystalQuantity1 = 2,       -- lightning shard

@@ -90,10 +90,10 @@ function onTalk(player, quest, npc)
 	elseif (classId == LIFLIN_GULIN and sequence == SEQ_015) then
 		-- an Eye of Garuda
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_015");
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		for _, part in pairs(BALLOON_PARTS) do
 			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(part[2], 1);
 		end
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();

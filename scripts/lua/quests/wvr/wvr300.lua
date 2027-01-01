@@ -175,8 +175,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_019 and npcClassId == ENPC_CHUCHUMU) then
 		-- wvr30020: the slippers, and Chuchumu off to the ball (after-warp
 		-- fade).
-		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_MIDNIGHT_SLIPPERS, 1);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_MIDNIGHT_SLIPPERS, 1);
 		quest:StartSequence(SEQ_020);
 		player:EndEvent();
 		warpTo(player, ULDAH_ZONE, CHUCHUMU_SPOT);

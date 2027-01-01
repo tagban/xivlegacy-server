@@ -149,12 +149,12 @@ function onTalk(player, quest, npc, eventName)
 			-- after-warp fade: the client waits for a warp after 010 before
 			-- anything else plays, or the player is left unable to move
 			-- (#675). 020 fades out with no fade-in, and 030 picks up from it.
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_EARPLUG_MOLD, 1);
-			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_RUBBER, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
 			warpTo(player, MIMIDOA_SPOT);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_EARPLUG_MOLD, 1);
+			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_RUBBER, 1);
 			quest:StartSequence(SEQ_030);
 			player:EndEvent();
 			warpTo(player, MIMIDOA_SPOT);

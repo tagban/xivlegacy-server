@@ -174,10 +174,10 @@ function onTalk(player, quest, npc, eventName)
 		if (bag:HasItem(ITEM_VINTAGE_BOOTS)) then
 			-- The boots mended; they are to go to Hereward.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent027_10");
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent028");
 			if (bag:HasItem(ITEM_DAMAGED_BOOTS)) then
 				bag:RemoveItem(ITEM_DAMAGED_BOOTS, 1);
 			end
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent028");
 			quest:StartSequence(SEQ_028);
 		else
 			-- What the boots will need: "try your hand at crafting 5 pairs of

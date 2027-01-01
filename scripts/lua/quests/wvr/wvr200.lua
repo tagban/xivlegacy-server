@@ -138,6 +138,9 @@ function onTalk(player, quest, npc, eventName)
 		quest:StartSequence(SEQ_012);
 	elseif (seq == SEQ_012 and npcClassId == ENPC_DEAUSTIE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent012_2");
+		-- Made and then lost (an older disconnect during the hand-in, #969):
+		-- the ripped hood again, to mend another.
+		questRegiveMaterials(player, ITEM_RED_HOOD, {{ITEM_RIPPED_HOOD, 1}});
 	elseif (seq == SEQ_020 and npcClassId == ENPC_DEAUSTIE) then
 		-- wvr20030: the advance on Chuchumu's wages, and payment.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
@@ -168,8 +171,8 @@ function onPush(player, quest, npc, eventName)
 		and player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_RED_HOOD, 1)) then
 		-- wvr20020: too late, Lady Ouvielle is there; the hood calms her
 		-- (after-warp fade).
-		player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_RED_HOOD, 1);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
+		player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_RED_HOOD, 1);
 		quest:StartSequence(SEQ_020);
 		player:EndEvent();
 		warpTo(player, BAZAAR_ZONE, BAZAAR_SPOT);
