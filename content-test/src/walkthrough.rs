@@ -99,6 +99,9 @@ pub struct Walkthrough {
     /// Bag slots taken by other items (`fillBag`), on top of one slot per
     /// tracked item, so a spec can run a step with a full bag (#918).
     filler_slots: usize,
+    /// The character's home city as `GetInitialTown` reports it (1 Limsa,
+    /// 2 Gridania, 3 Ul'dah); 0 = none, as an old save (#1019).
+    initial_town: u8,
 
     /// EXP and gil the quest has paid so far, for the disconnect sweep.
     exp_total: i64,
@@ -146,6 +149,7 @@ pub enum Action {
     Give(u32, i32),
     FillBag(usize),
     FreeSlot,
+    InitialTown(u8),
     Unique(Vec<u32>),
 }
 
@@ -258,6 +262,7 @@ impl Walkthrough {
             completed: Vec::new(),
             inventory: Vec::new(),
             filler_slots: 0,
+            initial_town: 0,
             exp_total: 0,
             gil_total: 0,
             seals_total: 0,
@@ -308,6 +313,7 @@ impl Walkthrough {
             Action::Give(item, qty) => self.change_item(*item, *qty),
             Action::FillBag(free) => self.fill_bag(*free),
             Action::FreeSlot => self.filler_slots = self.filler_slots.saturating_sub(1),
+            Action::InitialTown(town) => self.initial_town = *town,
             Action::Unique(ids) => self.engine.catalogs().install_unique_items(ids),
         }
         Ok(())
@@ -395,6 +401,7 @@ impl Walkthrough {
             active_quest_states: vec![self.quest_state()],
             inventory: self.inventory.clone(),
             inventory_slots: self.bag_slots(),
+            initial_town: self.initial_town,
             ..Default::default()
         }
     }
@@ -886,12 +893,6 @@ impl Walkthrough {
         }
     }
 
-    /// The quest's Quest Items values at the tracked state (#995): what its
-    /// `getJournalInformation` returns, as numbers.
-    pub(crate) fn journal_info(&self) -> Result<Vec<i64>, String> {
-        self.journal_values(usize::MAX)
-    }
-
     /// The Quest Items values (#995): `getJournalInformation`'s first five
     /// returns, which must be numbers. What follows them (the MSQ's
     /// nickname string) is the Current text's, not checked here.
@@ -923,8 +924,10 @@ impl Walkthrough {
             .collect()
     }
 
+    /// Only the values the spec names are compared, so a getter's trailing
+    /// string (Man200/Man406's companion nickname, slot 6) can follow.
     fn expect_journal_info(&self, expected: &[i64]) -> Result<(), String> {
-        let got = self.journal_info()?;
+        let got = self.journal_values(expected.len())?;
         if got == expected {
             Ok(())
         } else {
@@ -1541,6 +1544,13 @@ impl UserData for Walkthrough {
                 .map_err(lua_err)?;
             Ok(this)
         });
+        // The character's home city, `setInitialTown(town)` (#1019).
+        methods.add_function("setInitialTown", |_, (this, town): (AnyUserData, u8)| {
+            this.borrow_mut::<Walkthrough>()?
+                .act(Action::InitialTown(town))
+                .map_err(lua_err)?;
+            Ok(this)
+        });
         // A character saved partway: preset one of the quest's counters.
         methods.add_function(
             "setCounter",
@@ -1867,6 +1877,7 @@ impl Walkthrough {
             completed: Vec::new(),
             inventory: start.inventory.clone(),
             filler_slots: 0,
+            initial_town: 0,
             exp_total: 0,
             gil_total: 0,
             seals_total: 0,
@@ -1901,6 +1912,7 @@ impl Walkthrough {
                 Vec::new()
             },
             filler_slots: 0,
+            initial_town: 0,
             exp_total: 0,
             gil_total: 0,
             seals_total: 0,
