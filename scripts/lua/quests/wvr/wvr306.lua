@@ -217,6 +217,12 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 the spider silk, slot 2 the gloves,
+-- as counts in the bag.
+function getJournalInformation(player, quest)
+	return itemCount(player, ITEM_SPIDER_SILK) or 0, itemCount(player, ITEM_GLOVES) or 0, 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	local seq = quest:GetSequence();
 	if (seq == SEQ_010) then

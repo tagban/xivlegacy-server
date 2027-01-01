@@ -413,9 +413,12 @@ function onPush(player, quest, npc, eventName)
 	
 end
 
+-- Slot 1 (#995): the coins picked up so far at SEQ_010, which the journal
+-- lists as Esperaunce's coins (they are flags, not items).
 function getJournalInformation(player, quest)
 	local data = quest:GetData();
-	return 0, data:GetCounter(COUNTER_015), data:GetCounter(COUNTER_025), data:GetCounter(COUNTER_030), 0;
+	local coins = (quest:GetSequence() == SEQ_010) and coinsPicked(data) or 0;
+	return coins, data:GetCounter(COUNTER_015), data:GetCounter(COUNTER_025), data:GetCounter(COUNTER_030), 0;
 end
 
 function getJournalMapMarkerList(player, quest)

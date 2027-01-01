@@ -192,6 +192,12 @@ MARKERS = {
 	[SEQ_030] = 11032205; -- bsm30640
 };
 
+-- The journal's Quest Items (#995): slot 2 the rubber while held. The mold's
+-- step (client step 6) is never sent, so the mold has no slot here.
+function getJournalInformation(player, quest)
+	return 0, player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_RUBBER) and 1 or 0, 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:getSequence()];
 end

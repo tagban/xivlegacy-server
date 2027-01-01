@@ -164,3 +164,12 @@ function throwSnowball(player, quest)
 		quest:StartSequence(SEQ_003);
 	end
 end
+
+-- The journal's Quest Items (#995): slot 1 the snowballs left (S.SNOWBALLS less
+-- those thrown) while the snowball key item is held.
+function getJournalInformation(player, quest)
+	if (not player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(S.SNOWBALL)) then
+		return 0, 0, 0, 0, 0;
+	end
+	return S.SNOWBALLS - quest:GetData():GetCounter(COUNTER_THROWN), 0, 0, 0, 0;
+end

@@ -255,6 +255,20 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 at SEQ_020 is 1 once the armor is
+-- repaired (0 lists the damaged armor). Slot 2 the remnants while in the
+-- bag. Slot 3 at SEQ_033/035 (client step 17) is 1 while the recrafted
+-- armor is in the bag.
+function getJournalInformation(player, quest)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	local function held(item) return bag:HasItem(item, 1) and 1 or 0; end
+	local seq = quest:GetSequence();
+	local repaired = held(ITEM_REPAIRED_ARMOR);
+	local first = (seq == SEQ_020) and repaired or 0;
+	local anew = (seq == SEQ_033 or seq == SEQ_035) and repaired or 0;
+	return first, held(ITEM_ARMOR_REMNANTS), anew, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:GetSequence()];
 end

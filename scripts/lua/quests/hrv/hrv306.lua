@@ -272,6 +272,15 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 the yarzon dung while in the bag.
+-- Slot 2 lists the seeds (11000128, never an item here) from gathering them
+-- (the flower beds start SEQ_030) until they are planted: SEQ_030, SEQ_032.
+function getJournalInformation(player, quest)
+	local seq = quest:GetSequence();
+	local seeds = (seq == SEQ_030 or seq == SEQ_032) and 1 or 0;
+	return player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_YARZON_DUNG, 1) and 1 or 0, seeds, 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	local seq = quest:getSequence();
 	if (seq == SEQ_000) then
