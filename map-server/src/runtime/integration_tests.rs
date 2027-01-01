@@ -7839,6 +7839,21 @@ async fn a_kept_rental_waits_while_fighting() {
     assert_eq!(renter(&registry, ID).await.chara.mount_state, 1);
 }
 
+/// Not while a login is still loading: the login's zone-in remount owns
+/// that, and live packets would reach a client that has no zone yet.
+#[tokio::test]
+async fn a_kept_rental_waits_for_the_login_to_load() {
+    const ID: u32 = 98_113;
+    let (registry, ticker, _rx) = kept_rental_in_town(ID).await;
+    walk_into(&registry, ID, 900).await;
+    let mut s = ticker.world.session(ID).await.unwrap();
+    s.defer_warps_until_zone_in_ack = true;
+    s.login_settle_deadline_ms = u64::MAX;
+    ticker.world.upsert_session(s).await;
+    ticker.tick_once(5_000).await;
+    assert_eq!(renter(&registry, ID).await.chara.mount_state, 0);
+}
+
 /// Not while the client plays an event (talk, menu, cutscene).
 #[tokio::test]
 async fn a_kept_rental_waits_for_the_event() {

@@ -675,7 +675,7 @@ impl GameTicker {
     /// A rental kept on foot (#987: a relog in a town, a private area or a
     /// duty) gets its bird back once the player may ride: time left, alive,
     /// on foot and passive (not fighting), no event playing on the client,
-    /// no zone change in flight, and riding allowed here
+    /// no zone change or login in flight, and riding allowed here
     /// (`world_manager::may_ride_here`, the zone-in remount's check). Same
     /// live steps as the chocobo lender's `mountChocobo`, so the rider and
     /// everyone nearby see it at once.
@@ -697,9 +697,12 @@ impl GameTicker {
         let Some(session) = self.world.session(handle.session_id).await else {
             return;
         };
+        // A login is the zone-in remount's (the bundle carries the bird);
+        // live packets before the client has loaded would race it.
         if session.reload_in_flight
             || session.pending_zone_in.is_some()
             || session.warp_position_pending
+            || crate::processor::login_window_held(&session)
             || !crate::world_manager::may_ride_here(zone_can_ride, &session)
         {
             return;
