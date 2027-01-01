@@ -34,7 +34,8 @@ MRKR_VKOROLON           = 11082002;
 function onStart(player, quest)
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -60,6 +61,8 @@ function onTalk(player, quest, npc)
 		if (questAccepted == 1) then
 			player:AcceptQuest(quest);
             quest:StartSequence(SEQ_000);
+            -- The bag is a key item until Pfarahr takes it (#995).
+            player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_WELL_WORN_BAG, 1, 1);
             wait(2);
             attentionMessage(player, 25246, ITEM_WELL_WORN_BAG, 1);
             
@@ -71,6 +74,8 @@ function onTalk(player, quest, npc)
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_000_1");
         elseif (classId == PFARAHR) then
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
+            -- Taken if held: a save from before #995 never had it.
+            player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_WELL_WORN_BAG, 1);
             quest:StartSequence(SEQ_001);
         end
        
@@ -88,11 +93,9 @@ function onTalk(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
--- The journal's Quest Items (#995): slot 1 lists the well-worn bag at SEQ_000.
--- The script has no such item, so it goes by the step (it sent the item id,
--- and nothing at SEQ_001).
+-- The journal's Quest Items (#995): slot 1 the well-worn bag while held.
 function getJournalInformation(player, quest)
-	return (quest:GetSequence() == SEQ_000) and 1 or 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_WELL_WORN_BAG) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
