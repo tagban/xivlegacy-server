@@ -337,16 +337,27 @@ fn cell_of(x: f32, z: f32) -> (i32, i32) {
     ((x / CELL).floor() as i32, (z / CELL).floor() as i32)
 }
 
-/// One area's floors (props left out), bucketed by cell.
+/// One area's floors (props left out), bucketed by cell. Each floor
+/// triangle is stored once (three indices into `verts`); a cell lists the
+/// triangles whose bounding box touches it, as a slice of `index` (#984).
 pub struct Area {
-    cells: HashMap<(i32, i32), Vec<[f32; 9]>>,
+    verts: Vec<[f32; 3]>,
+    tris: Vec<[u32; 3]>,
+    /// Cells with any floor, sorted.
+    keys: Vec<(i32, i32)>,
+    /// `index[starts[i]..starts[i + 1]]` are the triangles of `keys[i]`.
+    starts: Vec<u32>,
+    index: Vec<u32>,
 }
 
 impl Area {
     fn load(data_dir: &Path, layout: &[u8]) -> Option<Self> {
         let layout = Layout::parse(layout)?;
         let mut meshes: HashMap<u32, Option<Phb>> = HashMap::new();
-        let mut cells: HashMap<(i32, i32), Vec<[f32; 9]>> = HashMap::new();
+        let mut verts: Vec<[f32; 3]> = Vec::new();
+        let mut tris: Vec<[u32; 3]> = Vec::new();
+        // (cell, triangle) for every cell a triangle's bounding box touches.
+        let mut pairs: Vec<((i32, i32), u32)> = Vec::new();
         for (rid, m, key) in layout.collision() {
             // Scaled primitive colliders ("......col_cyln04_a"): tree
             // trunks, crates, posts.
@@ -360,6 +371,9 @@ impl Area {
             });
             let Some(phb) = phb else { continue };
             let w: Vec<[f32; 3]> = phb.verts.iter().map(|&v| apply(&m, v)).collect();
+            // This placement's vertex k is `verts[remap[k]]` once a kept
+            // floor uses it.
+            let mut remap = vec![u32::MAX; w.len()];
             for t in &phb.tris {
                 let (Some(a), Some(b), Some(c)) = (
                     w.get(usize::from(t[0])),
@@ -379,26 +393,87 @@ impl Area {
                 if ln == 0.0 || n[1] / ln < MIN_UP {
                     continue;
                 }
-                let tri = [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]];
                 let (lo, hi) = (
                     cell_of(a[0].min(b[0]).min(c[0]), a[2].min(b[2]).min(c[2])),
                     cell_of(a[0].max(b[0]).max(c[0]), a[2].max(b[2]).max(c[2])),
                 );
+                let ids = t.map(|k| {
+                    let r = &mut remap[usize::from(k)];
+                    if *r == u32::MAX {
+                        *r = verts.len() as u32;
+                        verts.push(w[usize::from(k)]);
+                    }
+                    *r
+                });
+                let id = tris.len() as u32;
+                tris.push(ids);
                 for cx in lo.0..=hi.0 {
                     for cz in lo.1..=hi.1 {
-                        cells.entry((cx, cz)).or_default().push(tri);
+                        pairs.push(((cx, cz), id));
                     }
                 }
             }
         }
-        Some(Area { cells })
+        drop(meshes);
+        drop(layout);
+        pairs.sort_unstable();
+        let mut keys = Vec::new();
+        let mut starts = Vec::new();
+        let mut index = Vec::with_capacity(pairs.len());
+        for (cell, id) in pairs {
+            if keys.last() != Some(&cell) {
+                keys.push(cell);
+                starts.push(index.len() as u32);
+            }
+            index.push(id);
+        }
+        starts.push(index.len() as u32);
+        verts.shrink_to_fit();
+        tris.shrink_to_fit();
+        keys.shrink_to_fit();
+        starts.shrink_to_fit();
+        Some(Area {
+            verts,
+            tris,
+            keys,
+            starts,
+            index,
+        })
+    }
+
+    /// (verts, tris, cell index entries, cells) counts.
+    #[cfg(test)]
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        (
+            self.verts.len(),
+            self.tris.len(),
+            self.index.len(),
+            self.keys.len(),
+        )
+    }
+
+    /// Bytes this area holds (its vectors' capacity).
+    #[cfg(test)]
+    pub fn heap_bytes(&self) -> usize {
+        self.verts.capacity() * 12
+            + self.tris.capacity() * 12
+            + self.keys.capacity() * 8
+            + self.starts.capacity() * 4
+            + self.index.capacity() * 4
     }
 
     /// Every floor height under (x, z), low to high.
     pub fn floors(&self, x: f32, z: f32) -> Vec<f32> {
         let mut out = Vec::new();
-        for t in self.cells.get(&cell_of(x, z)).into_iter().flatten() {
-            let [ax, ay, az, bx, by, bz, cx, cy, cz] = *t;
+        let ids = match self.keys.binary_search(&cell_of(x, z)) {
+            Ok(i) => &self.index[self.starts[i] as usize..self.starts[i + 1] as usize],
+            Err(_) => &[][..],
+        };
+        for &t in ids {
+            let [a, b, c] = self.tris[t as usize];
+            let [ax, ay, az] = self.verts[a as usize];
+            let [bx, by, bz] = self.verts[b as usize];
+            let [cx, cy, cz] = self.verts[c as usize];
             let d = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
             if d == 0.0 {
                 continue;
@@ -615,6 +690,106 @@ pub fn loading(zone_name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// The storage before #984 (a full triangle copy per cell), kept to
+    /// check the compact one gives the same answers.
+    mod before {
+        use super::super::*;
+
+        /// One area's floors (props left out), bucketed by cell.
+        pub struct OldArea {
+            pub cells: HashMap<(i32, i32), Vec<[f32; 9]>>,
+        }
+
+        impl OldArea {
+            pub fn heap_bytes(&self) -> usize {
+                self.cells.capacity() * 33
+                    + self
+                        .cells
+                        .values()
+                        .map(|v| v.capacity() * 36)
+                        .sum::<usize>()
+            }
+
+            pub fn load(data_dir: &Path, layout: &[u8]) -> Option<Self> {
+                let layout = Layout::parse(layout)?;
+                let mut meshes: HashMap<u32, Option<Phb>> = HashMap::new();
+                let mut cells: HashMap<(i32, i32), Vec<[f32; 9]>> = HashMap::new();
+                for (rid, m, key) in layout.collision() {
+                    // Scaled primitive colliders ("......col_cyln04_a"): tree
+                    // trunks, crates, posts.
+                    if key.get(6..).is_some_and(|k| k.starts_with("col_")) {
+                        continue;
+                    }
+                    let phb = meshes.entry(rid).or_insert_with(|| {
+                        std::fs::read(dat_path(data_dir, rid))
+                            .ok()
+                            .and_then(|d| read_phb(&d))
+                    });
+                    let Some(phb) = phb else { continue };
+                    let w: Vec<[f32; 3]> = phb.verts.iter().map(|&v| apply(&m, v)).collect();
+                    for t in &phb.tris {
+                        let (Some(a), Some(b), Some(c)) = (
+                            w.get(usize::from(t[0])),
+                            w.get(usize::from(t[1])),
+                            w.get(usize::from(t[2])),
+                        ) else {
+                            continue;
+                        };
+                        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                        let n = [
+                            u[1] * v[2] - u[2] * v[1],
+                            u[2] * v[0] - u[0] * v[2],
+                            u[0] * v[1] - u[1] * v[0],
+                        ];
+                        let ln = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                        if ln == 0.0 || n[1] / ln < MIN_UP {
+                            continue;
+                        }
+                        let tri = [a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]];
+                        let (lo, hi) = (
+                            cell_of(a[0].min(b[0]).min(c[0]), a[2].min(b[2]).min(c[2])),
+                            cell_of(a[0].max(b[0]).max(c[0]), a[2].max(b[2]).max(c[2])),
+                        );
+                        for cx in lo.0..=hi.0 {
+                            for cz in lo.1..=hi.1 {
+                                cells.entry((cx, cz)).or_default().push(tri);
+                            }
+                        }
+                    }
+                }
+                Some(OldArea { cells })
+            }
+
+            /// Every floor height under (x, z), low to high.
+            pub fn floors(&self, x: f32, z: f32) -> Vec<f32> {
+                let mut out = Vec::new();
+                for t in self.cells.get(&cell_of(x, z)).into_iter().flatten() {
+                    let [ax, ay, az, bx, by, bz, cx, cy, cz] = *t;
+                    let d = (bx - ax) * (cz - az) - (cx - ax) * (bz - az);
+                    if d == 0.0 {
+                        continue;
+                    }
+                    let u = ((x - ax) * (cz - az) - (cx - ax) * (z - az)) / d;
+                    let v = ((bx - ax) * (z - az) - (x - ax) * (bz - az)) / d;
+                    if u < -1e-6 || v < -1e-6 || u + v > 1.0 + 1e-6 {
+                        continue;
+                    }
+                    out.push(ay + u * (by - ay) + v * (cy - ay));
+                }
+                out.sort_by(f32::total_cmp);
+                // The same floor often comes from several overlapping meshes.
+                let mut dedup: Vec<f32> = Vec::with_capacity(out.len());
+                for y in out {
+                    if dedup.last().is_none_or(|l| y - l > 0.05) {
+                        dedup.push(y);
+                    }
+                }
+                dedup
+            }
+        }
+    }
+
     #[test]
     fn area_names_match_the_python_tool() {
         assert_eq!(area_name("sea0Field01").as_deref(), Some("sea_s0_fld01"));
@@ -664,10 +839,14 @@ mod tests {
 
     #[test]
     fn floors_of_one_triangle() {
-        let mut cells = HashMap::new();
         // A flat triangle at y = 5 over (0..8, 0..8).
-        cells.insert((0, 0), vec![[0.0, 5.0, 0.0, 8.0, 5.0, 0.0, 0.0, 5.0, 8.0]]);
-        let a = Area { cells };
+        let a = Area {
+            verts: vec![[0.0, 5.0, 0.0], [8.0, 5.0, 0.0], [0.0, 5.0, 8.0]],
+            tris: vec![[0, 1, 2]],
+            keys: vec![(0, 0)],
+            starts: vec![0, 1],
+            index: vec![0],
+        };
         assert_eq!(a.floors(1.0, 1.0), vec![5.0]);
         assert!(a.floors(7.0, 7.0).is_empty(), "outside the triangle");
     }
@@ -680,11 +859,8 @@ mod tests {
         assert_eq!(compose(&m, &id), m);
     }
 
-    /// Needs the 1.23b install: load time and size of every field area
-    /// (`XIV_CLIENT=... cargo test terrain::tests::field_load_cost -- --ignored --nocapture`).
-    #[test]
-    #[ignore]
-    fn field_load_cost() {
+    /// Every field area and the listed dungeons, from the 1.23b install.
+    fn all_areas() -> (PathBuf, Vec<(String, Vec<u8>)>) {
         let dir = std::env::var_os("XIV_CLIENT").expect("XIV_CLIENT");
         let data = PathBuf::from(dir).join("data");
         let t = Terrain {
@@ -692,13 +868,92 @@ mod tests {
             layouts: OnceLock::new(),
             areas: Mutex::new(HashMap::new()),
         };
-        let mut names: Vec<_> = t
+        let mut names: Vec<String> = t
             .layouts()
             .keys()
-            .filter(|k| k.contains("_fld"))
+            .filter(|k| k.contains("_fld") || DUNGEONS.iter().any(|d| d.1 == k.as_str()))
             .cloned()
             .collect();
         names.sort();
+        if let Ok(only) = std::env::var("TERRAIN_ONLY") {
+            names.retain(|n| only.split(',').any(|o| o == n));
+        }
+        let layouts = names
+            .into_iter()
+            .map(|n| {
+                let bytes = std::fs::read(&t.layouts()[&n]).unwrap();
+                (n, bytes)
+            })
+            .collect();
+        (data, layouts)
+    }
+
+    /// Points to ask in and around every cell the old storage had: an 8 x 8
+    /// grid inside each cell and its edges and corners.
+    fn probe_points(old: &before::OldArea) -> Vec<(f32, f32)> {
+        let mut pts = Vec::new();
+        let mut keys: Vec<_> = old.cells.keys().copied().collect();
+        keys.sort_unstable();
+        for (cx, cz) in keys {
+            let (x0, z0) = (cx as f32 * CELL, cz as f32 * CELL);
+            for i in 0..8 {
+                for k in 0..8 {
+                    pts.push((x0 + i as f32 + 0.37, z0 + k as f32 + 0.61));
+                }
+            }
+            pts.push((x0, z0));
+            pts.push((x0 + CELL * 0.5, z0));
+            pts.push((x0, z0 + CELL * 0.5));
+            pts.push((x0 + CELL - 0.001, z0 + CELL - 0.001));
+        }
+        pts
+    }
+
+    /// Needs the 1.23b install: the compact storage answers exactly what the
+    /// old one did, bit for bit, over every field area and the listed
+    /// dungeons (`XIV_CLIENT=... cargo test --release -p map-server --lib
+    /// terrain::tests::compact_matches_before -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn compact_matches_before() {
+        let (data, layouts) = all_areas();
+        let mut total = 0usize;
+        for (name, bytes) in layouts {
+            let old = before::OldArea::load(&data, &bytes).expect("old load");
+            let new = Area::load(&data, &bytes).expect("new load");
+            let mut keys: Vec<_> = old.cells.keys().copied().collect();
+            keys.sort_unstable();
+            assert_eq!(keys, new.keys, "{name}: cells differ");
+            let pts = probe_points(&old);
+            let mut hits = 0usize;
+            for &(x, z) in &pts {
+                let (a, b) = (old.floors(x, z), new.floors(x, z));
+                let (a, b): (Vec<u32>, Vec<u32>) = (
+                    a.iter().map(|y| y.to_bits()).collect(),
+                    b.iter().map(|y| y.to_bits()).collect(),
+                );
+                assert_eq!(a, b, "{name} ({x}, {z})");
+                hits += usize::from(!a.is_empty());
+            }
+            println!(
+                "{name}: {} points, {hits} on a floor, 0 differences",
+                pts.len()
+            );
+            total += pts.len();
+        }
+        println!("all areas: {total} points, 0 differences");
+    }
+
+    /// Needs the 1.23b install: load time, bytes held, RSS and lookup time
+    /// per area, old storage and compact (`XIV_CLIENT=... cargo test
+    /// --release -p map-server --lib terrain::tests::field_load_cost --
+    /// --ignored --nocapture --test-threads 1`; `KEEP=old` or `KEEP=new`
+    /// keeps every area loaded to show the total; `KEEP=new-only` loads only
+    /// the compact storage, with a size breakdown).
+    #[test]
+    #[ignore]
+    fn field_load_cost() {
+        let (data, layouts) = all_areas();
         // Resident size (MB) of this process, from `ps`.
         let rss = || {
             let out = std::process::Command::new("ps")
@@ -711,28 +966,74 @@ mod tests {
                 .unwrap_or(0)
                 / 1024
         };
-        if let Ok(only) = std::env::var("TERRAIN_ONLY") {
-            names.retain(|n| only.split(',').any(|o| o == n));
-        }
-        let mut kept = Vec::new();
-        for name in names {
-            let before = rss();
-            let start = std::time::Instant::now();
-            let bytes = std::fs::read(&t.layouts()[&name]).unwrap();
-            let area = Area::load(&data, &bytes);
-            let ms = start.elapsed().as_millis();
-            drop(bytes);
-            let tris: usize = area
-                .as_ref()
-                .map_or(0, |a| a.cells.values().map(Vec::len).sum());
-            let after = rss();
+        let keep = std::env::var("KEEP").unwrap_or_default();
+        if keep == "new-only" {
+            // Only the compact storage, all kept: what a server holding
+            // every area would be at, without the old storage's freed memory.
+            let r0 = rss();
+            let mut held = 0usize;
+            let mut areas = Vec::new();
+            for (name, bytes) in &layouts {
+                let a = Area::load(&data, bytes).unwrap();
+                let (v, t, i, c) = a.counts();
+                println!(
+                    "{name}: {v} verts ({} MB), {t} tris ({} MB), {i} cell entries ({} MB), {c} cells",
+                    v * 12 / 1_000_000,
+                    t * 12 / 1_000_000,
+                    i * 4 / 1_000_000
+                );
+                held += a.heap_bytes();
+                areas.push(a);
+            }
             println!(
-                "{name}: {ms} ms, {tris} triangles, RSS {before} -> {after} MB (+{})",
-                after.saturating_sub(before)
+                "all areas (new only): held {} MB; RSS {r0} -> {} MB",
+                held / 1_000_000,
+                rss()
             );
-            kept.push(area);
+            return;
         }
-        println!("all kept: RSS {} MB", rss());
+        let (mut kept_old, mut kept_new) = (Vec::new(), Vec::new());
+        let (mut held_old, mut held_new) = (0usize, 0usize);
+        for (name, bytes) in &layouts {
+            let r0 = rss();
+            let t = std::time::Instant::now();
+            let old = before::OldArea::load(&data, bytes).unwrap();
+            let load_old = t.elapsed().as_millis();
+            let r1 = rss();
+            let t = std::time::Instant::now();
+            let new = Area::load(&data, bytes).unwrap();
+            let load_new = t.elapsed().as_millis();
+            let r2 = rss();
+            let pts = probe_points(&old);
+            let t = std::time::Instant::now();
+            let n_old: usize = pts.iter().map(|&(x, z)| old.floors(x, z).len()).sum();
+            let look_old = t.elapsed().as_nanos() / pts.len().max(1) as u128;
+            let t = std::time::Instant::now();
+            let n_new: usize = pts.iter().map(|&(x, z)| new.floors(x, z).len()).sum();
+            let look_new = t.elapsed().as_nanos() / pts.len().max(1) as u128;
+            assert_eq!(n_old, n_new);
+            let (b_old, b_new) = (old.heap_bytes(), new.heap_bytes());
+            held_old += b_old;
+            held_new += b_new;
+            println!(
+                "{name}: load {load_old} -> {load_new} ms; held {} -> {} MB; RSS +{} / +{} MB; lookup {look_old} -> {look_new} ns",
+                b_old / 1_000_000,
+                b_new / 1_000_000,
+                r1.saturating_sub(r0),
+                r2.saturating_sub(r1),
+            );
+            match keep.as_str() {
+                "old" => kept_old.push(old),
+                "new" => kept_new.push(new),
+                _ => {}
+            }
+        }
+        println!(
+            "all areas: held {} -> {} MB; RSS now {} MB (KEEP={keep})",
+            held_old / 1_000_000,
+            held_new / 1_000_000,
+            rss()
+        );
     }
 
     /// Needs the 1.23b install: `XIV_CLIENT=... cargo test terrain -- --ignored`.
