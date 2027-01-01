@@ -340,8 +340,15 @@ function startMan406Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation, 0x16);
 end
 
+-- Slot 3 picks steps 20 and 25's home-city variant (#1019): the Scion who
+-- saves you, 1 Y'shtola (Limsa), 2 Papalymo and Yda (Gridania), 3 Thancred
+-- (Ul'dah). A save with no home city shows Ul'dah's, where the quest ends.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0, player:GetSNpcNickname();
+	local town = player:GetInitialTown();
+	if (town < 1 or town > 3) then
+		town = 3;
+	end
+	return 0, 0, town, 0, 0, player:GetSNpcNickname();
 end
 
 function getJournalMapMarkerList(player, quest)

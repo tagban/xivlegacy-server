@@ -384,11 +384,18 @@ end
 -- Sands, 1 = the companion (named in slot 6) asks to go on at the
 -- Quicksand. It turns 1 once the companion is named (#995), not at the
 -- duty's end, so the text never points past Tataru's naming scene.
+-- Slot 3 picks step 10's home-city variant (#1019): 1 Blackburn (Limsa),
+-- 2 the hermit of the wood (Gridania), 3 Tataru (Ul'dah). A save with no
+-- home city shows Ul'dah's, where the quest is set.
 function getJournalInformation(player, quest)
-	if (quest:GetData():GetFlag(FLAG_COMPANION_NAMED)) then
-		return 1, 0, 0, 0, 0, player:GetSNpcNickname();
+	local town = player:GetInitialTown();
+	if (town < 1 or town > 3) then
+		town = 3;
 	end
-	return 0, 0, 0, 0, 0;
+	if (quest:GetData():GetFlag(FLAG_COMPANION_NAMED)) then
+		return 1, 0, town, 0, 0, player:GetSNpcNickname();
+	end
+	return 0, 0, town, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
