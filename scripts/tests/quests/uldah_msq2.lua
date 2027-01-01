@@ -40,6 +40,8 @@ local CNTR_MANIC_CALM     = 3
 local SAY_WELL_DONE       = 367 -- "Well done! I expected nothing less."
 local SAY_USE_THEM_ALL    = 350 -- "Now, use all that I have just shown you..."
 local FLAG_CAMP_ECHO_SEEN = 2
+local FLAG_ESCORT_PAID    = 3
+local FLAG_CAMP_ARRIVED   = 7
 
 describe("Ul'dah - Court in the Sands (Man0u1)", function()
     it("SEQ_000: the Quicksand intro drops to public Ul'dah", function()
@@ -149,7 +151,19 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
         w:emote(MANIC_MINER, "emoteDefault6"):expectGameMessage(SAY_WELL_DONE)
         w:stateChange(57):expectEnpc(MANIC_MINER, 0)
             :expectEnpc(MADDENED_MINER, QFLAG_TALK)
-        w:emote(MADDENED_MINER, "emoteDefault2"):expectStartSequence(58)
+        w:emote(MADDENED_MINER, "emoteDefault2"):expectDelegate("processEvent060")
+            :ack():expectStartSequence(58)
+    end)
+
+    -- A disconnect during man0u160 keeps the step: the quest is at 058
+    -- while the scene's client call is still open, with F'lhaminn's icon.
+    it("SEQ_057: the brawl's end takes the step before its scene", function()
+        local w = walkthrough.start("Man0u1", 57)
+        -- Maddened becalmed, Soothe (flag 4) and Furious (5) done: Laugh is last.
+        w:setFlag(FLAG_CALM_MADDENED):setFlag(4):setFlag(5):setCounter(CNTR_MANIC_CALM, 2)
+        w:emote(MANIC_MINER, "emoteDefault3"):expectDelegate("processEvent060")
+            :expectSequence(58)
+        w:stateChange(58):expectEnpc(FLHAMINN_SCENE, QFLAG_TALK)
     end)
 
     -- A character saved under the old fixed order (Soothe first) has the
@@ -159,7 +173,8 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
         w:emote(MADDENED_MINER, "emoteDefault2"):expectFlagSet(FLAG_CALM_MADDENED)
         w:emote(MANIC_MINER, "emoteDefault6"):expectGameMessage(SAY_USE_THEM_ALL)
         w:emote(MANIC_MINER, "emoteDefault3"):expectGameMessage(SAY_WELL_DONE)
-        w:emote(MANIC_MINER, "emoteDefault1"):expectStartSequence(58)
+        w:emote(MANIC_MINER, "emoteDefault1"):expectDelegate("processEvent060")
+            :ack():expectStartSequence(58)
     end)
 
     -- Outside the room (a relog into the hall, a !zone) the public Linette
@@ -173,7 +188,7 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
         walkthrough.start("Man0u1", 50):talk(LINETTE_SCENE):expectDelegate("processEvent050_2")
     end)
 
-    it("SEQ_057..SEQ_060: calming emotes -> Corguevais -> the escort handoff", function()
+    it("SEQ_057..SEQ_060: calming emotes -> the brawl's end -> F'lhaminn -> the escort", function()
         local w = walkthrough.start("Man0u1", 57)
 
         -- Both miners are emote targets until becalmed.
@@ -186,13 +201,18 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
             :expectGameMessage(SAY_WELL_DONE)
 
         -- The Manic Miner wants Soothe, Furious and Laugh; the third emote
-        -- becalms both and reloads into miner instance #2.
+        -- ends the brawl (man0u160, the twins) and reloads into instance #2.
         w:emote(MANIC_MINER, "emoteDefault6"):expectGameMessage(SAY_WELL_DONE)
         w:emote(MANIC_MINER, "emoteDefault1"):expectGameMessage(SAY_WELL_DONE)
-        w:emote(MANIC_MINER, "emoteDefault3"):expectStartSequence(58)
+        w:emote(MANIC_MINER, "emoteDefault3"):expectDelegate("processEvent060")
+            :ack():expectStartSequence(58)
 
-        -- SEQ_058: Corguevais's thanks (man0u160) -> the Gate of Nald muster.
-        w:talk(CORGUEVAIS_SCENE):expectDelegate("processEvent060")
+        -- SEQ_058 (journal: "Speak to F'lhaminn"): man0u170, staged in the
+        -- Miners' Guild -> the Gate of Nald muster.
+        w:stateChange(58)
+            :expectEnpc(FLHAMINN_SCENE, QFLAG_TALK)
+            :expectEnpc(CORGUEVAIS_SCENE, 0)
+        w:talk(FLHAMINN_SCENE):expectDelegate("processEvent070")
             :ack():expectStartSequence(60)
 
         -- SEQ_060 arms the GATE variant only: the class-scoped SetENpc on
@@ -207,37 +227,29 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
         w:talk(FLHAMINN_GATE):expectSequence(60)
 
         -- SEQ_060: the gate trigger -> duty confirm -> the escort content
-        -- burst (man0u170 plays in place before the duty warp).
+        -- burst (man0u175, F'lhaminn at the gate, plays in place before the
+        -- duty warp).
         w:push(GATE_OF_NALD):expectDelegate("contentsJoinAskInBasaClass")
             :answer(1)
             :expectCreateContentArea()
-            :expectDelegate("processEvent070")
+            :expectDelegate("processEvent075")
             :ack()
             :expectZoneChangeContent()
     end)
 
-    -- The escort duty runs on the content substrate; its director advances
-    -- the quest to SEQ_065 at the camp arrival - seed there.
-    it("SEQ_065..SEQ_075: the Ascilia echo -> Momodi gossip -> the payment", function()
-        local w = walkthrough.start("Man0u1", 65)
+    -- The escort duty runs on the content substrate; its director plays
+    -- the arrival (man0u180), sets FLAG_CAMP_ARRIVED and advances the quest
+    -- to SEQ_065 - seed there.
+    it("SEQ_065..SEQ_075: Ascilia -> Thancred and the camp leader -> the payment", function()
+        local w = walkthrough.start("Man0u1", 65):setFlag(FLAG_CAMP_ARRIVED)
 
         w:stateChange(65)
             :expectEnpc(ASCILIA_CAMP, QFLAG_TALK)
             :expectEnpc(HELPLESS_HYUR, QFLAG_OFF)
 
-        -- man0u180 echo -> the camp-leader beat unlocks.
-        w:talk(ASCILIA_CAMP):expectDelegate("processEvent080")
-            :ack():expectFlagSet(FLAG_CAMP_ECHO_SEEN)
-        w:stateChange(65)
-            :expectEnpc(ASCILIA_CAMP, QFLAG_OFF)
-            :expectEnpc(HELPLESS_HYUR, QFLAG_TALK)
-
-        -- The leader's rebuff (server-side says, no delegate) -> back to
-        -- Ul'dah at SEQ_070.
-        w:talk(HELPLESS_HYUR):expectStartSequence(70)
-
-        -- SEQ_070: Momodi's F'lhaminn gossip -> SEQ_075.
-        w:talk(MOMODI):expectDelegate("processEvent200_2"):ack():expectStartSequence(75)
+        -- man0u190 + man0u200 in one client event, then home to Ul'dah.
+        w:talk(ASCILIA_CAMP):expectDelegate("processEvent090")
+            :ack():expectStartSequence(75)
 
         -- SEQ_075 arms the STAGE class only — the gate variant must stay
         -- dark (the scoping mirror of the SEQ_060 assertion).
@@ -245,29 +257,143 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
             :expectEnpc(FLHAMINN, QFLAG_TALK)
             :expectNoEnpc(FLHAMINN_GATE)
 
-        -- SEQ_075: the escort payment (man0u200 CS + the 3,000-gil toast +
-        -- the cave-in linkpearl glow). The advance to SEQ_080 rides Momodi's
-        -- NpcLS cave-in pack (onNpcLS), not drivable from the hook bridge.
-        w:talk(FLHAMINN):expectDelegate("processEvent200"):ack()
+        -- SEQ_075: the escort payment (man0u205 + the 3,000-gil toast + the
+        -- cave-in linkpearl glow), once.
+        w:talk(FLHAMINN):expectDelegate("processEvent205"):ack()
             :expectGil(3000)
             :expectNpcLsMsg(1)
+            :expectFlagSet(FLAG_ESCORT_PAID)
+        w:talk(FLHAMINN):expectNoProgress()
+        w:readCall(1, 1):expectSequence(80)
     end)
 
-    -- SEQ_075 -> SEQ_080 advances on the NpcLS read - seed SEQ_080.
-    it("SEQ_080..SEQ_095: the Phrontistery survey", function()
+    it("SEQ_080..SEQ_100: Nogeloix -> Faustigeant -> the sickroom", function()
         local w = walkthrough.start("Man0u1", 80)
 
         w:stateChange(80):expectEnpc(NOGELOIX, QFLAG_TALK)
-        w:talk(NOGELOIX):expectDelegate("processEvent205"):ack():expectStartSequence(85)
+        w:talk(NOGELOIX):expectDelegate("processEvent210"):ack():expectStartSequence(85)
 
-        w:talk(FAUSTIGEANT):expectDelegate("processEvent210"):ack():expectStartSequence(90)
+        -- man0u220 ends after-warp: the same-zone reload resolves it.
+        w:talk(FAUSTIGEANT):expectDelegate("processEvent220"):ack()
+            :expectStartSequence(90):expectZoneChange(209, "")
 
-        -- The ward door -> the Warburton echo (man0u220) -> the report due.
+        -- The ward door -> the sickroom (man0u230) -> Momodi's call.
         w:stateChange(90):expectEnpc(WARD_DOOR, QFLAG_PUSH)
-        w:push(WARD_DOOR):expectDelegate("processEvent220"):ack():expectStartSequence(95)
+        w:push(WARD_DOOR):expectDelegate("processEvent230"):ack()
+            :expectNpcLsMsg(1):expectStartSequence(100)
+        w:readCall(1, 1):expectSequence(105)
+    end)
 
-        -- The no-pay report (man0u230) -> Momodi's linkpearl glow.
-        w:talk(FAUSTIGEANT):expectDelegate("processEvent230"):ack():expectStartSequence(100)
+    -- Characters saved under the old scene order (before #995's fix) keep
+    -- what their sequence meant then, and every one of them can finish,
+    -- with the escort's 3,000 gil paid exactly once.
+    local function finishFrom(w, seq, arrived)
+        -- From wherever the save stands to the completion.
+        if seq == 58 then
+            w:talk(FLHAMINN_SCENE):expectDelegate("processEvent070"):ack():expectStartSequence(60)
+            -- The escort (content) brings them to the camp as a new save.
+            w = walkthrough.start("Man0u1", 65):setFlag(FLAG_CAMP_ARRIVED)
+            seq = 65
+            arrived = true
+        end
+        if seq == 65 then
+            if not arrived then
+                -- An old camp save: the arrival scene first.
+                w:talk(ASCILIA_CAMP):expectDelegate("processEvent080"):ack()
+            end
+            w:talk(ASCILIA_CAMP):expectDelegate("processEvent090"):ack():expectStartSequence(75)
+            seq = 75
+        end
+        if seq == 70 then
+            w:talk(FLHAMINN):expectDelegate("processEvent205"):ack():expectGil(3000)
+            seq = 75
+        end
+        if seq == 75 then
+            w:talk(FLHAMINN)
+            w:readCall(1, 1):expectSequence(80)
+            seq = 80
+        end
+        if seq == 80 then
+            w:talk(NOGELOIX):expectDelegate("processEvent210"):ack():expectStartSequence(85)
+            seq = 85
+        end
+        local met = false
+        if seq == 85 then
+            w:talk(FAUSTIGEANT):expectDelegate("processEvent220"):ack():expectStartSequence(90)
+            seq = 90
+            met = true
+        end
+        if seq == 90 then
+            w:push(WARD_DOOR)
+            if not met then
+                -- An old save at the door: Faustigeant's scene first.
+                w:expectDelegate("processEvent220"):ack()
+            end
+            w:expectDelegate("processEvent230"):ack():expectStartSequence(100)
+            seq = 100
+        end
+        if seq == 95 then
+            w:talk(FAUSTIGEANT):expectDelegate("processEvent230"):ack():expectStartSequence(100)
+            seq = 100
+        end
+        if seq == 100 then
+            w:readCall(1, 1):expectSequence(105)
+        end
+        w:talk(MOMODI):expectDelegate("processEventComplete")
+            :ack():expectDelegate("sqrwa")
+            :ack():expectCompleted(110010)
+    end
+
+    it("old saves: every step from the brawl's end can still finish", function()
+        for _, seq in ipairs({ 58, 60, 65, 70, 75, 80, 85, 90, 95, 100, 105 }) do
+            local w = walkthrough.start("Man0u1", seq)
+            if seq == 60 then
+                -- The gate still starts the escort (man0u175 now).
+                w:push(GATE_OF_NALD):expectDelegate("contentsJoinAskInBasaClass")
+                    :answer(1):expectCreateContentArea()
+                    :expectDelegate("processEvent075")
+            else
+                w:stateChange(seq)
+                finishFrom(w, seq)
+            end
+        end
+    end)
+
+    it("old save at the camp, before Ascilia: the arrival scene first", function()
+        local w = walkthrough.start("Man0u1", 65)
+        w:talk(ASCILIA_CAMP):expectDelegate("processEvent080"):ack()
+            :expectFlagSet(FLAG_CAMP_ARRIVED):expectSequence(65)
+        w:talk(ASCILIA_CAMP):expectDelegate("processEvent090"):ack():expectStartSequence(75)
+    end)
+
+    it("old save at the camp, after Ascilia: the camp leader takes them home", function()
+        local w = walkthrough.start("Man0u1", 65):setFlag(FLAG_CAMP_ECHO_SEEN)
+        w:stateChange(65):expectEnpc(HELPLESS_HYUR, QFLAG_TALK):expectEnpc(ASCILIA_CAMP, QFLAG_OFF)
+        w:talk(HELPLESS_HYUR):expectDelegate("processEvent200"):ack()
+            :expectStartSequence(75):expectZoneChange(175, "")
+    end)
+
+    it("old save back in Ul'dah (SEQ_070): Momodi's gossip or F'lhaminn, paid once", function()
+        local w = walkthrough.start("Man0u1", 70)
+        w:stateChange(70):expectEnpc(MOMODI, QFLAG_TALK):expectEnpc(FLHAMINN, QFLAG_TALK)
+        w:talk(MOMODI):expectDelegate("processEvent200_2"):ack():expectStartSequence(75)
+        w:talk(FLHAMINN):expectDelegate("processEvent205"):ack():expectGil(3000)
+        w:talk(FLHAMINN):expectNoProgress()
+    end)
+
+    it("old save paid at SEQ_075: no second payment", function()
+        local w = walkthrough.start("Man0u1", 75):setFlag(FLAG_ESCORT_PAID)
+        w:talk(FLHAMINN):expectNoProgress()
+        w:readCall(1, 1):expectSequence(80)
+        local w70 = walkthrough.start("Man0u1", 70):setFlag(FLAG_ESCORT_PAID)
+        w70:talk(FLHAMINN):expectStartSequence(75)
+        assert(not pcall(function() w70:expectGil(3000) end), "paid twice")
+    end)
+
+    it("old save at the ward door (SEQ_090): Faustigeant's scene, then the sickroom", function()
+        local w = walkthrough.start("Man0u1", 90)
+        w:push(WARD_DOOR):expectDelegate("processEvent220"):ack()
+            :expectDelegate("processEvent230"):ack():expectStartSequence(100)
     end)
 
     -- SEQ_100 -> SEQ_105 advances on the NpcLS read - seed the turn-in.

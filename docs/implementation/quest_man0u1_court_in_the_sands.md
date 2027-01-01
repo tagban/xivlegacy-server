@@ -27,6 +27,12 @@ port was built from; every retail claim below cites its source.
 
 ## Retail flow → sequence machine
 
+Scene order (#995): the client's journal steps give the order, and each
+cutscene plays where its files stage it (wil_w0_twn01 = Ul'dah,
+wil_w0_fld01 = the camp; casts and say ids from the client's man0u1
+sheet). Until #995 every scene from the brawl's end on played one stop
+late; the sequence numbers kept their meaning, so old saves still finish.
+
 | SEQ | State | Advance | Client events |
 |-----|-------|---------|---------------|
 | 000 | Quicksand intro instance (PA 175/4). Momodi + 9 ambient NPCs. | Momodi talk → drop to public 175 | `processEvent010` (man0u110 CS), `000_2..10` ambient, `000_1` instance explainer (onNotice) |
@@ -36,17 +42,17 @@ port was built from; every retail claim below cites its source.
 | 015 | Parallel guild legs, counters GSM + GLD | both legs done → NpcLS glow → LS read → 045 | GSM: Elecotte `020` (Niellefresne echo CS, +2,000 gil), re-talk `020_2`. GLD: Yoyobina `030` (man0u130 recruit CS) → GLD lobby PA → Lulutsu `030_2` (pass check) → arena trigger push → `contentsJoinAskInBasaClass` → **coliseum content** (Man0u101) → defeat → `035` (splendid-match CS) → echo PA → Greinfarr `040` (gathering CS) → back to public. Ambient `030_3..11`, `032_2/3/4`, `1000_1/2` |
 | 045 | Go to Amajina & Sons | Linette talk | `processEvent050` (man0u150 brawl-intro CS) → miner scene PA |
 | 050 | Miner instance #1 — F'lhaminn teaches 6 emotes | 6 emotes done → 057 | teach `051_1..6` (Furious 103, Beckon 108, Laugh 121, Deny 125, Upset 140, Soothe 135 — in order), forgot-replay `051_7(quest,player,npc,51..56)`, go-signal `051_8`; crowd `050_2..14` |
-| 057 | Calm the miners: Maddened = Beckon; Manic = Soothe, Furious and Laugh in any order (#891); each right emote says 367 | both calm → ending says (109,107,108,110,111,112,113) → 058 | rebuffs Manic `055_1..3`, Maddened `056_1..3` |
-| 058 | Miner instance #2 (reload) — Corguevais recovered | Corguevais talk | `processEvent060` (man0u160 CS: thanks + Linette assignment + F'lhaminn volunteers) → public |
-| 060 | Meet F'lhaminn at the Gate of Nald (zone 170) | gate trigger push → confirm → **escort content** (Man0u102) | gate talks (says 144/145/146), duty-start `processEvent070` (man0u170 CS) |
+| 057 | Calm the miners: Maddened = Beckon; Manic = Soothe, Furious and Laugh in any order (#891); each right emote says 367 | both calm → the brawl's end → 058 | `processEvent060` (man0u160: Popokkuli & Seserukka, says 105-113; after-warp, resolved by the reload into instance #2); rebuffs Manic `055_1..3`, Maddened `056_1..3` |
+| 058 | Miner instance #2 (reload) — speak to F'lhaminn (journal step 58) | F'lhaminn talk → exit warp to public | `processEvent070` (man0u170, staged in the Miners' Guild: Corguevais's thanks, Linette's assignment, F'lhaminn volunteers, says 119-134); crowd `060_2..7` |
+| 060 | Meet F'lhaminn at the Gate of Nald (zone 170) | gate trigger push → confirm → **escort content** (Man0u102) | gate talks (says 144/145/146), duty-start `processEvent075` (man0u175, staged at the city side of the gate) |
 | — | Escort duty: protect F'lhaminn, Gate of Nald → Camp Black Brush. 30-min timer, chinchilla (2204010) ambushes. Runs at SEQ 060 (relog → gate re-arms → retry, no rollback state needed) | arrival → director | banners 51005/50011/25018; barks 365-370/374/375; fail 371/372 |
-| 065 | Camp Black Brush (public 170) — the Ascilia echo | Ascilia talk → `080` echo CS → same-zone reload; then camp leader talk → says 176-183 → warp Ul'dah | `processEvent075` (arrival CS, fired by the escort director), `080` (Ascilia/Thancred echo CS), crowd `080_2..12` |
-| 070 | Momodi gossip | Momodi talk | `processEvent200_2` (texts 389/390) |
-| 075 | F'lhaminn at the Concern stage — escort payment | F'lhaminn talk → +3,000 gil → NpcLS glow → LS read → 080 | `processEvent200` (man0u200 CS, in-place fade — safe) |
-| 080 | Frondale's Phrontistery | Nogeloix talk | `processEvent205` (man0u205 CS, in place); re-talk `210_2` |
-| 085 | Master Faustigeant | Faustigeant talk → ward door armed | `processEvent210` (man0u210 CS, in place) |
-| 090 | Sickroom ward instance (PA 209/5 at the Phrontistery) | ward door push → Warburton echo | ward talks `210_3..8`; `processEvent220` (man0u220 echo CS) |
-| 095 | Report to Faustigeant (no pay) | Faustigeant talk → NpcLS glow | `processEvent230` (man0u230 CS, texts 218/219) |
+| 065 | Camp Black Brush (public 170) | arrival `processEvent080` (man0u180, says 147-163, fired by the escort director, sets flag 7) → Ascilia talk → `processEvent090` (man0u190 + man0u200: Thancred, then the camp leader, says 164-183) → warp Ul'dah → 075 | crowd `080_2..12`. Old saves: without flag 7, Ascilia's first talk plays 080; with flag 2 (the old split), the leader's talk plays `processEvent200` alone |
+| 070 | Old saves only (the old order went to Momodi first) | Momodi talk (`processEvent200_2`) → 075, or F'lhaminn pays at once → 075 | journal step 80 via `getJournalStep` |
+| 075 | F'lhaminn at the Concern stage — escort payment | F'lhaminn talk → +3,000 gil once (flag 3) → NpcLS glow → LS read → 080 | `processEvent205` (man0u205, says 254-256, in place) |
+| 080 | Frondale's Phrontistery | Nogeloix talk | `processEvent210` (man0u210, says 187-189, in place); re-talk `210_2` |
+| 085 | Master Faustigeant (and Checheroya) | Faustigeant talk → ward door armed | `processEvent220` (man0u220, says 190-197; after-warp, same-zone reload; sets flag 8) |
+| 090 | The ward door → the sickroom | door push → Warburton scene → NpcLS glow → 100, into the ward PA (209/5) | `processEvent230` (man0u230: Ascilia, Corguevais, Damielliot; says 201-217; in place). An old save at the door (no flag 8) gets `processEvent220` first. Ward talks `210_3..8` |
+| 095 | Old saves only (inside the ward before the sickroom scene) | Faustigeant talk → `processEvent230` → NpcLS glow → 100 | journal step 100 via `getJournalStep` |
 | 100 | Momodi's linkpearl call | LS read → 105 | (server NpcLS texts 307/308) |
 | 105 | Turn-in at Momodi | `processEventComplete` + `sqrwa 300,1,1,2` + 200 EXP + 6,000 gil + CompleteQuest | |
 
@@ -192,3 +198,12 @@ leader (41.1/50.4, -480.0/-481.0) · 11001017 Concern stage (-91.4,
    `GetActorInWorldByUniqueId` is a Nil stub, static actor ids are
    seed-order-fragile); after the seed/099 split she is an unclaimed
    flavour populace NPC there — no icon, no quest dialogue. Harmless.
+
+## Quest Items (#995)
+
+The client's Quest Items column lists the Velodyna Cosmos while journal
+slot 2 is under 5, and the Coliseum Pass from step 15 while slot 3 is
+under 5. `getJournalInformation` sends 5 in slot 2 once the flower is
+sold, and the GLD counter (5 = Coliseum leg complete) in slot 3; both are
+5 after SEQ_015. Item ids must not go in these slots: any value of 5 or
+more hides the item.
