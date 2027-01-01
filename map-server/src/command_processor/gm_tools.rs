@@ -1275,6 +1275,7 @@ impl CommandProcessor {
             _ => LC::AbandonQuest {
                 player_id: id,
                 quest_id: quest,
+                from_journal: false,
             },
         };
         self.run_lua(vec![cmd]).await;

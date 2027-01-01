@@ -122,8 +122,9 @@ pub async fn apply_runtime_lua_command(
         LC::AbandonQuest {
             player_id,
             quest_id,
+            from_journal,
         } => {
-            apply_abandon_quest(player_id, quest_id, registry, db, lua).await;
+            apply_abandon_quest(player_id, quest_id, from_journal, registry, db, world, lua).await;
             true
         }
         LC::QuestClearData {
@@ -4410,13 +4411,21 @@ pub(crate) async fn finish_complete_quest(
 pub async fn apply_abandon_quest(
     player_id: u32,
     quest_id: u32,
+    from_journal: bool,
     registry: &ActorRegistry,
     db: &Database,
+    world: &WorldManager,
     lua: Option<&Arc<LuaEngine>>,
 ) {
     let Some(handle) = registry.get(player_id).await else {
         return;
     };
+    if from_journal
+        && let Some(engine) = lua
+        && crate::processor::quest_offers::refuse_drop(&handle, quest_id, engine, world).await
+    {
+        return;
+    }
     if let Some(lua_engine) = lua {
         fire_quest_hook(
             &handle,
@@ -10826,6 +10835,7 @@ mod complete_quest_turn_in_tests {
                     player:CompleteQuest(quest)
                     player:CompleteQuest(110003)
                     player:AbandonQuest(quest)
+                    player:AbandonQuestFromJournal(110004)
                 end
             "#,
         )
@@ -10878,10 +10888,24 @@ mod complete_quest_turn_in_tests {
                 c,
                 LuaCommand::AbandonQuest {
                     quest_id: 110_002,
+                    from_journal: false,
                     ..
                 }
             )),
             "AbandonQuest must accept the userdata form too; got {:?}",
+            result.commands,
+        );
+        // The player's own Abandon is marked, so only it can be refused.
+        assert!(
+            result.commands.iter().any(|c| matches!(
+                c,
+                LuaCommand::AbandonQuest {
+                    quest_id: 110_004,
+                    from_journal: true,
+                    ..
+                }
+            )),
+            "AbandonQuestFromJournal must mark the drop as the player's own; got {:?}",
             result.commands,
         );
         let _ = std::fs::remove_dir_all(root);

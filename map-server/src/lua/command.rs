@@ -656,6 +656,10 @@ pub enum LuaCommand {
     AbandonQuest {
         player_id: u32,
         quest_id: u32,
+        /// The player's own Abandon on the journal page
+        /// (`AbandonQuestFromJournal`): refused for a quest that would
+        /// never be offered again. GM and script removals aren't.
+        from_journal: bool,
     },
     /// `player:DoClassChange(classId)` — swap the player's active
     /// class. C# `Player.DoClassChange` (Map Server/Actors/Chara/

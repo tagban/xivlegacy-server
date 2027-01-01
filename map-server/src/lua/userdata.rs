@@ -2698,6 +2698,28 @@ impl UserData for LuaPlayer {
             );
             Ok(())
         });
+        // `player:AbandonQuestFromJournal(id)`: the player's own Abandon
+        // (JournalCommand). Refused for a quest that would never be
+        // offered again (quest_offers::drop_refusal).
+        methods.add_method("AbandonQuestFromJournal", |_, this, v: Value| {
+            let Some(quest_id) = quest_arg_to_id(&v) else {
+                tracing::warn!(
+                    player = this.snapshot.actor_id,
+                    arg = ?v,
+                    "AbandonQuestFromJournal: unresolvable quest argument dropped",
+                );
+                return Ok(());
+            };
+            push(
+                &this.queue,
+                LuaCommand::AbandonQuest {
+                    player_id: this.snapshot.actor_id,
+                    quest_id,
+                    from_journal: true,
+                },
+            );
+            Ok(())
+        });
         methods.add_method("AbandonQuest", |_, this, v: Value| {
             let Some(quest_id) = quest_arg_to_id(&v) else {
                 tracing::warn!(
@@ -2712,6 +2734,7 @@ impl UserData for LuaPlayer {
                 LuaCommand::AbandonQuest {
                     player_id: this.snapshot.actor_id,
                     quest_id,
+                    from_journal: false,
                 },
             );
             Ok(())
@@ -3420,6 +3443,7 @@ impl UserData for LuaPlayer {
                 LuaCommand::AbandonQuest {
                     player_id: this.snapshot.actor_id,
                     quest_id: id,
+                    from_journal: false,
                 },
             );
             Ok(())
@@ -3547,6 +3571,7 @@ impl UserData for LuaPlayer {
                 LuaCommand::AbandonQuest {
                     player_id: this.snapshot.actor_id,
                     quest_id: id,
+                    from_journal: false,
                 },
             );
             Ok(())
