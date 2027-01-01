@@ -103,8 +103,11 @@ function onStateChange(player, quest, sequence)
 	elseif (sequence == SEQ_010) then
 		quest:SetENpc(PHRONTISTERY_TRIGGER, QFLAG_PUSH, false, true);
 	elseif (sequence == SEQ_015) then
-		quest:SetENpc(NIELLEFRESNE, QFLAG_TALK);
-		quest:SetENpc(FLHAMINN);
+		-- The journal sends you to F'lhaminn's sickroom (#995): her icon.
+		-- The scene (man2u050) has no NPC check and Niellefresne is in its
+		-- cast, so a talk to either plays it.
+		quest:SetENpc(FLHAMINN, QFLAG_TALK);
+		quest:SetENpc(NIELLEFRESNE);
 		quest:SetENpc(GREINFARR);
 	elseif (sequence == SEQ_020) then
 		quest:SetENpc(PHRONTISTERY_TRIGGER, QFLAG_PUSH, false, true);
@@ -143,7 +146,7 @@ function onTalk(player, quest, npc)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent000_2");
 		end
 	elseif (sequence == SEQ_015) then
-		if (classId == NIELLEFRESNE) then
+		if (classId == FLHAMINN or classId == NIELLEFRESNE) then
 			-- Corguevais the spy? A threat worse than the Empire? Find Thancred.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent050");
 			player:EndEvent();
