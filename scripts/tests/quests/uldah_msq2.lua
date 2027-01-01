@@ -123,8 +123,17 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
         w:emote(FLHAMINN_SCENE, "emoteDefault5"):expectDelegate("processEvent051_6"):ack()
 
         -- Soothe completes the set: the go-signal, then the calming phase.
+        -- The step is saved before the go-signal plays, so a relog during
+        -- it doesn't leave the quest at SEQ_050.
         w:emote(FLHAMINN_SCENE, "emoteDefault6"):expectDelegate("processEvent051_8")
-            :ack():expectStartSequence(57)
+            :expectSequence(57):ack():expectStartSequence(57)
+    end)
+
+    it("SEQ_050: an old save with all six lessons done moves on at F'lhaminn's talk", function()
+        local w = walkthrough.start("Man0u1", 50)
+        w:counter(2, 6)
+        w:talk(FLHAMINN_SCENE):expectDelegate("processEvent051_8"):ack()
+            :expectSequence(57)
     end)
 
     -- Issue #891: the three count in any order, and one done twice doesn't

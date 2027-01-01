@@ -736,8 +736,13 @@ function seq050_onTalk(player, quest, npc, classId)
 			-- teach line (344-349).
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent051_" .. (step + 1));
 		else
-			-- All six taught — the go-signal (text 350).
+			-- All six taught — the go-signal (text 350). Still at SEQ_050
+			-- only when an older disconnect cut the step off (#969): move
+			-- on to the calming phase now.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent051_8");
+			player:EndEvent();
+			quest:StartSequence(SEQ_057);
+			return;
 		end
 	elseif (classId == LINETTE_SCENE) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent050_2");
@@ -972,10 +977,12 @@ function onEmote(player, quest, npc, eventName)
 					callClientFunction(player, "delegateEvent", player, quest, "processEvent051_" .. (step + 2));
 				else
 					-- Soothe done — the go-signal (text 350), then the
-					-- calming phase.
+					-- calming phase. The step lands with the sixth lesson,
+					-- before the scene, so a disconnect during it loses
+					-- only the scene (#969).
+					quest:StartSequence(SEQ_057);
 					callClientFunction(player, "delegateEvent", player, quest, "processEvent051_8");
 					player:EndEvent();
-					quest:StartSequence(SEQ_057);
 					return;
 				end
 			else
