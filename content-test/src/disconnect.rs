@@ -282,7 +282,7 @@ const JOB_WIN: &str = "__jobWin";
 /// the runner can fire: run them through a copy of the script with a
 /// global that looks the win up (`__jobWin`).
 fn job_shim(script: &Path, quest_id: u32) -> Result<PathBuf, String> {
-    let dir = std::env::temp_dir().join("content-test-disconnect");
+    let dir = std::env::temp_dir().join(format!("content-test-disconnect-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let shim = dir.join(script.file_name().ok_or("no file name")?);
     let body = format!(
@@ -296,6 +296,44 @@ fn job_shim(script: &Path, quest_id: u32) -> Result<PathBuf, String> {
     );
     std::fs::write(&shim, body).map_err(|e| e.to_string())?;
     Ok(shim)
+}
+
+/// Catalog ids named in the top-level library scripts (`scripts/lua/*.lua`,
+/// such as jobquest.lua's soul crystals), which quest scripts hand out too.
+fn library_items(script_root: &Path) -> &'static [u32] {
+    static ITEMS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    ITEMS.get_or_init(|| {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(script_root)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "lua")
+                && let Ok(src) = std::fs::read_to_string(&path)
+            {
+                out.extend(
+                    lua_integers(&src)
+                        .into_iter()
+                        .filter_map(|n| u32::try_from(n).ok())
+                        .filter(|n| (2_000_000..20_000_000).contains(n)),
+                );
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    })
+}
+
+/// What exploring one quest script gives: its findings, or why it couldn't run.
+pub type Explored = Result<Vec<Finding>, String>;
+
+/// Whether a problem line fails the CI gate (`--disconnect-gate`): a quest
+/// that can no longer be finished, or a reward paid twice.
+pub fn blocks_ci(problem: &str) -> bool {
+    problem.starts_with("STUCK") || problem.starts_with("PAID TWICE")
 }
 
 /// Catalog ids marked Unique (`isRare`) in the repo's `gamedata_items`
@@ -564,10 +602,15 @@ pub fn explore(
         min_level,
         hooks,
         wins,
+        // The script's Unique items, and those the shared libraries hand
+        // out (the soul crystals in jobquest.lua).
         uniques: items
             .iter()
+            .chain(library_items(script_root))
             .copied()
             .filter(|id| unique_items(script_root).contains(id))
+            .collect::<HashSet<u32>>()
+            .into_iter()
             .collect(),
         finishable: HashMap::new(),
     };

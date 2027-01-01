@@ -119,7 +119,9 @@ jobs:
         with:
           rustflags: ""
       # Run from the repo root so it resolves ./scripts/lua + ./scripts/tests.
-      - run: cargo run --locked -p content-test
+      # --disconnect-gate also explores every quest script for a disconnect
+      # that leaves a quest stuck or pays a reward twice (#969).
+      - run: cargo run --locked -p content-test -- --disconnect-gate
 
   # smoke boots each service in `--smoke` mode against a throwaway MariaDB DB and
   # asserts a SMOKE_OK marker + exit 0 (a bind/config/DB/catalog-load failure is

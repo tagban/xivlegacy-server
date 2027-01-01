@@ -68,6 +68,12 @@ struct Args {
     /// stays that of the specs.
     #[arg(long)]
     disconnect: bool,
+
+    /// CI gate: explore every quest script as `--disconnect` does (no
+    /// walkthrough replay) and fail when a disconnect can leave a quest
+    /// that can't be finished (STUCK) or pay a reward twice (PAID TWICE).
+    #[arg(long)]
+    disconnect_gate: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -163,9 +169,11 @@ fn main() -> anyhow::Result<()> {
     );
     if args.disconnect {
         println!("{disconnect_findings} disconnect finding(s) in the walkthroughs\n");
+    }
+    let mut gate_failures = 0usize;
+    if args.disconnect || args.disconnect_gate {
         let rows = walkthrough::quest_rows(&script_root);
-        let mut scanned = 0usize;
-        let mut found = 0usize;
+        let mut jobs = Vec::new();
         for rel in walkthrough::quest_files(&script_root) {
             if let Some(filter) = &args.filter
                 && !rel.contains(filter.as_str())
@@ -184,11 +192,47 @@ fn main() -> anyhow::Result<()> {
                 println!("  SKIP  {rel}: not in gamedata_quests");
                 continue;
             };
-            scanned += 1;
-            match disconnect::explore(&script_root, &rel, *quest_id, *level) {
-                Ok(findings) => {
+            jobs.push((rel, *quest_id, *level));
+        }
+        // Each script gets its own engine, so the scripts spread over the
+        // cores; the report keeps the file order.
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<std::sync::Mutex<Option<disconnect::Explored>>> =
+            jobs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        // CONTENT_TEST_THREADS overrides (a machine short on memory).
+        let workers = std::env::var("CONTENT_TEST_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map_or(1, |n| n.get())
+                    .min(8)
+            })
+            .max(1);
+        std::thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((rel, quest_id, level)) = jobs.get(i) else {
+                            break;
+                        };
+                        let result = disconnect::explore(&script_root, rel, *quest_id, *level);
+                        *results[i].lock().unwrap() = Some(result);
+                    }
+                });
+            }
+        });
+        let scanned = jobs.len();
+        let mut found = 0usize;
+        for ((rel, _, _), result) in jobs.iter().zip(results) {
+            match result.into_inner().unwrap() {
+                Some(Ok(findings)) => {
                     for f in findings {
                         found += 1;
+                        if f.problems.iter().any(|p| disconnect::blocks_ci(p)) {
+                            gate_failures += 1;
+                        }
                         println!(
                             "  SCAN  {} cut {} in {}: {}",
                             f.quest,
@@ -198,10 +242,22 @@ fn main() -> anyhow::Result<()> {
                         );
                     }
                 }
-                Err(e) => println!("  SCAN  {rel}: explore failed: {e}"),
+                Some(Err(e)) => {
+                    // A script the explorer can't run is a gap in the gate.
+                    gate_failures += 1;
+                    println!("  SCAN  {rel}: explore failed: {e}");
+                }
+                None => {
+                    gate_failures += 1;
+                    println!("  SCAN  {rel}: explore didn't run");
+                }
             }
         }
         println!("{found} disconnect finding(s) over {scanned} quest script(s)");
+    }
+    if args.disconnect_gate && gate_failures > 0 {
+        println!("{gate_failures} STUCK or PAID TWICE finding(s): see #969");
+        std::process::exit(1);
     }
     if failed > 0 {
         std::process::exit(1);
