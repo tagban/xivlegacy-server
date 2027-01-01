@@ -21489,33 +21489,67 @@ async fn a_missed_swing_still_pulls_the_monster() {
 }
 
 /// Cover: the monster's swings at a Covered player land on the paladin
-/// who covered them.
+/// who covered them, and stop once the paladin is out of the party (#1003).
 #[tokio::test]
 async fn covered_players_melee_hits_land_on_their_paladin() {
-    let (world, registry, zone) = party_hook_zone().await;
-    put_status(&registry, 1, 223173, "covered", 4105, 3).await;
-    for _ in 0..30 {
-        dispatch_battle_event(
-            &BattleEvent::ResolveAutoAttack {
-                attacker_actor_id: 2,
-                defender_actor_id: 1,
-            },
-            &registry,
-            &world,
-            &zone,
-            None,
-            None,
-        )
+    // Own ids: the party table is process-wide.
+    let (ally, mob, pld) = (9341u32, 9342u32, 9343u32);
+    crate::parties::join_for_test(pld, ally).expect("party");
+    let (world, registry, zone, _lua, _db, _catalog) =
+        party_scene(&[(ally, 0.0, 3), (pld, 2.0, 16)]).await;
+    let mut m = Character::new(mob);
+    m.chara.hp = 1000;
+    m.chara.max_hp = 1000;
+    m.chara.level = 50;
+    m.base.zone_id = 100;
+    registry
+        .insert(ActorHandle::new(mob, ActorKindTag::BattleNpc, 100, 0, m))
         .await;
-    }
+    put_status(&registry, ally, 223173, "covered", 4105, pld).await;
+    let swing = |n: usize| {
+        let (registry, world, zone) = (registry.clone(), world.clone(), zone.clone());
+        async move {
+            for _ in 0..n {
+                dispatch_battle_event(
+                    &BattleEvent::ResolveAutoAttack {
+                        attacker_actor_id: mob,
+                        defender_actor_id: ally,
+                    },
+                    &registry,
+                    &world,
+                    &zone,
+                    None,
+                    None,
+                )
+                .await;
+            }
+        }
+    };
+    let (ally_hp, pld_hp) = (hp_of(&registry, ally).await, hp_of(&registry, pld).await);
+    swing(30).await;
     assert_eq!(
-        hp_of(&registry, 1).await,
-        1000,
+        hp_of(&registry, ally).await,
+        ally_hp,
         "the covered player takes nothing"
     );
     assert!(
-        hp_of(&registry, 3).await < 1000,
+        hp_of(&registry, pld).await < pld_hp,
         "the paladin takes the hits"
+    );
+
+    // Out of the party, the paladin no longer covers them, though
+    // Covered is still on its timer.
+    crate::parties::leave_for_test(pld);
+    let pld_hp = hp_of(&registry, pld).await;
+    swing(30).await;
+    assert!(
+        hp_of(&registry, ally).await < ally_hp,
+        "the hits land on the player again"
+    );
+    assert_eq!(
+        hp_of(&registry, pld).await,
+        pld_hp,
+        "the former party member takes nothing"
     );
 }
 

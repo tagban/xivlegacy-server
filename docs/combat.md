@@ -500,5 +500,9 @@ The audit of all 103 effects, with what each one changes, is the table in
 - Ammo use, so Refill has nothing to refill.
 - Cover redirects only auto-attacks and single-target melee commands;
   multi-hit and AoE interactions are untested (pmeteor's own notes doubt them).
+  A hit is redirected only while the paladin is alive, in the covered
+  player's party, in the same zone and within 8 yalms (client text); leaving
+  the party, dying or walking off ends the redirect at once, and the statuses
+  run out on their 15-second timer.
 - Real player growth curves (the stat table above is a placeholder).
 - Crit potency and crit resilience (pmeteor has them commented out).
