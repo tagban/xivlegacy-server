@@ -5716,6 +5716,29 @@ impl PacketProcessor {
         );
     }
 
+    /// Reply to the client's `playerWork/questCompleteS` 0x012F request:
+    /// the journal's History categories ask for the finished-quest bits of
+    /// their quest range (#1024). Only the requested window is sent, from
+    /// the player's own completion bitstream.
+    async fn send_completed_quests(&self, player_id: u32, from: u16, to: u16) {
+        let Some(handle) = self.registry.get(player_id).await else {
+            return;
+        };
+        let Some(client) = self.world.client(handle.session_id).await else {
+            return;
+        };
+        let (mut sub, from, to) = {
+            let c = handle.character.read().await;
+            let done = &c.quest_journal.completed;
+            crate::packets::send::player::build_quest_complete_bits(player_id, from, to, |bit| {
+                done.get(bit)
+            })
+        };
+        sub.set_target_id(handle.session_id);
+        client.send_bytes(sub.to_bytes()).await;
+        tracing::debug!(player = player_id, from, to, "questCompleteS bits sent");
+    }
+
     /// Reply to the client's `charaWork/exp` 0x012F request: the level and
     /// level cap of every class, which the Attributes window (header and
     /// Classes tab) reads. Unanswered, it showed "Level: 0" (#808).
@@ -8215,6 +8238,17 @@ impl PacketProcessor {
                         self.send_achieved_aetheryte(source, bit_from, bit_to).await;
                     }
                     "charaWork/exp" => self.send_class_levels(source).await,
+                    crate::packets::send::player::QUEST_COMPLETE_TARGET => {
+                        tracing::debug!(
+                            source = source,
+                            from = bit_from,
+                            to = bit_to,
+                            bitfield = is_bitfield,
+                            raw = %sub.data.iter().take(40).map(|b| format!("{b:02X}")).collect::<String>(),
+                            "RX 0x012F work-sync: questCompleteS",
+                        );
+                        self.send_completed_quests(source, bit_from, bit_to).await;
+                    }
                     _ => {
                         tracing::debug!(
                             source = source,
