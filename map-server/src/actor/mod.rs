@@ -253,6 +253,8 @@ pub struct CharaState {
     // matching PlayerState fields stay as the login DTO shape and
     // are copied into CharaState when the player loads.
     pub has_chocobo: bool,
+    /// Owns a goobbue mount; sent at zone-in so the icon offers it (#988).
+    pub has_goobbue: bool,
     pub mount_state: u8,
     pub chocobo_appearance: u8,
     pub chocobo_name: String,
@@ -446,6 +448,7 @@ impl Default for CharaState {
             time_of_death_utc: 0,
             respawn_disabled: false,
             has_chocobo: false,
+            has_goobbue: false,
             mount_state: 0,
             chocobo_appearance: 0,
             chocobo_name: String::new(),

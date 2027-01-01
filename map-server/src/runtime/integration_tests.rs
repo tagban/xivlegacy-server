@@ -23020,3 +23020,91 @@ async fn gcl103_aleport_scene_fades_in_where_you_stand() {
         "processEvent005_NQ must get `true` (fade in where you stand), got {scene:?}"
     );
 }
+
+/// The zone-in bundle tells the client the player owns a goobbue only when
+/// they do (#988): without it the chocobo icon never offers the goobbue.
+async fn goobbue_flags_in_zone_in(has_goobbue: bool) -> usize {
+    use crate::data::Session;
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let db = Arc::new(crate::database::Database::open(tempdb()).await.expect("db"));
+    use common::db::ConnCallExt;
+    db.conn_for_test()
+        .call_db(|c| {
+            c.execute(
+                "INSERT INTO characters (id, userId, slot, serverId, name) VALUES (42, 0, 0, 0, 'Rider')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let mut zone = Zone::new(
+        181,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    zone.core.add_actor(
+        StoredActor {
+            actor_id: 42,
+            kind: ActorKind::Player,
+            position: Vector3::ZERO,
+            grid: (0, 0),
+            is_alive: true,
+        },
+        &mut ob,
+    );
+    world.register_zone(zone).await;
+    let mut player = Character::new(42);
+    player.chara.has_goobbue = has_goobbue;
+    registry
+        .insert(ActorHandle::new(42, ActorKindTag::Player, 181, 99, player))
+        .await;
+    let mut session = Session::new(99);
+    session.current_zone_id = 181;
+    world.upsert_session(session).await;
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(8192);
+    world.register_client(99, ClientHandle::new(99, tx)).await;
+
+    world
+        .send_zone_in_bundle(&registry, &db, None, 99, 0x02, false)
+        .await;
+
+    let mut flags = 0;
+    while let Ok(bytes) = rx.try_recv() {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                break;
+            };
+            if sub.header.source_id == 42
+                && sub.game_message.opcode == crate::packets::opcodes::OP_SET_HAS_GOOBBUE
+            {
+                assert_eq!(sub.data.first(), Some(&1));
+                flags += 1;
+            }
+        }
+    }
+    flags
+}
+
+#[tokio::test]
+async fn zone_in_sends_the_goobbue_flag_to_an_owner() {
+    assert_eq!(goobbue_flags_in_zone_in(true).await, 1);
+}
+
+#[tokio::test]
+async fn zone_in_sends_no_goobbue_flag_without_one() {
+    assert_eq!(goobbue_flags_in_zone_in(false).await, 0);
+}

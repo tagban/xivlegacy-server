@@ -3115,14 +3115,23 @@ impl WorldManager {
         ));
         // The player's own chocobo, as Meteor's `CreatePlayerRelatedPackets`
         // sends it: the client keeps the name and fills it into its own
-        // lines ("You call <name>.", #981), which were blank without it.
-        let (has_chocobo, chocobo_name) = {
+        // chocobo lines (26001-26003, #981), which were blank without it.
+        // The goobbue flag goes with it: without it the client never offers
+        // the goobbue from the chocobo icon (#988).
+        let (has_chocobo, has_goobbue, chocobo_name) = {
             let c = actor_handle.character.read().await;
-            (c.chara.has_chocobo, c.chara.chocobo_name.clone())
+            (
+                c.chara.has_chocobo,
+                c.chara.has_goobbue,
+                c.chara.chocobo_name.clone(),
+            )
         };
         if has_chocobo && !chocobo_name.is_empty() {
             subpackets.push(tx::player::build_set_chocobo_name(actor_id, &chocobo_name));
             subpackets.push(tx::player::build_set_has_chocobo(actor_id, true));
+        }
+        if has_goobbue {
+            subpackets.push(tx::player::build_set_has_goobbue(actor_id, true));
         }
         // Real achievement state at login/zone-in. `chara_id == session_id`
         // in this server's lobby flow, so the session id keys the DB reads.
