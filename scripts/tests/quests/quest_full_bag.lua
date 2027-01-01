@@ -34,8 +34,8 @@ describe("Quest gives with a full bag", function()
         w:fillBag(0)
 
         w:talk(1000368)
-            :expectRemoveItem(11000045, 1)
             :expectDelegate("processEvent030"):ack()
+            :expectRemoveItem(11000045, 1)
             :expectAddItem(11000046, 1)
     end)
 

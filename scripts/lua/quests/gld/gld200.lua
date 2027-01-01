@@ -244,9 +244,9 @@ function onTalk(player, quest, npc, eventName)
 		if (hasItem(player, ITEM_ZSSAPA_BROOCH)) then
 			-- gld20040: the brooch, and F'lhaminn at the door. It ends on
 			-- an after-warp fade.
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent040");
 			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_ZSSAPA_BROOCH, 1);
 			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_IDEAL_SKETCH, 1);
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent040");
 			quest:StartSequence(SEQ_040);
 			player:EndEvent();
 			GetWorldManager():DoZoneChange(player, GUILD_ZONE, nil, 0, 15, COLBERNOUX_SPOT[1], COLBERNOUX_SPOT[2], COLBERNOUX_SPOT[3], COLBERNOUX_SPOT[4]);

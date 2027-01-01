@@ -173,8 +173,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_015 and npcClassId == ENPC_ELECOTTE) then
 		if (bag:HasItem(ITEM_HEARTSTRIKE_REPLICA, 1)) then
 			-- gld30615: the replica, and Colbernoux's return.
-			bag:RemoveItem(ITEM_HEARTSTRIKE_REPLICA, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
+			bag:RemoveItem(ITEM_HEARTSTRIKE_REPLICA, 1);
 			quest:StartSequence(SEQ_020);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010_2");

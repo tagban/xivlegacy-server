@@ -185,11 +185,11 @@ function onTalk(player, quest, npc, eventName)
 			-- It ends on an after-warp fade.
 			-- Room first (#918): a full bag changes nothing; make room and talk again.
 			if (not questBagHasRoom(player, {{ITEM_ARMOR_REMNANTS, 1}}, {{ITEM_REPAIRED_ARMOR, 1}, {ITEM_DAMAGED_ARMOR, 1}})) then player:EndEvent(); return; end
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
 			bag:RemoveItem(ITEM_REPAIRED_ARMOR, 1);
 			if (bag:HasItem(ITEM_DAMAGED_ARMOR)) then
 				bag:RemoveItem(ITEM_DAMAGED_ARMOR, 1);
 			end
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
 			bag:AddItem(ITEM_ARMOR_REMNANTS, 1, 1);
 			quest:StartSequence(SEQ_030);
 			player:EndEvent();
@@ -205,10 +205,10 @@ function onTalk(player, quest, npc, eventName)
 	elseif (npcClassId == ENPC_HEREWARD and seq == SEQ_033) then
 		if (bag:HasItem(ITEM_REPAIRED_ARMOR)) then
 			-- The new armor: he sends you to the stables in it.
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent033_3");
 			if (bag:HasItem(ITEM_ARMOR_REMNANTS)) then
 				bag:RemoveItem(ITEM_ARMOR_REMNANTS, 1);
 			end
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent033_3");
 			quest:StartSequence(SEQ_035);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent033_2");

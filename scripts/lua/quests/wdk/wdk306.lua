@@ -181,8 +181,11 @@ function onTalk(player, quest, npc, eventName)
 			-- He takes yours; wdk30620: Marcelloix is back with leave. It ends
 			-- on an after-warp fade.
 			callClientFunction(player, "delegateEvent", player, quest, "processEventS002_2");
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 			bag:RemoveItem(ITEM_FAIRWEATHER_FETISH, 1);
-			afterWarpScene(player, quest, "processEvent020", SEQ_020, ORCHARD_SPOT);
+			quest:StartSequence(SEQ_020);
+			player:EndEvent();
+			warpTo(player, ORCHARD_SPOT);
 			return;
 		end
 		-- Not made one yet: his own fetish.

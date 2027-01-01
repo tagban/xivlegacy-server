@@ -180,8 +180,8 @@ function onTalk(player, quest, npc, eventName)
 	elseif (seq == SEQ_010 and npcClassId == ENPC_DEAUSTIE) then
 		if (itemCount(player, ITEM_GLOVES) >= GLOVES_NEEDED) then
 			-- wvr30610: the gloves, the prince and his love.
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_GLOVES, GLOVES_NEEDED);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_GLOVES, GLOVES_NEEDED);
 			quest:StartSequence(SEQ_020);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_2");

@@ -121,8 +121,8 @@ function onTalk(player, quest, npc)
 	elseif (classId == NOLAN and sequence == SEQ_015) then
 		-- cauldron-shaped buildings, and no sthalite in any of them
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_015");
-		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(COBLYN_CHOLER, 1);
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(COBLYN_CHOLER, 1);
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();

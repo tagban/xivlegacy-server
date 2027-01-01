@@ -157,8 +157,8 @@ function onTalk(player, quest, npc, eventName)
 		local go = callClientFunction(player, "delegateEvent", player, quest, "processEvent015_6");
 		if (go == 1 and hasItem(player, ITEM_MEDICINE)) then
 			-- alc20020: Damielliot stirs, briefly (after-warp fade).
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_MEDICINE, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_MEDICINE, 1);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, ULDAH_ZONE, SLYHHIA_SPOT);

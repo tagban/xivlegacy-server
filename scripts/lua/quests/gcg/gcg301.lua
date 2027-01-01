@@ -74,9 +74,9 @@ function onTalk(player, quest, npc)
 	elseif (classId == DYRSTBROD and sequence == SEQ_010) then
 		-- old leather made new
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
+		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(LEATHER_SCRAP, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(HYPNOTIC_SCALES, 1);
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();

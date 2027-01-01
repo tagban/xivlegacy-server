@@ -138,8 +138,8 @@ function onTalk(player, quest, npc, eventName)
 		if (player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_SALVE, 1)) then
 			-- The salve, and Damielliot wakes (alc30610, alc30620,
 			-- after-warp fade).
-			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_SALVE, 1);
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
+			player:GetItemPackage(INVENTORY_NORMAL):RemoveItem(ITEM_SALVE, 1);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, ULDAH_ZONE, SICKROOM_SPOT);
