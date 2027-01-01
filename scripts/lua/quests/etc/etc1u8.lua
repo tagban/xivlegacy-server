@@ -125,8 +125,9 @@ function loseEtc1u8Fight(player, timedOut)
 	questBattle.leave(player, FIGHT);
 end
 
+-- The journal's Quest Items (#995): slot 1 lists the ring (ITEM_RING) while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_RING) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

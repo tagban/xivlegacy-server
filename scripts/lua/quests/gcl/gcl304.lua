@@ -173,8 +173,9 @@ function onPush(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- The journal's Quest Items (#995): slot 1 lists the coblyn choler (COBLYN_CHOLER) while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(COBLYN_CHOLER) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -255,8 +255,12 @@ function onPush(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- The journal's Quest Items (#995): slot 1 Garuda's plume, slot 2 the
+-- tempest key, each while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(GARUDA_PLUME), held(TEMPEST_KEY), 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

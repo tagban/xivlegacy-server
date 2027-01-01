@@ -129,8 +129,12 @@ function onPush(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- The journal's Quest Items (#995): slots 1-3 the three balloon parts
+-- (11000409-11000411, in BALLOON_PARTS), each while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(11000409), held(11000410), held(11000411), 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
