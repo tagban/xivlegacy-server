@@ -3454,7 +3454,7 @@ mod tests {
         assert_eq!(markers(92, [0; 4]), vec![Int32(11_000_101)]);
 
         // getJournalInformation: (0, CUL*5, MSK*5) from the SEQ_007
-        // counters.
+        // counters, and 0 in the two slots the quest doesn't use.
         let info = engine
             .call_quest_getter(
                 &script_path,
@@ -3463,7 +3463,10 @@ mod tests {
                 handle_at(7, [0, 1, 4, 0]),
             )
             .expect("info getter should run");
-        assert_eq!(info, vec![Int32(0), Int32(5), Int32(20)]);
+        assert_eq!(
+            info,
+            vec![Int32(0), Int32(5), Int32(20), Int32(0), Int32(0)]
+        );
     }
 
     #[test]
