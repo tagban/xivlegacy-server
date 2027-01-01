@@ -88,10 +88,10 @@ local LAST_MARK = MARKS[#MARKS].class;
 -- Louisoix's summons, then the reward. Nothing is saved until the end, so
 -- a disconnect during either window leaves the step to do again (#969).
 local function finish(player, quest)
+	-- The client's sqrwa runs this quest's processAfterQuestRewardWidget
+	-- itself after the widget (the line that Sum6w0 can now be started);
+	-- calling it again from here showed that line twice.
 	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
-	-- "The battle for The Raven, Nevermore can be initiated from the
-	-- airship landing in Gridania."
-	callClientFunction(player, "delegateEvent", player, quest, "processAfterQuestRewardWidget");
 	player:EndEvent();
 	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:CompleteQuest(quest);
