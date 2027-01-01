@@ -143,13 +143,20 @@ MAIN = {
 
 -- Map markers (client marker block 11030201): each points at the next
 -- cutscene, wdk306<n>0 = processEvent0<n>0; steps between scenes have none.
+-- The client's markers (checked in the journal map, #1007): 01/02 the
+-- Acorn Orchard, 03 Nonolato, 04 Wybir at Quarrymill, 06 A'naidjaa, 07 the
+-- ??? on the Mirror's bank, 08 Marcelloix there. 05 (Sthalmann, in Limsa)
+-- is not this quest's.
 MARKERS = {
 	[SEQ_000] = 11030201;
 	[SEQ_010] = 11030202;
-	[SEQ_030] = 11030203;
-	[SEQ_040] = 11030204;
-	[SEQ_045] = 11030205;
-	[SEQ_055] = 11030206;
+	[SEQ_020] = 11030203;
+	[SEQ_023] = 11030204;
+	[SEQ_030] = 11030206;
+	[SEQ_040] = 11030207;
+	[SEQ_045] = 11030207;
+	[SEQ_050] = 11030207;
+	[SEQ_055] = 11030208;
 };
 
 function onStart(player, quest)
