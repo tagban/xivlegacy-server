@@ -680,6 +680,61 @@ mod tests {
         assert_eq!(compose(&m, &id), m);
     }
 
+    /// Needs the 1.23b install: load time and size of every field area
+    /// (`XIV_CLIENT=... cargo test terrain::tests::field_load_cost -- --ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn field_load_cost() {
+        let dir = std::env::var_os("XIV_CLIENT").expect("XIV_CLIENT");
+        let data = PathBuf::from(dir).join("data");
+        let t = Terrain {
+            data: data.clone(),
+            layouts: OnceLock::new(),
+            areas: Mutex::new(HashMap::new()),
+        };
+        let mut names: Vec<_> = t
+            .layouts()
+            .keys()
+            .filter(|k| k.contains("_fld"))
+            .cloned()
+            .collect();
+        names.sort();
+        // Resident size (MB) of this process, from `ps`.
+        let rss = || {
+            let out = std::process::Command::new("ps")
+                .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout)
+                .trim()
+                .parse::<u64>()
+                .unwrap_or(0)
+                / 1024
+        };
+        if let Ok(only) = std::env::var("TERRAIN_ONLY") {
+            names.retain(|n| only.split(',').any(|o| o == n));
+        }
+        let mut kept = Vec::new();
+        for name in names {
+            let before = rss();
+            let start = std::time::Instant::now();
+            let bytes = std::fs::read(&t.layouts()[&name]).unwrap();
+            let area = Area::load(&data, &bytes);
+            let ms = start.elapsed().as_millis();
+            drop(bytes);
+            let tris: usize = area
+                .as_ref()
+                .map_or(0, |a| a.cells.values().map(Vec::len).sum());
+            let after = rss();
+            println!(
+                "{name}: {ms} ms, {tris} triangles, RSS {before} -> {after} MB (+{})",
+                after.saturating_sub(before)
+            );
+            kept.push(area);
+        }
+        println!("all kept: RSS {} MB", rss());
+    }
+
     /// Needs the 1.23b install: `XIV_CLIENT=... cargo test terrain -- --ignored`.
     /// Heights from `tools/terrain/xivterrain.py` for the same points.
     #[test]
