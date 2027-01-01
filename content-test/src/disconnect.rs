@@ -336,6 +336,21 @@ pub fn blocks_ci(problem: &str) -> bool {
     problem.starts_with("STUCK") || problem.starts_with("PAID TWICE")
 }
 
+/// What a script author should do about a problem that fails the gate.
+pub fn advice(problem: &str) -> &'static str {
+    if problem.starts_with("STUCK") {
+        "a disconnect during this step's scenes saves a state no step can \
+         leave: change the sequence (StartSequence) before the scene, or let \
+         onStateChange mark an NPC whose talk finishes the step from that save"
+    } else if problem.starts_with("PAID TWICE") {
+        "a disconnect during this step's scenes keeps the reward while the \
+         step can be done again: give EXP, gil and items after the last scene, \
+         in the same batch as StartSequence or CompleteQuest"
+    } else {
+        "the explorer couldn't run this script; fix the error above"
+    }
+}
+
 /// Catalog ids marked Unique (`isRare`) in the repo's `gamedata_items`
 /// data file: the server won't give one the player already holds.
 fn unique_items(script_root: &Path) -> &'static HashSet<u32> {

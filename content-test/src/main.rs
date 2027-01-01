@@ -230,9 +230,6 @@ fn main() -> anyhow::Result<()> {
                 Some(Ok(findings)) => {
                     for f in findings {
                         found += 1;
-                        if f.problems.iter().any(|p| disconnect::blocks_ci(p)) {
-                            gate_failures += 1;
-                        }
                         println!(
                             "  SCAN  {} cut {} in {}: {}",
                             f.quest,
@@ -240,12 +237,30 @@ fn main() -> anyhow::Result<()> {
                             f.step,
                             f.problems.join("; ")
                         );
+                        let mut advised = Vec::new();
+                        for p in f.problems.iter().filter(|p| disconnect::blocks_ci(p)) {
+                            gate_failures += 1;
+                            let advice = disconnect::advice(p);
+                            if !advised.contains(&advice) {
+                                advised.push(advice);
+                                println!("        fix: {advice}");
+                            }
+                            if args.disconnect_gate && std::env::var_os("GITHUB_ACTIONS").is_some()
+                            {
+                                // An annotation on the script in the PR's checks.
+                                println!(
+                                    "::error file=scripts/lua/quests/{}.lua,title=Disconnect in {}::{}: {p}. {advice} (see content-test/src/disconnect.rs)",
+                                    f.quest, f.step, f.quest
+                                );
+                            }
+                        }
                     }
                 }
                 Some(Err(e)) => {
                     // A script the explorer can't run is a gap in the gate.
                     gate_failures += 1;
                     println!("  SCAN  {rel}: explore failed: {e}");
+                    println!("        fix: {}", disconnect::advice("explore failed"));
                 }
                 None => {
                     gate_failures += 1;
@@ -256,7 +271,10 @@ fn main() -> anyhow::Result<()> {
         println!("{found} disconnect finding(s) over {scanned} quest script(s)");
     }
     if args.disconnect_gate && gate_failures > 0 {
-        println!("{gate_failures} STUCK or PAID TWICE finding(s): see #969");
+        println!(
+            "{gate_failures} STUCK or PAID TWICE finding(s): each SCAN line names the quest \
+             script, the step (hook and NPC class) and the state a disconnect saves (#969)"
+        );
         std::process::exit(1);
     }
     if failed > 0 {
