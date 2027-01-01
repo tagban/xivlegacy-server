@@ -178,6 +178,10 @@ function onTalk(player, quest, npc, eventName)
 			quest:StartSequence(SEQ_020);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent010_2");
+			-- Made and then lost (an older disconnect during the hand-in,
+			-- #969): the materials again, to make another.
+			questRegiveMaterials(player, ITEM_HEARTSTRIKE_REPLICA,
+				{{ITEM_PURE_METAL_ORE, 1}, {ITEM_GLASS_SHARDS, 1}, {ITEM_SILVERWATER, 1}});
 		end
 	elseif (seq == SEQ_040 and npcClassId == ENPC_COLBERNOUX) then
 		-- Payment, and Colbernoux asks to be alone.

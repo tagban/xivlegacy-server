@@ -164,6 +164,9 @@ function onTalk(player, quest, npc, eventName)
 			warpTo(player, ULDAH_ZONE, SLYHHIA_SPOT);
 			return;
 		end
+		-- Made and then lost (an older disconnect during the hand-in, #969):
+		-- the mole again, to make another.
+		questRegiveMaterials(player, ITEM_MEDICINE, {{ITEM_MOLE, 1}});
 	elseif (seq == SEQ_020 and npcClassId == ENPC_NOGELOIX) then
 		-- alc20030: the assessor turned away, and payment.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030");

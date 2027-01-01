@@ -198,6 +198,9 @@ function onTalk(player, quest, npc, eventName)
 		end
 		-- Not repaired yet.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020_10");
+		-- Repaired and then lost (an older disconnect during the hand-in,
+		-- #969): the damaged armor again, to mend another.
+		questRegiveMaterials(player, ITEM_REPAIRED_ARMOR, {{ITEM_DAMAGED_ARMOR, 1}});
 	elseif (npcClassId == ENPC_HEREWARD and seq == SEQ_030) then
 		-- More of the same leather, and bring the armor back for a look.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent033");

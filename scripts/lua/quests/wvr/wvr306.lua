@@ -185,6 +185,10 @@ function onTalk(player, quest, npc, eventName)
 			quest:StartSequence(SEQ_020);
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent005_2");
+			-- The step needed all ten pairs, so fewer here were lost (an
+			-- older disconnect during the hand-in, #969): back to the mines,
+			-- where the silk and the recipe are.
+			quest:StartSequence(SEQ_009);
 		end
 	elseif (seq == SEQ_030 and npcClassId == ENPC_DEAUSTIE) then
 		-- wvr30630: the Sunsilk Troupe's secret, and payment.

@@ -253,6 +253,9 @@ function onTalk(player, quest, npc, eventName)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030_2");
+		-- Made and then lost (an older disconnect during the hand-in, #969):
+		-- the nuggets again, to make another.
+		questRegiveMaterials(player, ITEM_ZSSAPA_BROOCH, {{ITEM_SILVER_NUGGETS, 1}});
 	elseif (seq == SEQ_040 and npcClassId == ENPC_FLHAMINN) then
 		-- Her broken brooch, and the Echo (1 = look into her past).
 		local echo = callClientFunction(player, "delegateEvent", player, quest, "processEvent045");

@@ -146,6 +146,9 @@ function onTalk(player, quest, npc, eventName)
 			return;
 		end
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent009_2");
+		-- Made and then lost (an older disconnect during the hand-in, #969):
+		-- the poultice again, to make another.
+		questRegiveMaterials(player, ITEM_SALVE, {{ITEM_POULTICE, 1}});
 	elseif (seq == SEQ_020 and npcClassId == ENPC_NOGELOIX) then
 		-- alc30630: the news, and payment.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent030");
