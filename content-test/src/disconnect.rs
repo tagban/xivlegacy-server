@@ -360,8 +360,8 @@ pub fn advice(problem: &str) -> &'static str {
     } else if problem.starts_with("KEPT STORY ITEMS") {
         "a drop leaves this quest's story items in the bag: list them (id and \
          the most the quest gives) under the quest in QUEST_STORY_ITEMS in \
-         scripts/lua/quest.lua and call returnQuestItems(player, quest) from \
-         onFinish when it isn't completed; an item kept on purpose goes in \
+         scripts/lua/quest.lua and call returnQuestItems(player, quest, completed) \
+         first thing in onFinish(player, quest, completed); an item kept on purpose goes in \
          KEPT_ON_DROP with the reason"
     } else if problem.starts_with("KEPT PAYOUT") {
         "dropping the quest here keeps a payout a retake pays again: pay EXP, \
@@ -996,7 +996,6 @@ pub fn abandon(
     let mut seen: HashSet<String> = HashSet::new();
     let mut findings = Vec::new();
     let mut reported: HashSet<String> = HashSet::new();
-    // Story items any drop keeps, reported once for the quest.
     // Story items any drop keeps (most kept of each), reported once for the quest.
     let mut story_kept: std::collections::BTreeMap<u32, i32> = Default::default();
     let mut capped = false;

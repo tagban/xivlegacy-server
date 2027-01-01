@@ -7174,19 +7174,6 @@ pub(crate) async fn send_inventory_package_update(
     send_inventory_bracket(actor_id, cap, package_code, middle, registry, world).await;
 }
 
-/// `package:RemoveItem(catalogId[, quantity])` drain. Removes up to
-/// `quantity` of `catalog_id` from `item_package`, walking the matching
-/// stacks back-to-front (highest slot first, mirroring
-/// `ItemPackage::remove`): a stack larger than the remaining count is
-/// decremented in place (`db.set_quantity`); a stack that fully drains is
-/// deleted (`db.remove_item`). The stacks after an emptied one then move
-/// down to close the hole (`realign_after_remove`, saved with
-/// `db.update_item_positions`), as the bag itself does. The client gets a
-/// `ListX01` for each stack with a new count or slot and a `RemoveX01` for
-/// each slot past the new end, in one no-wipe bracket.
-///
-/// `world: None` keeps the DB-only behaviour for callers without a live
-/// zone (integration tests, batch tooling).
 /// `LuaCommand::TakeBackItem`: up to `quantity` of the item, from the
 /// key-item bag first, then the normal bag, each counted before it is
 /// taken from, so the two never take more than `quantity` together (#980).
@@ -7215,6 +7202,19 @@ pub async fn apply_take_back_item(
     }
 }
 
+/// `package:RemoveItem(catalogId[, quantity])` drain. Removes up to
+/// `quantity` of `catalog_id` from `item_package`, walking the matching
+/// stacks back-to-front (highest slot first, mirroring
+/// `ItemPackage::remove`): a stack larger than the remaining count is
+/// decremented in place (`db.set_quantity`); a stack that fully drains is
+/// deleted (`db.remove_item`). The stacks after an emptied one then move
+/// down to close the hole (`realign_after_remove`, saved with
+/// `db.update_item_positions`), as the bag itself does. The client gets a
+/// `ListX01` for each stack with a new count or slot and a `RemoveX01` for
+/// each slot past the new end, in one no-wipe bracket.
+///
+/// `world: None` keeps the DB-only behaviour for callers without a live
+/// zone (integration tests, batch tooling).
 pub async fn apply_remove_item(
     actor_id: u32,
     item_package: u16,

@@ -483,6 +483,7 @@ impl PacketProcessor {
         // `apply_send_mount_appearance`, …) can mutate via the
         // registry without routing through Player helpers.
         character.chara.has_chocobo = loaded.chocobo.has_chocobo;
+        character.chara.has_goobbue = loaded.chocobo.has_goobbue;
         character.chara.chocobo_appearance = loaded.chocobo.chocobo_appearance;
         character.chara.chocobo_name = loaded.chocobo.chocobo_name.clone();
         // Grand Company hydration. Same motivation as the chocobo
