@@ -51,6 +51,7 @@ SEQ_000					= 0;	-- Recover the eggs and bring them in sets.
 -- Quest flags: rings earned (0-4, in RINGS order), caps given (5-8)
 FLAG_RING				= 0;
 FLAG_CAP				= 5;
+FLAG_MOTLEY				= 9;	-- the thief's motley egg is out (given, not yet used in a set)
 COUNTER_EGG				= 0;	-- minute stamp of the Dreamer's last egg
 
 -- Eggs
@@ -235,7 +236,7 @@ local function weighSet(data, player, fancyId, colors, motley)
 	return best;
 end
 
-local function takeSet(player, set)
+local function takeSet(player, data, set)
 	local b = bag(player);
 	for i = 1, 5 do
 		if (set.colors[i] > 0) then
@@ -247,6 +248,8 @@ local function takeSet(player, set)
 	end
 	if (set.motley) then
 		b:RemoveItem(MOTLEY_EGG, 1);
+		-- Used: the thief may part with another.
+		data:ClearFlag(FLAG_MOTLEY);
 	end
 end
 
@@ -282,20 +285,26 @@ local function tradeSet(player, quest, ev, data)
 	if (refuseHeldUnique(player, {set.item})) then
 		return;
 	end
-	takeSet(player, set);
+	-- The scenes first; the eggs, the flag and the gift change together
+	-- after the last one, so a disconnect during them changes nothing
+	-- (#969).
 	event(player, quest, "processEvent005" .. ev.sfx);
 	if (set.kind == "ring") then
 		event(player, quest, "processEvent005_3" .. ev.sfx);
-		data:SetFlag(FLAG_RING + set.ring - 1);
 	elseif (set.kind == "cap") then
 		event(player, quest, "processEvent005_1" .. ev.sfx);
-		data:SetFlag(FLAG_CAP + set.cap - 1);
 	elseif (set.kind == "had") then
 		event(player, quest, "processEvent005_2" .. ev.sfx, true);
 	elseif (set.kind == "odd") then
 		event(player, quest, "processEvent005_4" .. ev.sfx);
 	else
 		event(player, quest, "processEvent005_1" .. ev.sfx);
+	end
+	takeSet(player, data, set);
+	if (set.kind == "ring") then
+		data:SetFlag(FLAG_RING + set.ring - 1);
+	elseif (set.kind == "cap") then
+		data:SetFlag(FLAG_CAP + set.cap - 1);
 	end
 	bag(player):AddItem(set.item, set.count, 1);
 end
@@ -343,12 +352,15 @@ local function hintTalk(player, quest, ev)
 	event(player, quest, "processEvent000_2" .. ev.sfx, caves[math.random(#caves)]);
 end
 
-local function thiefTalk(player, quest, ev)
-	if (bag(player):HasItem(MOTLEY_EGG, 1)) then
+-- One motley egg out at a time: a new one only after a set uses the last,
+-- so selling it and asking again earns nothing.
+local function thiefTalk(player, quest, ev, data)
+	if (data:GetFlag(FLAG_MOTLEY) or bag(player):HasItem(MOTLEY_EGG, 1)) then
 		event(player, quest, "processEvent000_5" .. ev.sfx, 1, 0, 0);
 	else
 		event(player, quest, "processEvent000_5" .. ev.sfx, 0, 0, 0);
 		bag(player):AddItem(MOTLEY_EGG, 1, 1);
+		data:SetFlag(FLAG_MOTLEY);
 	end
 end
 
@@ -356,7 +368,14 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+-- Dropped: the thief's egg goes back (it sells), as the Dreamer's eggs
+-- do in hatchgospel.lua.
+function onFinish(player, quest, completed)
+	if (completed) then return; end
+	local b = bag(player);
+	if (quest:GetData():GetFlag(FLAG_MOTLEY) and b:HasItem(MOTLEY_EGG, 1)) then
+		b:RemoveItem(MOTLEY_EGG, 1);
+	end
 end
 
 function onStateChange(player, quest, sequence)
@@ -399,7 +418,7 @@ function onTalk(player, quest, npc, eventName)
 	elseif (cast.role == "hint") then
 		hintTalk(player, quest, ev);
 	elseif (cast.role == "thief") then
-		thiefTalk(player, quest, ev);
+		thiefTalk(player, quest, ev, data);
 	end
 	player:EndEvent();
 	if (not finishIfDone(player, quest, data)) then

@@ -43,7 +43,9 @@ pub struct BazaarDone {
 
 type Outcome = std::result::Result<BazaarDone, BazaarRefusal>;
 
-/// Test hook: fail after the writes, before the commit, for this owner.
+/// Test hook: fail after the writes, before the commit, for this owner
+/// (the buyer, on a buy). Process-wide, and tests run in parallel: the
+/// owner id must belong to the one test that sets it.
 #[cfg(test)]
 pub(crate) static BAZAAR_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);

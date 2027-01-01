@@ -103,6 +103,8 @@ pub struct Walkthrough {
     /// EXP and gil the quest has paid so far, for the disconnect sweep.
     exp_total: i64,
     gil_total: i64,
+    /// Seals the quest has paid so far, any company.
+    seals_total: i64,
 
     /// What the spec did, for the disconnect sweep to replay. `None` for a
     /// replay itself.
@@ -176,6 +178,7 @@ pub struct Outcome {
     pub inventory: Vec<(u32, i32)>,
     pub exp: i64,
     pub gil: i64,
+    pub seals: i64,
     pub sequence: u32,
     pub flags: u32,
     pub counters: [u16; 4],
@@ -257,6 +260,7 @@ impl Walkthrough {
             filler_slots: 0,
             exp_total: 0,
             gil_total: 0,
+            seals_total: 0,
             recording: None,
             accepts: false,
             pending_start: false,
@@ -376,6 +380,7 @@ impl Walkthrough {
             inventory,
             exp: self.exp_total,
             gil: self.gil_total,
+            seals: self.seals_total,
             sequence: self.sequence,
             flags: self.flags,
             counters: self.counters,
@@ -548,6 +553,7 @@ impl Walkthrough {
                 }
                 LuaCommand::AddExp { exp, .. } => self.exp_total += *exp as i64,
                 LuaCommand::AddGil { amount, .. } => self.gil_total += *amount as i64,
+                LuaCommand::AddSeals { amount, .. } => self.seals_total += *amount as i64,
                 LuaCommand::CompleteQuest { quest_id, .. } => self.completed.push(*quest_id),
                 LuaCommand::AddItem {
                     item_id, quantity, ..
@@ -1290,6 +1296,30 @@ impl UserData for Walkthrough {
                 .map_err(lua_err)?;
             Ok(this)
         });
+        // `answerWith(...)`: a scene that returns several values (numbers
+        // and booleans, in order), like a trade widget.
+        methods.add_function(
+            "answerWith",
+            |_, (this, values): (AnyUserData, mlua::Variadic<mlua::Value>)| {
+                let params = values
+                    .iter()
+                    .map(|v| match v {
+                        mlua::Value::Integer(i) => Ok(LuaParam::Int32(*i as i32)),
+                        mlua::Value::Number(n) => Ok(LuaParam::Int32(*n as i32)),
+                        mlua::Value::Boolean(true) => Ok(LuaParam::True),
+                        mlua::Value::Boolean(false) => Ok(LuaParam::False),
+                        mlua::Value::Nil => Ok(LuaParam::Nil),
+                        other => Err(mlua::Error::RuntimeError(format!(
+                            "answerWith: unsupported value {other:?}"
+                        ))),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::Resume(params))
+                    .map_err(lua_err)?;
+                Ok(this)
+            },
+        );
 
         // --- assertions (return self for chaining) ---------------------
         methods.add_function(
@@ -1743,6 +1773,7 @@ impl Walkthrough {
             filler_slots: 0,
             exp_total: 0,
             gil_total: 0,
+            seals_total: 0,
             recording: None,
             accepts: true,
             pending_start: false,
@@ -1776,6 +1807,7 @@ impl Walkthrough {
             filler_slots: 0,
             exp_total: 0,
             gil_total: 0,
+            seals_total: 0,
             recording: None,
             accepts: false,
             pending_start: false,

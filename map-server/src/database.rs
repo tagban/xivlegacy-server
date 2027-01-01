@@ -9954,10 +9954,15 @@ pub struct TradeDone {
 /// Test hooks for `complete_trade`, keyed by the first player's id (0 =
 /// off): fail after the writes, before the commit; or commit and then
 /// report the commit as unclear (a lost reply).
+///
+/// These hooks are process-wide and tests run in parallel: the owner id a
+/// test sets must belong to that test alone, or another test trading for
+/// the same owner at that moment gets the forced failure.
 #[cfg(test)]
 pub(crate) static TRADE_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
-/// Test hook: after the commit, fail re-reading this player's bag.
+/// Test hook: after the commit, fail re-reading this player's bag. The
+/// owner id must belong to the one test that sets it (see above).
 #[cfg(test)]
 pub(crate) static TRADE_FAIL_REREAD: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
@@ -9974,7 +9979,9 @@ pub struct RemoveDone {
 }
 
 /// Test hook: `remove_items` for this owner id fails after its writes,
-/// before the commit, to show the rollback. 0 = off.
+/// before the commit, to show the rollback. 0 = off. Process-wide, and
+/// tests run in parallel: the owner id must belong to the one test that
+/// sets it.
 #[cfg(test)]
 pub(crate) static REMOVE_FAIL_BEFORE_COMMIT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(0);
@@ -9991,6 +9998,8 @@ mod complete_trade_tests {
     const C: u32 = 947_003;
     /// Only the re-read test uses D: the test hooks are global.
     const D: u32 = 947_004;
+    /// Only the failed-commit test uses F, for the same reason.
+    const F: u32 = 947_006;
     /// Stacks to 10.
     const ORE: u32 = 90_947_001;
     /// Gear: stacks to 1.
@@ -10582,22 +10591,21 @@ mod complete_trade_tests {
 
     #[tokio::test]
     async fn a_failure_before_commit_changes_nothing() {
-        const D: u32 = 947_004;
         let db = open().await;
-        db.add_harvest_item(D, HELM, 1, 1).await.unwrap();
+        db.add_harvest_item(F, HELM, 1, 1).await.unwrap();
         db.add_harvest_item(B, ORE, 4, 1).await.unwrap();
-        let before = (bag(&db, D).await.len(), bag(&db, B).await.len());
-        let d = bag(&db, D).await;
+        let before = (bag(&db, F).await.len(), bag(&db, B).await.len());
+        let f = bag(&db, F).await;
         let b = bag(&db, B).await;
-        TRADE_FAIL_BEFORE_COMMIT.store(D, std::sync::atomic::Ordering::SeqCst);
+        TRADE_FAIL_BEFORE_COMMIT.store(F, std::sync::atomic::Ordering::SeqCst);
         let r = db
-            .complete_trade((D, vec![offer(&d[0], 1)]), (B, vec![offer(&b[0], 2)]))
+            .complete_trade((F, vec![offer(&f[0], 1)]), (B, vec![offer(&b[0], 2)]))
             .await;
         TRADE_FAIL_BEFORE_COMMIT.store(0, std::sync::atomic::Ordering::SeqCst);
         assert!(r.is_err());
-        assert_eq!((bag(&db, D).await.len(), bag(&db, B).await.len()), before);
+        assert_eq!((bag(&db, F).await.len(), bag(&db, B).await.len()), before);
         assert_eq!(bag(&db, B).await[0].quantity, 4);
-        assert_eq!(trade_log_rows(&db, D).await, 0);
+        assert_eq!(trade_log_rows(&db, F).await, 0);
     }
 
     /// A commit whose reply is lost: the caller is told it's unclear; the
