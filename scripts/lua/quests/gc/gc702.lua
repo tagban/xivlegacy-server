@@ -151,10 +151,12 @@ function onEmote(player, quest, npc, eventName)
 	wait(2.5);
 	local oldRank = GetGCRank(player, n.company);
 	callClientFunction(player, "delegateEvent", player, quest, "processEvent010", oldRank);
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
+	-- Rank, seals, coin and EXP land together with the completion, after
+	-- the last scene.
 	player:SetGCRank(n.company, RANK_SECOND_LIEUTENANT);
 	player:AddSeals(n.company, REWARD_SEALS);
 	player:GetItemPackage(INVENTORY_NORMAL):AddItem(REWARD_COIN, 1, 1);
-	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
 	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 	player:EndEvent();
 	player:CompleteQuest(quest);

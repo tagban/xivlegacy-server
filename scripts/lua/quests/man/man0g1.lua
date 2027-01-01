@@ -201,7 +201,7 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(SANSA, not data:GetFlag(FLAG_EMOTE_DONE3) and QFLAG_TALK or QFLAG_OFF, true, false, not data:GetFlag(FLAG_EMOTE_DONE3));
 		quest:SetENpc(POWLE, not data:GetFlag(FLAG_EMOTE_DONE4) and QFLAG_TALK or QFLAG_OFF, true, false, not data:GetFlag(FLAG_EMOTE_DONE4));
 		quest:SetENpc(RYD, not data:GetFlag(FLAG_EMOTE_DONE5) and QFLAG_TALK or QFLAG_OFF, true, false, not data:GetFlag(FLAG_EMOTE_DONE5));
-		quest:SetENpc(ELYN, not data:GetFlag(FLAG_EMOTE_DONE6) and QFLAG_TALK or QFLAG_OFF, true, false, not data:GetFlag(FLAG_EMOTE_DONE6));
+		quest:SetENpc(ELYN, (not data:GetFlag(FLAG_EMOTE_DONE6) or allKidsDone(data)) and QFLAG_TALK or QFLAG_OFF, true, false, not data:GetFlag(FLAG_EMOTE_DONE6));
 		quest:SetENpc(FUFUCHA);
 	elseif (sequence == SEQ_055) then
 		quest:SetENpc(OPYLTYL, QFLAG_TALK);
@@ -326,8 +326,8 @@ function onTalk(player, quest, npc)
 			-- Zone pinned to 155 (see the CNJ_TRIG arm note).
 			GetWorldManager():DoZoneChange(player, 155, "PrivateAreaMasterPast", 1, 15, -223.792, 12, -1498.369, -1.74);
 			return;
-		else
-			seq050_onTalk(player, quest, npc, classId);
+		elseif (seq050_onTalk(player, quest, npc, classId)) then
+			return;
 		end
 	elseif (sequence == SEQ_055) then
 		if (classId == FUFUCHA) then
@@ -616,8 +616,31 @@ function seq015_endSequence(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEvent123");
 end
 
+-- All six kids have seen their emote (flags 1-6).
+function allKidsDone(data)
+	return bit32.band(data:GetFlags(), 0x7E) == 0x7E;
+end
+
+-- The dance lesson's end. The step lands before the finale's scene: a
+-- disconnect during the scene then loses only the scene, and Opyltyl's
+-- talk at SEQ_055 leads back to the kids (#969).
+function danceFinale(player, quest)
+	quest:StartSequence(SEQ_055);
+	callClientFunction(player, "delegateEvent", player, quest, "processEvent150");
+	player:EndEvent();
+	GetWorldManager():WarpToPrivateArea(player, "PrivateAreaMasterPast", 2, -231.474, 12, -1500.86, 0.73);
+end
+
 function seq050_onTalk(player, quest, npc, classId)
 	local data = quest:GetData();
+
+	-- Still at SEQ_050 with every emote done only when an older disconnect
+	-- cut the last one off (#969): a talk with a kid finishes the lesson.
+	if (allKidsDone(data) and (classId == AUNILLE or classId == NICOLLAUX or classId == SANSA
+		or classId == POWLE or classId == RYD or classId == ELYN)) then
+		danceFinale(player, quest);
+		return true;
+	end
 
 	if (classId == AUNILLE) then
 		if (not data:GetFlag(FLAG_EMOTE_DONE1)) then
@@ -809,14 +832,8 @@ function onEmote(player, quest, npc, eventName)
 	-- Check result and finish. Only the dance lesson ends this way: the
 	-- emote flags stay set after it, so an emote in a later sequence set
 	-- the quest back to SEQ_055 and replayed the finale.
-	if (sequence == SEQ_050 and bit32.band(data:GetFlags(), 0x7E) == 0x7E) then
-		-- The step lands with the last emote, before the finale's scene: a
-		-- disconnect during the scene then loses only the scene, and
-		-- Opyltyl's talk at SEQ_055 leads back to the kids (#969).
-		quest:StartSequence(SEQ_055);
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent150");
-		player:EndEvent();
-		GetWorldManager():WarpToPrivateArea(player, "PrivateAreaMasterPast", 2, -231.474, 12, -1500.86, 0.73);
+	if (sequence == SEQ_050 and allKidsDone(data)) then
+		danceFinale(player, quest);
 		return
 	end
 	
