@@ -154,9 +154,7 @@ function onPush(player, quest, npc)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_02");
 		elseif (callClientFunction(player, "delegateEvent", player, quest, "processEvent_010") == 1) then
 			quest:GetData():SetFlag(flag);
-			-- the counter reads back stale within this hook: count this one by hand
-			local tested = quest:GetData():GetCounter(COUNTER_TESTED) + 1;
-			quest:GetData():IncCounter(COUNTER_TESTED);
+			local tested = quest:GetData():IncCounter(COUNTER_TESTED);
 			if (tested >= METAL_TOTAL) then
 				-- The last one and the next step land together, before the
 				-- count's scene (#969).
