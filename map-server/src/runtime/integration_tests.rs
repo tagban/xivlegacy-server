@@ -23156,3 +23156,123 @@ async fn zone_in_sends_the_goobbue_flag_to_an_owner() {
 async fn zone_in_sends_no_goobbue_flag_without_one() {
     assert_eq!(goobbue_flags_in_zone_in(false).await, 0);
 }
+
+/// Opening a quest's journal entry gets one `qtdata` reply, carrying the
+/// quest's sequence, and one EndEvent (#992). The on-disk
+/// `RequestQuestJournalCommand.lua` used to run after the native reply and
+/// send a second `qtdata` with `GetPhase()` (0); the client kept that one,
+/// so every journal showed the quest's first step.
+#[tokio::test]
+async fn journal_request_sends_one_qtdata_with_the_sequence() {
+    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::data::Session as MapSession;
+    use common::luaparam::LuaParam;
+
+    const JOURNAL_COMMAND: u32 = 0xA0F0_5E93;
+    let script_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
+    // The journal command's script is on disk, as on a live server; map it
+    // so the generic command dispatch would run it if it were reached.
+    crate::command_actors::init(
+        vec![(JOURNAL_COMMAND, "RequestQuestJournalCommand".to_string())],
+        &script_root,
+    );
+    assert_eq!(
+        crate::command_actors::script_name(JOURNAL_COMMAND),
+        Some("RequestQuestJournalCommand"),
+    );
+
+    let db = Arc::new(crate::database::Database::open(tempdb()).await.unwrap());
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let lua = Arc::new(crate::lua::LuaEngine::new(&script_root));
+    {
+        let mut quests = std::collections::HashMap::new();
+        quests.insert(
+            110_012u32,
+            crate::gamedata::QuestMeta {
+                id: 110_012,
+                quest_name: "Man2u0".to_string(),
+                class_name: "Man2u0".to_string(),
+                prerequisite: 0,
+                min_level: 1,
+            },
+        );
+        lua.catalogs().install_quests(quests);
+    }
+    let mut zone = Zone::new(
+        100,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    zone.core.add_actor(
+        StoredActor {
+            actor_id: 1,
+            kind: ActorKind::Player,
+            position: Vector3::ZERO,
+            grid: (0, 0),
+            is_alive: true,
+        },
+        &mut ob,
+    );
+    world.register_zone(zone).await;
+    let mut player = Character::new(1);
+    let mut quest = Quest::new(quest_actor_id(110_012), "Man2u0".to_string());
+    quest.start_sequence(10);
+    quest.clear_dirty();
+    player.quest_journal.add(quest);
+    registry
+        .insert(ActorHandle::new(1, ActorKindTag::Player, 100, 42, player))
+        .await;
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(512);
+    world.register_client(42, ClientHandle::new(42, tx)).await;
+    world
+        .upsert_session(MapSession {
+            id: 42,
+            current_zone_id: 100,
+            ..MapSession::default()
+        })
+        .await;
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: Some(lua.clone()),
+        cmd: None,
+    };
+
+    let open = event_start_body(
+        1,
+        JOURNAL_COMMAND,
+        "commandRequest",
+        &[LuaParam::Int32(110_012)],
+    );
+    processor.handle_event_start(42, &open).await.unwrap();
+    let subs = parse_all_subpackets(&mut rx);
+    let data: Vec<Vec<LuaParam>> = subs
+        .iter()
+        .filter(|s| s.game_message.opcode == crate::packets::opcodes::OP_GENERIC_DATA)
+        .map(|s| common::luaparam::read_lua_params(&s.data).unwrap())
+        .collect();
+    assert_eq!(data.len(), 1, "one qtdata reply, got {data:?}");
+    assert!(
+        matches!(
+            data[0].as_slice(),
+            [LuaParam::String(a), LuaParam::String(b), LuaParam::Int32(110_012), LuaParam::Int32(10), ..]
+                if a == "requestedData" && b == "qtdata"
+        ),
+        "the reply carries the quest's sequence: {:?}",
+        data[0]
+    );
+    assert_eq!(count_end_events(&subs), 1, "one EndEvent");
+}
