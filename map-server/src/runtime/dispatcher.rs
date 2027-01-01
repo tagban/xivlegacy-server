@@ -2387,7 +2387,9 @@ const COVER_RANGE_YALMS: f32 = 8.0;
 
 /// The paladin covering `defender` (pmeteor `covered.lua` onPreAction,
 /// which only reassigned a local there): the Covered effect's source,
-/// alive, in the same zone and within [`COVER_RANGE_YALMS`].
+/// still in `defender`'s party ("against target party member", client
+/// text; Cover's main target is party only), alive, in the same zone and
+/// within [`COVER_RANGE_YALMS`].
 async fn covering_actor(
     registry: &ActorRegistry,
     defender: &crate::runtime::actor_registry::ActorHandle,
@@ -2401,7 +2403,10 @@ async fn covering_actor(
             common::Vector3::new(d.base.position_x, d.base.position_y, d.base.position_z),
         )
     };
-    if source == 0 || source == defender.actor_id {
+    if source == 0
+        || source == defender.actor_id
+        || !crate::parties::members_of(defender.actor_id).contains(&source)
+    {
         return None;
     }
     let h = registry.get(source).await?;
