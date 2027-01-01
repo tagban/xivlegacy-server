@@ -45,11 +45,20 @@ end
 function onFinish(player, quest)
 end
 
+-- Every piece found. Only an older disconnect leaves the quest open
+-- then (#969): the last piece's step was cut off.
+local function allFound(data)
+	for _, piece in pairs(PIECES) do
+		if (not data:GetFlag(piece.flag)) then return false; end
+	end
+	return true;
+end
+
 function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_ACCEPT) then
 		quest:SetENpc(ENPC_RAYA_O_SENNA, QFLAG_TALK);
 	elseif (sequence == SEQ_000) then
-		quest:SetENpc(ENPC_RAYA_O_SENNA);
+		quest:SetENpc(ENPC_RAYA_O_SENNA, allFound(quest:GetData()) and QFLAG_REWARD or QFLAG_NONE);
 		local data = quest:GetData();
 		for classId, piece in pairs(PIECES) do
 			if (not data:GetFlag(piece.flag)) then
@@ -63,6 +72,13 @@ end
 
 function onTalk(player, quest, npc, eventName)
 	local seq = quest:GetSequence();
+	-- An older save with every piece found at SEQ_000 (#969): take the
+	-- step now and go on to Raya-O-Senna's closing scene below.
+	if (npc.GetActorClassId() == ENPC_RAYA_O_SENNA and seq == SEQ_000
+		and allFound(quest:GetData())) then
+		quest:StartSequence(SEQ_010);
+		seq = SEQ_010;
+	end
 	if (npc.GetActorClassId() == ENPC_RAYA_O_SENNA) then
 		if (seq == SEQ_ACCEPT) then
 			-- The garb of succor (1 = accepted).

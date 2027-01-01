@@ -226,9 +226,15 @@ impl Walkthrough {
                 script_path.display()
             ));
         }
-        let (quest_id, zone_id) = resolve_quest(quest_code).ok_or_else(|| {
-            format!("unknown quest code '{quest_code}': add it to resolve_quest()")
-        })?;
+        // Codes missing from the table come from gamedata_quests (zone 0).
+        let (quest_id, zone_id) = resolve_quest(quest_code)
+            .or_else(|| {
+                quest_rows(script_root)
+                    .into_iter()
+                    .find(|(_, class, _)| class.eq_ignore_ascii_case(quest_code))
+                    .map(|(id, _, _)| (id, 0))
+            })
+            .ok_or_else(|| format!("unknown quest code '{quest_code}': not in gamedata_quests"))?;
         let engine = LuaEngine::new(script_root.to_path_buf());
         if let Some(min_level) = quest_min_level(script_root, quest_id) {
             engine
@@ -1001,9 +1007,9 @@ fn quest_min_level(script_root: &Path, quest_id: u32) -> Option<u16> {
         .map(|(_, _, level)| level)
 }
 
-/// Resolve a quest class code to `(quest_id, default_zone_id)`. Only the three
-/// starting-city openers and their immediate follow-ups are wired today; the
-/// zone is informational (quest hooks don't gate on it).
+/// Resolve a quest class code to `(quest_id, default_zone_id)` for the quests
+/// with a known zone; other codes are looked up in gamedata_quests. The zone
+/// is informational (quest hooks don't gate on it).
 fn resolve_quest(code: &str) -> Option<(u32, u32)> {
     Some(match code {
         "Man0l0" => (110_001, 193),

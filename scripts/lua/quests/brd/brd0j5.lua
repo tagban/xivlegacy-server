@@ -43,11 +43,20 @@ end
 function onFinish(player, quest)
 end
 
+-- Every piece found. Only an older disconnect leaves the quest open
+-- then (#969): the last piece's step was cut off.
+local function allFound(data)
+	for _, piece in pairs(PIECES) do
+		if (not data:GetFlag(piece.flag)) then return false; end
+	end
+	return true;
+end
+
 function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_ACCEPT) then
 		quest:SetENpc(ENPC_JEHANTEL, QFLAG_TALK);
 	elseif (sequence == SEQ_000) then
-		quest:SetENpc(ENPC_JEHANTEL);
+		quest:SetENpc(ENPC_JEHANTEL, allFound(quest:GetData()) and QFLAG_REWARD or QFLAG_NONE);
 		local data = quest:GetData();
 		for classId, piece in pairs(PIECES) do
 			if (not data:GetFlag(piece.flag)) then
@@ -58,6 +67,12 @@ function onStateChange(player, quest, sequence)
 end
 
 function onTalk(player, quest, npc, eventName)
+	if (npc.GetActorClassId() == ENPC_JEHANTEL and quest:GetSequence() == SEQ_000
+		and allFound(quest:GetData())) then
+		player:EndEvent();
+		player:CompleteQuest(quest);
+		return;
+	end
 	if (npc.GetActorClassId() == ENPC_JEHANTEL) then
 		if (quest:GetSequence() == SEQ_ACCEPT) then
 			-- The choral attire (1 = accepted).

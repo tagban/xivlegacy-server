@@ -71,7 +71,10 @@ function onStateChange(player, quest, sequence)
 	end
 
 	quest:SetENpc(LILINA);
-	quest:SetENpc(NOLAN, (sequence == SEQ_000 and QFLAG_TALK) or (sequence == SEQ_015 and QFLAG_REWARD) or QFLAG_NONE);
+	-- All metals tested and still at SEQ_005 only when an older disconnect
+	-- cut the last one's step off (#969): Nolan finishes it.
+	local tested = sequence == SEQ_005 and quest:GetData():GetCounter(COUNTER_TESTED) >= METAL_TOTAL;
+	quest:SetENpc(NOLAN, (sequence == SEQ_000 and QFLAG_TALK) or ((sequence == SEQ_015 or tested) and QFLAG_REWARD) or QFLAG_NONE);
 	if (sequence == SEQ_005) then
 		quest:SetENpc(MINE_MOUTH, QFLAG_PUSH, false, true);
 		quest:SetENpc(MINE_EXIT, QFLAG_PUSH, false, true);
@@ -91,6 +94,14 @@ end
 function onTalk(player, quest, npc)
 	local sequence = quest:GetSequence();
 	local classId = npc:GetActorClassId();
+
+	-- An older save with every metal tested at SEQ_005 (#969): take the
+	-- step now and go on to the finish below.
+	if (classId == NOLAN and sequence == SEQ_005
+		and quest:GetData():GetCounter(COUNTER_TESTED) >= METAL_TOTAL) then
+		quest:StartSequence(SEQ_015);
+		sequence = SEQ_015;
+	end
 
 	if (classId == LILINA and sequence == SEQ_ACCEPT) then
 		-- the stolen sthalite, and the kobolds of O'Ghomoro

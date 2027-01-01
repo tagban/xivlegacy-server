@@ -92,7 +92,9 @@ function onStateChange(player, quest, sequence)
         quest:SetENpc(COFFER_AND_COFFIN_PUSH, QFLAG_PUSH, false, true, false, true);
         quest:SetENpc(HILDIBRAND);
         quest:SetENpc(NASHU_MHAKARACCA);
-        quest:SetENpc(ALRET);
+        -- All five counted and still here only when an older disconnect cut
+        -- the fifth one's step off (#969): Alret finishes it.
+        quest:SetENpc(ALRET, data:GetCounter(COUNTER_BANE) >= 5 and QFLAG_REWARD or QFLAG_NONE);
         quest:SetENpc(BOMB_BANE_1, bane1Flag);
         quest:SetENpc(BOMB_BANE_2, bane2Flag);
         quest:SetENpc(BOMB_BANE_3, bane3Flag);
@@ -109,6 +111,14 @@ end
 function onTalk(player, quest, npc)
     local sequence = quest:getSequence();
     local classId = npc:GetActorClassId();
+
+    -- An older save with all five counted at SEQ_005 (#969): take the
+    -- step now and go on to Alret's finish below.
+    if (sequence == SEQ_005 and classId == ALRET and quest:GetData():GetCounter(COUNTER_BANE) >= 5) then
+        quest:GetData():ClearData();
+        quest:StartSequence(SEQ_010);
+        sequence = SEQ_010;
+    end
 
     if (sequence == SEQ_ACCEPT) then
         if (classId == KOPURU_FUPURU) then

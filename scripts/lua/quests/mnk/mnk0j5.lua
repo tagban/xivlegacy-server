@@ -45,11 +45,20 @@ end
 function onFinish(player, quest)
 end
 
+-- Every piece found. Only an older disconnect leaves the quest open
+-- then (#969): the last piece's step was cut off.
+local function allFound(data)
+	for _, piece in pairs(PIECES) do
+		if (not data:GetFlag(piece.flag)) then return false; end
+	end
+	return true;
+end
+
 function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_ACCEPT) then
 		quest:SetENpc(ENPC_WIDARGELT, QFLAG_TALK);
 	elseif (sequence == SEQ_000) then
-		quest:SetENpc(ENPC_WIDARGELT);
+		quest:SetENpc(ENPC_WIDARGELT, allFound(quest:GetData()) and QFLAG_REWARD or QFLAG_NONE);
 		quest:SetENpc(ENPC_ERIK);
 		local data = quest:GetData();
 		for classId, piece in pairs(PIECES) do
@@ -61,6 +70,12 @@ function onStateChange(player, quest, sequence)
 end
 
 function onTalk(player, quest, npc, eventName)
+	if (npc.GetActorClassId() == ENPC_WIDARGELT and quest:GetSequence() == SEQ_000
+		and allFound(quest:GetData())) then
+		player:EndEvent();
+		player:CompleteQuest(quest);
+		return;
+	end
 	local npcClassId = npc.GetActorClassId();
 	if (quest:GetSequence() == SEQ_ACCEPT) then
 		if (npcClassId == ENPC_WIDARGELT) then
