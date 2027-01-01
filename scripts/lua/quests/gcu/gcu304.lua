@@ -120,11 +120,15 @@ function onPush(player, quest, npc)
 			-- the counter reads back stale within this hook: count this one by hand
 			local poisoned = quest:GetData():GetCounter(COUNTER_POISONED) + 1;
 			quest:GetData():IncCounter(COUNTER_POISONED);
+			if (poisoned >= FEED_TOTAL) then
+				-- The last one and the next step land together, before the
+				-- count's scene (#969).
+				quest:StartSequence(SEQ_015);
+			end
 			-- You poisoned the drake feed! (poisoned of total)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_01", poisoned, FEED_TOTAL);
 			if (poisoned >= FEED_TOTAL) then
 				attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
-				quest:StartSequence(SEQ_015);
 			end
 		end
 	end

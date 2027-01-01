@@ -172,7 +172,11 @@ fn main() -> anyhow::Result<()> {
             {
                 continue;
             }
-            let stem = rel.rsplit('/').next().unwrap_or(&rel).trim_end_matches(".lua");
+            let stem = rel
+                .rsplit('/')
+                .next()
+                .unwrap_or(&rel)
+                .trim_end_matches(".lua");
             let Some((quest_id, _, level)) = rows
                 .iter()
                 .find(|(_, class, _)| class.eq_ignore_ascii_case(stem))

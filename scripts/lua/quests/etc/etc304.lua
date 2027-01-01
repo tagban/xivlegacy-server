@@ -82,6 +82,21 @@ local function nextMark(quest)
 	return MARKS[prayed(quest) + 1];
 end
 
+-- The last mark, where the pilgrimage ends.
+local LAST_MARK = MARKS[#MARKS].class;
+
+-- Louisoix's summons, then the reward. Nothing is saved until the end, so
+-- a disconnect during either window leaves the step to do again (#969).
+local function finish(player, quest)
+	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
+	-- "The battle for The Raven, Nevermore can be initiated from the
+	-- airship landing in Gridania."
+	callClientFunction(player, "delegateEvent", player, quest, "processAfterQuestRewardWidget");
+	player:EndEvent();
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
+	player:CompleteQuest(quest);
+end
+
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
@@ -99,6 +114,10 @@ function onStateChange(player, quest, sequence)
 	if (mark ~= nil) then
 		-- talk shows the mark's line; /pray at it is the step
 		quest:SetENpc(mark.class, QFLAG_TALK, true, false, true);
+	else
+		-- Every mark prayed at, but the quest still open: the last prayer's
+		-- scenes were cut short (#969). A talk at the last mark finishes.
+		quest:SetENpc(LAST_MARK, QFLAG_REWARD);
 	end
 end
 
@@ -122,6 +141,9 @@ function onTalk(player, quest, npc, eventName)
 	if (mark ~= nil and classId == mark.class) then
 		-- "The mark of the ... shines brilliantly."
 		callClientFunction(player, "delegateEvent", player, quest, "processEventHiseki");
+	elseif (mark == nil and classId == LAST_MARK) then
+		finish(player, quest);
+		return;
 	end
 	player:EndEvent();
 	quest:UpdateENPCs();
@@ -145,13 +167,7 @@ function onEmote(player, quest, npc, emote, eventName)
 	local after = MARKS[count + 1];
 	if (after == nil) then
 		-- the last mark: Louisoix's summons, then the reward
-		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
-		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
-		-- "The battle for The Raven, Nevermore can be initiated from the
-		-- airship landing in Gridania."
-		callClientFunction(player, "delegateEvent", player, quest, "processAfterQuestRewardWidget");
-		player:EndEvent();
-		player:CompleteQuest(quest);
+		finish(player, quest);
 		return;
 	end
 

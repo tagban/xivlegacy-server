@@ -810,9 +810,12 @@ function onEmote(player, quest, npc, eventName)
 	-- emote flags stay set after it, so an emote in a later sequence set
 	-- the quest back to SEQ_055 and replayed the finale.
 	if (sequence == SEQ_050 and bit32.band(data:GetFlags(), 0x7E) == 0x7E) then
+		-- The step lands with the last emote, before the finale's scene: a
+		-- disconnect during the scene then loses only the scene, and
+		-- Opyltyl's talk at SEQ_055 leads back to the kids (#969).
+		quest:StartSequence(SEQ_055);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent150");
 		player:EndEvent();
-		quest:StartSequence(SEQ_055);
 		GetWorldManager():WarpToPrivateArea(player, "PrivateAreaMasterPast", 2, -231.474, 12, -1500.86, 0.73);
 		return
 	end

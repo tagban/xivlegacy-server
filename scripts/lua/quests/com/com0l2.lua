@@ -34,7 +34,21 @@ end
 function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_ACCEPT) then
 		quest:SetENpc(GUINCUM, QFLAG_TALK);
+	elseif (sequence == SEQ_000) then
+		-- Accepted, but the talk ended before the quest did (a disconnect
+		-- during the closing scene, #969): GUINCUM finishes it.
+		quest:SetENpc(GUINCUM, QFLAG_REWARD);
 	end
+end
+
+-- The closing scene, the EXP and the completion: after the enlistment,
+-- or from SEQ_000 when a disconnect cut the talk short (#969).
+local function finish(player, quest)
+	callClientFunction(player, "delegateEvent", player, quest, "processEventGUINCUMEnd");
+	player:EndEvent();
+	-- The offer window promises this EXP (#736).
+	player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
+	player:CompleteQuest(quest);
 end
 
 function onTalk(player, quest, npc)
@@ -44,13 +58,14 @@ function onTalk(player, quest, npc)
 			player:AcceptQuest(quest, true);
 			player:JoinGC(COMPANY);
 			player:AddSeals(COMPANY, RECRUIT_SEALS);
-			callClientFunction(player, "delegateEvent", player, quest, "processEventGUINCUMEnd");
-			player:EndEvent();
-			-- The offer window promises this EXP (#736).
-			player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
-			player:CompleteQuest(quest);
+			finish(player, quest);
 			return;
 		end
+	elseif (quest:getSequence() == SEQ_000 and npc:GetActorClassId() == GUINCUM) then
+		-- The enlistment is saved; the closing scene, the EXP and the
+		-- completion are what's left (#969).
+		finish(player, quest);
+		return;
 	end
 	player:EndEvent();
 end

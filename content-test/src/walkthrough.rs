@@ -1198,10 +1198,10 @@ impl UserData for Walkthrough {
             |_, (this, from, step): (AnyUserData, i64, i64)| {
                 this.borrow_mut::<Walkthrough>()?
                     .act(Action::Fire {
-                    hook: "onNpcLS".to_string(),
-                    args: vec![Arg::Int(from), Arg::Int(step)],
-                    drive_time: true,
-                })
+                        hook: "onNpcLS".to_string(),
+                        args: vec![Arg::Int(from), Arg::Int(step)],
+                        drive_time: true,
+                    })
                     .map_err(lua_err)?;
                 Ok(this)
             },
@@ -1248,10 +1248,10 @@ impl UserData for Walkthrough {
             |_, (this, class_id, event_name): (AnyUserData, u32, String)| {
                 this.borrow_mut::<Walkthrough>()?
                     .act(Action::Fire {
-                    hook: "onEmote".to_string(),
-                    args: vec![Arg::Npc(class_id), Arg::Str(event_name)],
-                    drive_time: true,
-                })
+                        hook: "onEmote".to_string(),
+                        args: vec![Arg::Npc(class_id), Arg::Str(event_name)],
+                        drive_time: true,
+                    })
                     .map_err(lua_err)?;
                 Ok(this)
             },
@@ -1707,9 +1707,7 @@ impl Walkthrough {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        engine
-            .catalogs()
-            .install_quest(quest_id, &class, min_level);
+        engine.catalogs().install_quest(quest_id, &class, min_level);
         Self {
             engine,
             script_path: script_path.to_path_buf(),

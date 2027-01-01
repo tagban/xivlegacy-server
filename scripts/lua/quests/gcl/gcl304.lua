@@ -146,11 +146,15 @@ function onPush(player, quest, npc)
 			-- the counter reads back stale within this hook: count this one by hand
 			local tested = quest:GetData():GetCounter(COUNTER_TESTED) + 1;
 			quest:GetData():IncCounter(COUNTER_TESTED);
+			if (tested >= METAL_TOTAL) then
+				-- The last one and the next step land together, before the
+				-- count's scene (#969).
+				quest:StartSequence(SEQ_015);
+			end
 			-- nothing happens (tested/total)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_01", tested, METAL_TOTAL);
 			if (tested >= METAL_TOTAL) then
 				attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
-				quest:StartSequence(SEQ_015);
 			end
 		end
 	end

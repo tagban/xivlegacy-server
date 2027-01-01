@@ -164,14 +164,19 @@ function onTalk(player, quest, npc)
         
         if (incCounter == true) then
             counterAmount = data:IncCounter(COUNTER_BANE);
+            if (counterAmount >= 5) then
+                -- The fifth bomb and the next step land together, before the
+                -- count's scene, so a disconnect during it can't leave all
+                -- five counted with no step left (#969).
+                quest:GetData():ClearData();
+                quest:UpdateENPCs(); -- Band-aid for a QFLAG_TALK issue
+                quest:StartSequence(SEQ_010);
+            end
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_005_4", counterAmount, 5);
             wait(1);
             
             if (counterAmount >= 5) then
                 attentionMessage(player, 25225, quest:GetQuestId()); -- "Seeing the Seers" objectives complete!
-                quest:GetData():ClearData();
-                quest:UpdateENPCs(); -- Band-aid for a QFLAG_TALK issue
-                quest:StartSequence(SEQ_010);
             end
         end
     

@@ -85,9 +85,12 @@ function onPush(player, quest, npc)
 	if (quest:GetSequence() == SEQ_000 and piece ~= nil and not data:GetFlag(piece.flag)) then
 		-- Room first (#918): a full bag changes nothing; make room and talk again.
 		if (not questBagHasRoom(player, {{piece.item, 1}}, nil, QUEST_BAG_FULL_REWARD)) then player:EndEvent(); return; end
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");
+		-- The flag, the piece and what follows land together after the
+		-- scene, so a disconnect during it leaves the trigger to walk into
+		-- again (#969).
 		data:SetFlag(piece.flag);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(piece.item, 1, 1);
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");
 		local found = 0;
 		for _, p in pairs(PIECES) do
 			if (data:GetFlag(p.flag)) then found = found + 1; end

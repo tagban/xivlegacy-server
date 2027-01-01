@@ -168,6 +168,7 @@ pub fn sweep(rec: &Recording) -> Result<Vec<Finding>, String> {
             .find(|&i| !matches!(actions[i], Action::Resume(_)))
             .unwrap_or(actions.len());
 
+        let mut unmarked: Option<String> = None;
         let redo_from = match &actions[driver] {
             Action::Fire { hook, args, .. } if quest_open && player_hook(hook) => {
                 let class = match args.first() {
@@ -185,11 +186,13 @@ pub fn sweep(rec: &Recording) -> Result<Vec<Finding>, String> {
                 if marked_now || !marked_before {
                     Some(driver)
                 } else {
-                    problems.push(format!(
+                    // No redo; the rest of the spec decides whether that
+                    // lost anything.
+                    unmarked = Some(format!(
                         "after a relog NPC {class} has no {} marker, so the step can't be redone",
                         marker_kind(hook)
                     ));
-                    None
+                    Some(after_step)
                 }
             }
             // A completed quest no longer reaches any hook.
@@ -208,7 +211,11 @@ pub fn sweep(rec: &Recording) -> Result<Vec<Finding>, String> {
             }
         }
 
-        problems.extend(compare(quest_id, &clean, &w.outcome()));
+        let differs = compare(quest_id, &clean, &w.outcome());
+        if !differs.is_empty() {
+            problems.extend(unmarked);
+        }
+        problems.extend(differs);
         if !problems.is_empty() {
             findings.push(Finding {
                 quest: rec.code.clone(),
@@ -223,8 +230,8 @@ pub fn sweep(rec: &Recording) -> Result<Vec<Finding>, String> {
 
 // --- the explorer: every quest script, no spec needed -------------------
 
-/// Most states the explorer visits per script.
-const MAX_STATES: usize = 300;
+/// Most states the explorer visits from each starting sequence.
+const MAX_STATES: usize = 160;
 /// Most client calls one step may wait on.
 const MAX_CALLS: usize = 16;
 
@@ -415,11 +422,23 @@ impl Explorer<'_> {
         })
     }
 
-    /// Whether some run of player steps from `state` completes the quest.
-    fn can_finish(&mut self, state: &Outcome) -> bool {
-        let key = format!("{state:?}");
+    /// Whether some run of steps from `state` completes the quest, or (with
+    /// a target) reaches the target's sequence, and its counters too when
+    /// `counters` is set (a step that keeps the sequence counts its
+    /// progress there).
+    fn can_reach(&mut self, state: &Outcome, target: Option<(&Outcome, bool)>) -> bool {
+        let key = format!("{state:?}{target:?}");
         if let Some(&known) = self.finishable.get(&key) {
             return known;
+        }
+        let at_target = |s: &Outcome| {
+            target.is_some_and(|(t, counters)| {
+                s.sequence == t.sequence && (!counters || s.counters == t.counters)
+            })
+        };
+        if at_target(state) {
+            self.finishable.insert(key, true);
+            return true;
         }
         let mut queue = VecDeque::from([state.clone()]);
         let mut seen: HashSet<String> = HashSet::new();
@@ -435,11 +454,11 @@ impl Explorer<'_> {
                 let Some(step) = self.step(&s, &hook, class) else {
                     continue;
                 };
-                if step.outcome.completed.contains(&self.quest_id) {
+                let next = start_of(&step.outcome);
+                if step.outcome.completed.contains(&self.quest_id) || at_target(&next) {
                     found = true;
                     break;
                 }
-                let next = start_of(&step.outcome);
                 if next != s {
                     queue.push_back(next);
                 }
@@ -457,10 +476,16 @@ impl Explorer<'_> {
 fn paid_twice(clean: &Outcome, redo: &Outcome) -> Vec<String> {
     let mut out = Vec::new();
     if redo.exp > clean.exp {
-        out.push(format!("EXP paid twice: {} (once: {})", redo.exp, clean.exp));
+        out.push(format!(
+            "EXP paid twice: {} (once: {})",
+            redo.exp, clean.exp
+        ));
     }
     if redo.gil > clean.gil {
-        out.push(format!("gil paid twice: {} (once: {})", redo.gil, clean.gil));
+        out.push(format!(
+            "gil paid twice: {} (once: {})",
+            redo.gil, clean.gil
+        ));
     }
     let count = |o: &Outcome, id: u32| {
         o.inventory
@@ -470,7 +495,10 @@ fn paid_twice(clean: &Outcome, redo: &Outcome) -> Vec<String> {
     };
     for &(id, q) in &redo.inventory {
         if q > count(clean, id) {
-            out.push(format!("item {id} given twice: {q} (once: {})", count(clean, id)));
+            out.push(format!(
+                "item {id} given twice: {q} (once: {})",
+                count(clean, id)
+            ));
         }
     }
     for &(id, q) in &clean.inventory {
@@ -554,32 +582,33 @@ pub fn explore(
         flags: 0,
         counters: [0; 4],
     };
-    let mut queue: VecDeque<Outcome> = VecDeque::new();
+    // Each state carries the starting sequence it was reached from, so one
+    // sequence's many flag combinations can't use up the others' budget.
+    let mut queue: VecDeque<(usize, Outcome)> = VecDeque::new();
     let mut seqs = lua_sequences(&all_src);
     if all_src.contains("SEQ_ACCEPT") {
         seqs.insert(0, crate::walkthrough::SEQ_ACCEPT);
     }
-    for seq in seqs {
+    for (seed, seq) in seqs.iter().enumerate() {
         let mut state = Outcome {
-            sequence: seq,
+            sequence: *seq,
             ..blank.clone()
         };
-        queue.push_back(state.clone());
+        queue.push_back((seed, state.clone()));
         state.inventory = items.iter().map(|&id| (id, 99)).collect();
         state.inventory.sort();
-        queue.push_back(state);
+        queue.push_back((seed, state));
     }
+    let mut budget = vec![0usize; seqs.len()];
 
     let mut seen: HashSet<String> = HashSet::new();
     let mut findings = Vec::new();
     let mut reported: HashSet<String> = HashSet::new();
-    while let Some(start) = queue.pop_front() {
-        if !seen.insert(format!("{start:?}")) {
+    while let Some((seed, start)) = queue.pop_front() {
+        if budget[seed] >= MAX_STATES || !seen.insert(format!("{start:?}")) {
             continue;
         }
-        if seen.len() > MAX_STATES {
-            break;
-        }
+        budget[seed] += 1;
         for (hook, class) in ex.steps(&start) {
             let hook = hook.as_str();
             let Some(clean) = ex.step(&start, hook, class) else {
@@ -588,7 +617,7 @@ pub fn explore(
             let done = clean.outcome;
             let completes = done.completed.contains(&quest_id);
             if !completes && start_of(&done) != start {
-                queue.push_back(start_of(&done));
+                queue.push_back((seed, start_of(&done)));
             }
             for cut in 0..clean.calls {
                 let mut w = ex.at(&start);
@@ -638,12 +667,20 @@ pub fn explore(
                             problems.push(format!("{kind}: {p}"));
                         }
                     }
-                    let finishable_clean = completes || ex.can_finish(&start_of(&done));
+                    // Lost progress: from what was saved, no run of steps
+                    // completes the quest or gets back to where the
+                    // uninterrupted step leads.
+                    let target = start_of(&done);
+                    let counters = target.sequence == start.sequence;
+                    let target = (!completes).then_some((&target, counters));
                     let finishable_cut = match &redo {
                         Some(r) if r.completed.contains(&quest_id) => true,
-                        Some(r) => ex.can_finish(&start_of(r)) || ex.can_finish(&after),
-                        None => ex.can_finish(&after),
+                        Some(r) => {
+                            ex.can_reach(&start_of(r), target) || ex.can_reach(&after, target)
+                        }
+                        None => ex.can_reach(&after, target),
                     };
+                    let finishable_clean = completes || target.is_some();
                     if finishable_clean && !finishable_cut {
                         let taken: Vec<u32> = start
                             .inventory
@@ -672,7 +709,10 @@ pub fn explore(
                             } else if is_win(hook) {
                                 "the fight can't be started again".to_string()
                             } else {
-                                format!("NPC {class} has no {} marker after a relog", marker_kind(hook))
+                                format!(
+                                    "NPC {class} has no {} marker after a relog",
+                                    marker_kind(hook)
+                                )
                             }
                         ));
                     }

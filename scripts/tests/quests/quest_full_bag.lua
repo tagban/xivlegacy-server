@@ -173,9 +173,9 @@ describe("Quest gives with a full bag", function()
 
         w:freeSlot()
         w:push(1090924)
+            :expectDelegate("processEvent_getAF_info"):ack()
             :expectFlagSet(0)
             :expectAddItem(8013506, 1)
-            :expectDelegate("processEvent_getAF_info"):ack()
     end)
 
     it("Whm0j6 SEQ_000: no fight until the robe has room", function()

@@ -185,10 +185,12 @@ function onTalk(player, quest, npc, eventName)
 		quest:StartSequence(SEQ_015);
 	elseif (seq == SEQ_015 and npcClassId == ENPC_ZSSAPA) then
 		local shown = appraise(player, quest);
-		if (shown == nil) then
+		if (shown == nil and not allAppraised(quest, nil)) then
 			-- Nothing new to show her: go and dig.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent015_1");
 		elseif (allAppraised(quest, shown)) then
+			-- (Also reached with everything appraised but the step not
+			-- taken: a disconnect during the scene below, #969.)
 			-- min20020: everything you brought, and Nenekko knows the
 			-- shard. It ends on an after-warp fade.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent020");

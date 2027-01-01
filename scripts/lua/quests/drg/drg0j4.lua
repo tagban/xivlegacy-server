@@ -97,9 +97,12 @@ function onPush(player, quest, npc)
 				player:EndEvent();
 				return;
 			end
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");
+			-- The flag, the piece and what follows land together after the
+			-- scene, so a disconnect during it leaves the trigger to walk into
+			-- again (#969).
 			data:SetFlag(piece.flag);
 			player:GetItemPackage(INVENTORY_NORMAL):AddItem(piece.item, 1, 1);
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");
 			local found = 0;
 			for _, p in pairs(PIECES) do
 				if (data:GetFlag(p.flag)) then found = found + 1; end
