@@ -16,8 +16,10 @@ southwest of Camp Bloodshore. Guincum sends a recruit after her. Brigands
 tracking her waylay you on the way (a duty entered in place,
 SimpleContentCom0l501). Merlwyb waits in the clearing with Urianger and
 invites you to the ceremony; Zanthael takes you up the lift to the Bridge
-(the lift and inauguration cutscenes), and afterwards Thancred speaks of the
-Archons, the Allseer, and the road to Gridania and Ul'dah.
+(the lift and inauguration cutscenes), and afterwards Y'shtola speaks of the
+Archons, the Allseer, and the road to Gridania and Ul'dah (#995: the journal
+names Y'shtola, and the Archon you met east of Wineport is Y'shtola; the
+script had Thancred).
 
 The client script (com0l5) names the events; seed 127 holds the cast, the
 clearing trigger and the brigands. The Bridge (private layout prv_s0_hal01)
@@ -30,14 +32,14 @@ the gathering after the ceremony stands in Maelstrom Command.
 SEQ_000	= 0;	-- Find the Admiral at the clearing southwest of Camp Bloodshore.
 SEQ_005	= 5;	-- Speak with Merlwyb in the clearing.
 SEQ_010	= 10;	-- Take Zanthael's lift up to the Bridge.
-SEQ_015	= 15;	-- Speak with Thancred after the ceremony.
+SEQ_015	= 15;	-- Speak with Y'shtola after the ceremony.
 
 -- Quest Actors
 GUINCUM					= 1500199;
 MERLWYB					= 1001568;
 URIANGER				= 1500204;
 ZANTHAEL				= 1000351;
-THANCRED				= 1000185;
+YSHTOLA					= 1000001;
 CORSAIR_FREE			= 1000706;	-- "free to join the Admiral?"
 CORSAIR_SALTWIFE		= 1000707;	-- "stubborn as a sea lion"
 BARRACUDA_KNIGHT		= 1000095;	-- "What a speech!"
@@ -82,7 +84,7 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(MERLWYB);
 		quest:SetENpc(URIANGER);
 	elseif (sequence == SEQ_015) then
-		quest:SetENpc(THANCRED, QFLAG_REWARD);
+		quest:SetENpc(YSHTOLA, QFLAG_REWARD);
 		for classId in pairs(CROWD) do
 			quest:SetENpc(classId);
 		end
@@ -123,7 +125,7 @@ function onTalk(player, quest, npc)
 		end
 	elseif (sequence == SEQ_015 and CROWD[classId] ~= nil) then
 		callClientFunction(player, "delegateEvent", player, quest, CROWD[classId]);
-	elseif (sequence == SEQ_015 and classId == THANCRED) then
+	elseif (sequence == SEQ_015 and classId == YSHTOLA) then
 		-- the Archons, the Allseer, and the road east
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_015");
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);

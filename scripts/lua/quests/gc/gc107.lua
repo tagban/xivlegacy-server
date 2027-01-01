@@ -19,8 +19,11 @@ nation's leader orders you to scout south and east of Camp Glory in
 Coerthas. There a floating isle rises skyward and Dalamud answers with
 fiery boulders (cut scene gc010710). Back at the Lotus Stand your leader
 orders an assault on the isle, and Cid offers his airship, the Enterprise.
-Gregory, waiting in the clearing before the Lotus Stand, puts you aboard;
-Cid asks once more whether you will fly (gc010714). On Rivenroad you face
+Cid waits at the airship landing in Gridania, where Serpent Private Hodder
+(sent by Serpent Marshal Brookstone) puts you aboard; Cid asks once more
+whether you will fly (gc010714). (#995: the journal sends every nation to
+Cid at the landing and then to Hodder; the boarding scene is Hodder's. It
+was on a steward, Gregory, in the clearing.) On Rivenroad you face
 van Darnus himself, who calls Dalamud's power down upon himself as he falls.
 Cid meets you back in the clearing, and Kinnison takes you to the Lotus
 Stand for the alliance's thanks (gc010750), which closes the quest.
@@ -28,8 +31,8 @@ Stand for the alliance's thanks (gc010750), which closes the quest.
 The client runs one script for all three quests (Gcl107; Gcg107 and Gcu107
 are empty stubs); its talks take the nation as their argument. Each nation's
 quest script sets NATION and loads this one. Seed 152 holds Merlwyb and
-Raubahn at the Lotus Stand, Gregory and Cid in the clearing, the Coerthas
-trigger and van Darnus; the battle runs as content (dungeon.lua
+Raubahn at the Lotus Stand, Cid in the clearing and at the landing, the
+Coerthas trigger and van Darnus (Hodder is his public spawn at the landing); the battle runs as content (dungeon.lua
 "rivenroad", director InstanceRaidLesserWhiteGeneral).
 
 ]]
@@ -40,7 +43,7 @@ SEQ_010	= 10;	-- Hear your nation's leader.
 SEQ_020	= 20;	-- Scout the area south and east of Camp Glory.
 SEQ_030	= 30;	-- Report to your nation's leader at the Lotus Stand.
 SEQ_040	= 40;	-- Consult Cid.
-SEQ_050	= 50;	-- Board the Enterprise and defeat Nael van Darnus.
+SEQ_050	= 50;	-- Meet Cid at the landing; board through Hodder; defeat van Darnus.
 SEQ_060	= 60;	-- Meet Cid in the clearing (set by the battle's director).
 SEQ_070	= 70;	-- Return to the Lotus Stand.
 
@@ -50,7 +53,7 @@ KAN_E_SENNA				= 1001569;
 MERLWYB					= 1001568;
 RAUBAHN					= 1060008;
 CID						= 1001572;
-GREGORY					= 1002046;	-- the Enterprise's steward
+HODDER					= 1002090;	-- Serpent Private Hodder, at the Gridania airship landing
 YSHTOLA					= 1000001;
 PAPALYMO				= 1000010;
 THANCRED				= 1000185;
@@ -101,7 +104,7 @@ LOTUS_STAND				= {206, -344.0, 6.82, -1703.0, -1.57};
 -- the discipline are checked.
 ENTRY_LEVEL				= 45;
 RAID_CONTENT			= 15;		-- Rivenroad in the client's raid list
-BOARD					= 1;		-- Gregory's menu: board the Enterprise
+BOARD					= 1;		-- Hodder's menu: board the Enterprise
 
 -- Rewards (the client's reward sheet row: EXP tier 6 in slot 1, seals in slot 5)
 REWARD_SEALS			= 6000;
@@ -140,7 +143,7 @@ function onStateChange(player, quest, sequence)
 	elseif (sequence == SEQ_040 or sequence == SEQ_060) then
 		quest:SetENpc(CID, QFLAG_TALK);
 	elseif (sequence == SEQ_050) then
-		quest:SetENpc(GREGORY, QFLAG_TALK);
+		quest:SetENpc(HODDER, QFLAG_TALK);
 	end
 	if (sequence >= SEQ_010 and sequence ~= SEQ_020) then
 		for leader in pairs(LEADERS) do
@@ -247,7 +250,7 @@ function onTalk(player, quest, npc)
 			talk = "processEventCid02";
 		end
 		callClientFunction(player, "delegateEvent", player, quest, talk);
-	elseif (classId == GREGORY and sequence == SEQ_050) then
+	elseif (classId == HODDER and sequence == SEQ_050) then
 		if (callClientFunction(player, "delegateEvent", player, quest, "processEventStewart", NATION, RAID_CONTENT) == BOARD
 				and mayEnter(player)) then
 			-- Cid asks once more whether you will fly with him

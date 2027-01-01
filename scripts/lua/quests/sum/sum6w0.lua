@@ -15,7 +15,8 @@ Prereq: Level 45, Living on a Prayer (Etc304; the quests table's
 At the airship landing in Gridania, Serpent Private Hodder asks whether you
 are ready to board the Enterprise and face Nael van Darnus once more.
 Serpent Private Dauremant puts you aboard: Rivenroad (Hard), where Nael
-falls again. Back in Gridania, Hodder admires the earring you bring.
+falls again. Back in Gridania, Dauremant welcomes you back (the client's
+processEventClear; journal row 561 of the Gridania sheet names him).
 Experience only.
 
 Client text sheet 10560. The battle is the client's raid list entry 16,
@@ -33,7 +34,7 @@ processEventClearAfter, for a later visit, is not used).
 
 -- Sequence Numbers
 SEQ_000	= 0;	-- Board the Enterprise and defeat Nael van Darnus.
-SEQ_010	= 10;	-- Report to Hodder (set by the battle's director).
+SEQ_010	= 10;	-- Report to Dauremant (set by the battle's director).
 
 -- Quest Actors
 HODDER					= 1002090;	-- Serpent Private Hodder, Gridania
@@ -59,8 +60,8 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(HODDER);
 		quest:SetENpc(DAUREMANT, QFLAG_TALK);
 	elseif (sequence == SEQ_010) then
-		quest:SetENpc(DAUREMANT);
-		quest:SetENpc(HODDER, QFLAG_REWARD);
+		quest:SetENpc(HODDER);
+		quest:SetENpc(DAUREMANT, QFLAG_REWARD);
 	end
 end
 
@@ -86,8 +87,8 @@ function onTalk(player, quest, npc)
 			enterDungeon(player, "rivenroad_hard");
 			return;
 		end
-	elseif (sequence == SEQ_010 and classId == HODDER) then
-		-- welcome back, and a splendid earring
+	elseif (sequence == SEQ_010 and classId == DAUREMANT) then
+		-- welcome back (#995: Dauremant's scene, not Hodder's)
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1);
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
