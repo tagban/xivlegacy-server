@@ -125,6 +125,11 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 is the pixie remora in the bag.
+function getJournalInformation(player, quest)
+	return player:GetItemPackage(INVENTORY_NORMAL):GetItemQuantity(ITEM_PIXIE_REMORA) or 0, 0, 0, 0, 0;
+end
+
 -- Quest markers by sequence: each names the scene that ends the step in
 -- the client's marker index (01/03/05/A9, scene names in A8).
 MARKERS = {

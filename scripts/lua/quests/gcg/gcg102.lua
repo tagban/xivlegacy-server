@@ -198,8 +198,9 @@ function startGcg102Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation, 0x16);
 end
 
+-- The journal's Quest Items (#995): slot 1 lists the mist emitter (MIST_EMITTER) while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(MIST_EMITTER) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

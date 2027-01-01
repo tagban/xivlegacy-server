@@ -285,6 +285,15 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 the graceful sketch, slot 2 the
+-- dashing sketch, slot 3 the adorable sketch, each while held. Held, not the
+-- flags: the flags stay set once the sketches merge into the ideal one.
+function getJournalInformation(player, quest)
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(ITEM_GRACEFUL_SKETCH), held(ITEM_DASHING_SKETCH), held(ITEM_ADORABLE_SKETCH), 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:GetSequence()];
 end

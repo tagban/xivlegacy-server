@@ -103,8 +103,12 @@ function onKillBNpc(player, quest, bnpc)
 	end
 end
 
+-- The journal's Quest Items (#995): slot 1 the leather scrap, slot 2 the
+-- hypnotic scales, each while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(LEATHER_SCRAP), held(HYPNOTIC_SCALES), 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

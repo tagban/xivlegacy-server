@@ -153,8 +153,9 @@ function loseEtc3l2Fight(player, timedOut)
 	questBattle.leave(player, FIGHT);
 end
 
+-- The journal's Quest Items (#995): slot 1 lists the firearm (ITEM_FIREARM) while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_FIREARM) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

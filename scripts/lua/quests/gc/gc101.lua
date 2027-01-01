@@ -215,8 +215,15 @@ function onPush(player, quest, npc)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slots 1-5 the wind, water, earth,
+-- lightning and ice echo crystals (BEASTS 1-5), each while held. The fire
+-- crystal has no slot. Held, not the flags: the flags stay set once the
+-- crystals combine.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(BEASTS[1].crystal), held(BEASTS[2].crystal), held(BEASTS[3].crystal),
+		held(BEASTS[4].crystal), held(BEASTS[5].crystal);
 end
 
 function getJournalMapMarkerList(player, quest)

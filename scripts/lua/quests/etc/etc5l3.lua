@@ -233,9 +233,11 @@ function onPush(player, quest, npc)
     player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 is the bomb banes gathered
+-- (COUNTER_BANE). The banes are never items in the bag; slot 2 used to carry
+-- the item id, which the Quest Items column does not read.
 function getJournalInformation(player, quest)
-    -- Bugged on the client's end and never shows?
-	return 0, ITEM_BOMB_BANE, 0, 0, 0;
+	return quest:GetData():GetCounter(COUNTER_BANE), 0, 0, 0, 0;
 end
 
 

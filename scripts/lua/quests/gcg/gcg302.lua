@@ -102,8 +102,9 @@ function onKillBNpc(player, quest, bnpc)
 	quest:StartSequence(SEQ_005);
 end
 
+-- The journal's Quest Items (#995): slot 1 lists the sketch (SKETCH) while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(SKETCH) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
