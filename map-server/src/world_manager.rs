@@ -2650,6 +2650,13 @@ impl WorldManager {
         let actor_id = actor_handle.actor_id;
         // The zone-in ends any scene the client had open.
         crate::event::dispatcher::clear_event_awaiting_client(actor_id);
+        // A paid rental kept through a relog puts the player back on the
+        // bird (#987), only where riding is allowed: not in a town, a
+        // private area or a duty copy. There the time keeps running and
+        // the next zone-in that allows riding remounts.
+        if may_ride_here(zone_arc.read().await.core.can_ride_chocobo, &session) {
+            remount_kept_rental(&actor_handle).await;
+        }
         let (
             actor_name,
             display_name_id,
@@ -3062,7 +3069,13 @@ impl WorldManager {
             tx::actor::build_0x132(actor_id, 0x100, "commandRequest"),
             tx::actor::build_0x132(actor_id, 0x100, "widgetCreate"),
             tx::actor::build_0x132(actor_id, 0x100, "macroRequest"),
-            tx::actor::build_set_actor_speed_scaled(actor_id, speed_multiplier),
+            if main_state == crate::actor::MAIN_STATE_MOUNTED as u8 && mount_state_char != 0 {
+                // ChocoboRideCommand / PopulaceChocoboLender riding speeds,
+                // as the other-player spawn sends them.
+                tx::actor::build_set_actor_speed(actor_id, 0.0, 5.0, 10.0, 10.0)
+            } else {
+                tx::actor::build_set_actor_speed_scaled(actor_id, speed_multiplier)
+            },
             // spawn_type 0x16 is the instant zone-in-complete bypass
             // (see `SPAWN_TYPE_INSTANT_ZONE_IN`): it must ship with
             // `isZoningPlayer = 0` — the pair is what makes the client
@@ -3108,6 +3121,28 @@ impl WorldManager {
                 actor_id,
                 current_job as u32,
             ));
+        }
+        // The rider's own mount, as Meteor's `CreatePlayerRelatedPackets`
+        // sends it. A zone change right after mounting worked without it
+        // (the client kept the mount it was just sent), but after a relog
+        // the client knows nothing of the bird (#987).
+        let (mount_state_self, mount_appearance, rental_min_left) = {
+            let c = actor_handle.character.read().await;
+            (
+                c.chara.mount_state,
+                c.chara.chocobo_appearance,
+                c.chara.rental_min_left,
+            )
+        };
+        match mount_state_self {
+            1 => subpackets.push(tx::player::build_set_current_mount_chocobo(
+                actor_id,
+                mount_appearance,
+                rental_expire,
+                rental_min_left,
+            )),
+            2 => subpackets.push(tx::player::build_set_current_mount_goobbue(actor_id, 1)),
+            _ => {}
         }
         subpackets.push(tx::player::build_set_special_event_work(
             actor_id,
@@ -6089,6 +6124,43 @@ mod quest_enpc_spawn_tests {
             .expect("talk status");
         assert_eq!(&talk.data[..4], &0u32.to_le_bytes());
     }
+}
+
+/// Riding is allowed where the zone says so, outside private areas and
+/// duties. Shared by the zone-in remount and the ticker's (#987), and by
+/// nothing else on purpose: the two must agree.
+pub(crate) fn may_ride_here(zone_can_ride: bool, session: &Session) -> bool {
+    zone_can_ride
+        && session.current_private_area_name.is_none()
+        && session.active_content_script.is_none()
+}
+
+/// Back on a rented bird at zone-in (#987): the rental's time is left, the
+/// player is alive and on foot. Sets what the zone-in bundle reads (mount
+/// state, main state), so the player spawns riding at riding speed with the
+/// rental music. Returns whether it remounted.
+pub(crate) async fn remount_kept_rental(
+    handle: &crate::runtime::actor_registry::ActorHandle,
+) -> bool {
+    let now = common::utils::unix_timestamp() as u32;
+    let mut c = handle.character.write().await;
+    if c.chara.rental_expire_time <= now
+        || c.chara.mount_state != 0
+        || c.base.current_main_state == crate::actor::MAIN_STATE_DEAD
+    {
+        return false;
+    }
+    c.chara.mount_state = 1;
+    c.chara.rental_min_left =
+        crate::runtime::ticker::rental_minutes_left(c.chara.rental_expire_time, now);
+    c.base.current_main_state = crate::actor::MAIN_STATE_MOUNTED;
+    c.chara.new_main_state = crate::actor::MAIN_STATE_MOUNTED;
+    tracing::info!(
+        player = handle.actor_id,
+        minutes_left = c.chara.rental_min_left,
+        "kept rental: back on the bird",
+    );
+    true
 }
 
 #[cfg(test)]

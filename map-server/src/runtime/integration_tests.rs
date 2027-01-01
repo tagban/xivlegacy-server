@@ -7464,7 +7464,8 @@ async fn own_bird_after_a_rental_death_is_kept() {
     let end = common::utils::unix_timestamp() as u32 + 600;
     let (registry, ticker, world) = rental_world(RENTER, end).await;
     kill_and_revive(&registry, &world).await;
-    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 1, &registry, &world).await;
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 1, &registry, &world, &db).await;
     {
         let handle = registry.get(RENTER).await.unwrap();
         let mut c = handle.character.write().await;
@@ -7505,11 +7506,367 @@ async fn dismounting_ends_the_rental() {
     let later = common::utils::unix_timestamp() as u32 + 600;
     let (registry, _ticker, _world) = rental_world(RENTER, later).await;
     let world = WorldManager::new();
-    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 0, &registry, &world).await;
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 0, &registry, &world, &db).await;
     let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.mount_state, 0);
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.chara.rental_min_left, 0);
+}
+
+// ---------------------------------------------------------------------------
+// #987: a paid rental outlives a relog.
+// ---------------------------------------------------------------------------
+
+async fn rental_db(id: u32) -> crate::database::Database {
+    use common::db::ConnCallExt;
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    db.conn_for_test()
+        .call_db(move |c| {
+            c.execute(
+                "INSERT INTO characters (id, userId, slot, serverId, name) VALUES (?1, 0, 0, 0, 'Renter')",
+                [id],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    db
+}
+
+async fn saved_rental_end(db: &crate::database::Database, id: u32) -> i64 {
+    use common::db::ConnCallExt;
+    db.conn_for_test()
+        .call_db(move |c| {
+            c.query_row(
+                "SELECT COALESCE(MAX(rentalExpireTime), 0) FROM characters_chocobo WHERE characterId = ?1",
+                [id],
+                |r| r.get(0),
+            )
+        })
+        .await
+        .unwrap()
+}
+
+/// The rental's end is saved and comes back with the character's login
+/// load; a cleared one reads back as none.
+#[tokio::test]
+async fn a_rental_end_is_saved_and_loaded_with_the_character() {
+    let db = rental_db(RENTER).await;
+    let end = common::utils::unix_timestamp() as u32 + 600;
+    db.save_rental_end(RENTER, end).await.unwrap();
+    let loaded = db.load_player_character(RENTER).await.unwrap().unwrap();
+    assert_eq!(loaded.chocobo.rental_expire_time, end);
+    db.save_rental_end(RENTER, 0).await.unwrap();
+    let loaded = db.load_player_character(RENTER).await.unwrap().unwrap();
+    assert_eq!(loaded.chocobo.rental_expire_time, 0);
+}
+
+/// Getting off the rented bird clears the saved end too, so a relog after
+/// it doesn't put the player back on.
+#[tokio::test]
+async fn dismounting_clears_the_saved_rental() {
+    let later = common::utils::unix_timestamp() as u32 + 600;
+    let (registry, _ticker, _world) = rental_world(RENTER, later).await;
+    let world = WorldManager::new();
+    let db = rental_db(RENTER).await;
+    db.save_rental_end(RENTER, later).await.unwrap();
+    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 0, &registry, &world, &db).await;
+    assert_eq!(saved_rental_end(&db, RENTER).await, 0);
+}
+
+/// A death on the rented bird clears the saved end as well.
+#[tokio::test]
+async fn a_death_on_the_rental_clears_the_saved_end() {
+    let later = common::utils::unix_timestamp() as u32 + 600;
+    let (registry, _ticker, world) = rental_world(RENTER, later).await;
+    let db = Arc::new(rental_db(RENTER).await);
+    db.save_rental_end(RENTER, later).await.unwrap();
+    let zone = world.zone(900).await.expect("rental zone");
+    crate::runtime::dispatcher::apply_die(RENTER, &registry, &world, &zone, None, Some(&db)).await;
+    assert_eq!(saved_rental_end(&db, RENTER).await, 0);
+}
+
+/// After a relog the player is on foot with the kept rental; the zone-in
+/// bundle puts them back on the bird only where riding is allowed.
+async fn zone_in_after_relog(can_ride: bool) -> (crate::actor::Character, usize) {
+    use crate::data::{ClientHandle, Session};
+
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let db = rental_db(RENTER).await;
+    let mut zone = Zone::new(
+        181,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        can_ride,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    zone.core.add_actor(
+        StoredActor {
+            actor_id: RENTER,
+            kind: ActorKind::Player,
+            position: Vector3::ZERO,
+            grid: (0, 0),
+            is_alive: true,
+        },
+        &mut ob,
+    );
+    world.register_zone(zone).await;
+    let mut player = Character::new(RENTER);
+    player.chara.rental_expire_time = common::utils::unix_timestamp() as u32 + 600;
+    registry
+        .insert(ActorHandle::new(
+            RENTER,
+            ActorKindTag::Player,
+            181,
+            99,
+            player,
+        ))
+        .await;
+    let mut session = Session::new(99);
+    session.current_zone_id = 181;
+    world.upsert_session(session).await;
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(8192);
+    world.register_client(99, ClientHandle::new(99, tx)).await;
+
+    world
+        .send_zone_in_bundle(&registry, &db, None, 99, 0x02, false)
+        .await;
+
+    let mut mounts = 0;
+    while let Ok(bytes) = rx.try_recv() {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                break;
+            };
+            if sub.game_message.opcode == crate::packets::opcodes::OP_SET_CURRENT_MOUNT_CHOCOBO {
+                mounts += 1;
+            }
+        }
+    }
+    (renter(&registry, RENTER).await, mounts)
+}
+
+#[tokio::test]
+async fn zone_in_puts_a_kept_rental_back_on_the_bird() {
+    let (c, mounts) = zone_in_after_relog(true).await;
+    assert_eq!(c.chara.mount_state, 1);
+    assert_eq!(c.base.current_main_state, crate::actor::MAIN_STATE_MOUNTED);
+    assert!(c.chara.rental_min_left > 0);
+    assert!(mounts >= 1, "the bundle carries the mount");
+}
+
+#[tokio::test]
+async fn zone_in_where_riding_is_not_allowed_keeps_the_rental_on_foot() {
+    let (c, mounts) = zone_in_after_relog(false).await;
+    assert_eq!(c.chara.mount_state, 0);
+    assert_ne!(c.base.current_main_state, crate::actor::MAIN_STATE_MOUNTED);
+    assert!(c.chara.rental_expire_time != 0, "the time is kept");
+    assert_eq!(mounts, 0);
+}
+
+/// A player relogged in a town with rental time left (#987), standing in
+/// `zone 901` (no riding), plus `zone 900` (riding) next door, a session,
+/// a client, and a ticker. The test moves the player between the two the
+/// way a seamless crossing does.
+async fn kept_rental_in_town(
+    id: u32,
+) -> (
+    Arc<ActorRegistry>,
+    crate::runtime::ticker::GameTicker,
+    mpsc::Receiver<Vec<u8>>,
+) {
+    use crate::data::{ClientHandle, Session};
+    use crate::runtime::ticker::{GameTicker, TickerConfig};
+
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    for (zone_id, can_ride) in [(900u32, true), (901, false)] {
+        let mut zone = Zone::new(
+            zone_id,
+            "RentalWalk".to_string(),
+            1,
+            String::new(),
+            0,
+            0,
+            0,
+            false,
+            false,
+            can_ride,
+            false,
+            false,
+            None,
+        );
+        if zone_id == 901 {
+            let mut ob = AreaOutbox::new();
+            zone.core.add_actor(
+                StoredActor {
+                    actor_id: id,
+                    kind: ActorKind::Player,
+                    position: Vector3::ZERO,
+                    grid: (0, 0),
+                    is_alive: true,
+                },
+                &mut ob,
+            );
+        }
+        world.register_zone(zone).await;
+    }
+    let mut player = Character::new(id);
+    player.base.zone_id = 901;
+    player.chara.chocobo_appearance = 5;
+    player.chara.rental_expire_time = common::utils::unix_timestamp() as u32 + 600;
+    registry
+        .insert(ActorHandle::new(id, ActorKindTag::Player, 901, id, player))
+        .await;
+    let mut session = Session::new(id);
+    session.current_zone_id = 901;
+    world.upsert_session(session).await;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(8192);
+    world.register_client(id, ClientHandle::new(id, tx)).await;
+    let db = Arc::new(crate::database::Database::open(tempdb()).await.unwrap());
+    let ticker = GameTicker::with_lua(
+        TickerConfig::default(),
+        world.clone(),
+        registry.clone(),
+        db,
+        None,
+    );
+    (registry, ticker, rx)
+}
+
+/// The seamless crossing's own steps (`handle_update_position` 3a).
+async fn walk_into(registry: &ActorRegistry, id: u32, zone_id: u32) {
+    registry.reassign_zone(id, zone_id).await;
+    registry
+        .get(id)
+        .await
+        .unwrap()
+        .character
+        .write()
+        .await
+        .base
+        .zone_id = zone_id;
+}
+
+fn opcodes_sent(rx: &mut mpsc::Receiver<Vec<u8>>) -> Vec<u16> {
+    let mut out = Vec::new();
+    while let Ok(bytes) = rx.try_recv() {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                break;
+            };
+            out.push(sub.game_message.opcode);
+        }
+    }
+    out
+}
+
+/// Relogged in a town with time left: on foot there, and back on the bird
+/// as soon as a seamless walk takes the player where riding is allowed, with
+/// the lender's live steps sent (mount, riding speed, state, rental music).
+#[tokio::test]
+async fn a_kept_rental_remounts_after_walking_out_of_town() {
+    use crate::packets::opcodes::*;
+    const ID: u32 = 98_110;
+    let (registry, ticker, mut rx) = kept_rental_in_town(ID).await;
+    ticker.tick_once(5_000).await;
+    let c = renter(&registry, ID).await;
+    assert_eq!(c.chara.mount_state, 0, "no riding in town");
+    assert!(c.chara.rental_expire_time > 0, "the time is kept");
+    assert!(!opcodes_sent(&mut rx).contains(&OP_SET_CURRENT_MOUNT_CHOCOBO));
+
+    walk_into(&registry, ID, 900).await;
+    ticker.tick_once(5_100).await;
+    let c = renter(&registry, ID).await;
+    assert_eq!(c.chara.mount_state, 1);
+    assert_eq!(c.base.current_main_state, crate::actor::MAIN_STATE_MOUNTED);
+    assert!(c.chara.rental_min_left > 0);
+    let sent = opcodes_sent(&mut rx);
+    for op in [
+        OP_SET_CURRENT_MOUNT_CHOCOBO,
+        OP_SET_ACTOR_SPEED,
+        OP_SET_MUSIC,
+    ] {
+        assert!(sent.contains(&op), "0x{op:04X} sent: {sent:04X?}");
+    }
+
+    // Once only: the next tick sends nothing more.
+    ticker.tick_once(5_200).await;
+    assert!(!opcodes_sent(&mut rx).contains(&OP_SET_CURRENT_MOUNT_CHOCOBO));
+}
+
+/// Crossing the border mid-fight: no bird until the player is passive.
+#[tokio::test]
+async fn a_kept_rental_waits_while_fighting() {
+    const ID: u32 = 98_111;
+    let (registry, ticker, _rx) = kept_rental_in_town(ID).await;
+    walk_into(&registry, ID, 900).await;
+    registry
+        .get(ID)
+        .await
+        .unwrap()
+        .character
+        .write()
+        .await
+        .base
+        .current_main_state = crate::actor::MAIN_STATE_ACTIVE;
+    ticker.tick_once(5_000).await;
+    assert_eq!(renter(&registry, ID).await.chara.mount_state, 0);
+
+    registry
+        .get(ID)
+        .await
+        .unwrap()
+        .character
+        .write()
+        .await
+        .base
+        .current_main_state = crate::actor::MAIN_STATE_PASSIVE;
+    ticker.tick_once(5_100).await;
+    assert_eq!(renter(&registry, ID).await.chara.mount_state, 1);
+}
+
+/// Not while a login is still loading: the login's zone-in remount owns
+/// that, and live packets would reach a client that has no zone yet.
+#[tokio::test]
+async fn a_kept_rental_waits_for_the_login_to_load() {
+    const ID: u32 = 98_113;
+    let (registry, ticker, _rx) = kept_rental_in_town(ID).await;
+    walk_into(&registry, ID, 900).await;
+    let mut s = ticker.world.session(ID).await.unwrap();
+    s.defer_warps_until_zone_in_ack = true;
+    s.login_settle_deadline_ms = u64::MAX;
+    ticker.world.upsert_session(s).await;
+    ticker.tick_once(5_000).await;
+    assert_eq!(renter(&registry, ID).await.chara.mount_state, 0);
+}
+
+/// Not while the client plays an event (talk, menu, cutscene).
+#[tokio::test]
+async fn a_kept_rental_waits_for_the_event() {
+    const ID: u32 = 98_112;
+    let (registry, ticker, _rx) = kept_rental_in_town(ID).await;
+    walk_into(&registry, ID, 900).await;
+    crate::event::dispatcher::mark_event_awaiting_client(ID, 0x4670_004B);
+    ticker.tick_once(5_000).await;
+    assert_eq!(renter(&registry, ID).await.chara.mount_state, 0);
+
+    crate::event::dispatcher::clear_event_awaiting_client(ID);
+    ticker.tick_once(5_100).await;
+    assert_eq!(renter(&registry, ID).await.chara.mount_state, 1);
 }
 
 // ---------------------------------------------------------------------------
