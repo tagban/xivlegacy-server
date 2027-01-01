@@ -7296,9 +7296,16 @@ async fn resumed_aetheryte_menu_saves_the_home_point() {
     assert_eq!(row, (1280066, 2));
 }
 
-/// A world with one mounted renter (actor 33) in a chocobo zone, and a
+/// The rental tests' renter. The event test uses its own id: the
+/// dispatcher's client-event record is process-wide, and tests run in
+/// parallel.
+const RENTER: u32 = 98_100;
+const EVENT_RENTER: u32 = 98_101;
+
+/// A world with one mounted renter (actor `id`) in a chocobo zone, and a
 /// ticker that runs the repo's real scripts.
 async fn rental_world(
+    id: u32,
     expire: u32,
 ) -> (
     Arc<ActorRegistry>,
@@ -7332,7 +7339,7 @@ async fn rental_world(
     );
     world.register_zone(zone).await;
 
-    let mut chara = Character::new(33);
+    let mut chara = Character::new(id);
     chara.base.current_main_state = crate::actor::MAIN_STATE_MOUNTED;
     chara.chara.new_main_state = crate::actor::MAIN_STATE_MOUNTED;
     chara.chara.mount_state = 1;
@@ -7340,7 +7347,7 @@ async fn rental_world(
     chara.chara.rental_expire_time = expire;
     chara.chara.rental_min_left = 1;
     registry
-        .insert(ActorHandle::new(33, ActorKindTag::Player, 900, 33, chara))
+        .insert(ActorHandle::new(id, ActorKindTag::Player, 900, id, chara))
         .await;
 
     let script_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
@@ -7355,9 +7362,9 @@ async fn rental_world(
     (registry, ticker, world)
 }
 
-async fn renter(registry: &ActorRegistry) -> crate::actor::Character {
+async fn renter(registry: &ActorRegistry, id: u32) -> crate::actor::Character {
     registry
-        .get(33)
+        .get(id)
         .await
         .unwrap()
         .character
@@ -7372,10 +7379,10 @@ async fn renter(registry: &ActorRegistry) -> crate::actor::Character {
 #[tokio::test]
 async fn rental_expiry_tick_dismounts() {
     let past = common::utils::unix_timestamp() as u32 - 10;
-    let (registry, ticker, _world) = rental_world(past).await;
+    let (registry, ticker, _world) = rental_world(RENTER, past).await;
     ticker.tick_once(5_000).await;
 
-    let c = renter(&registry).await;
+    let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.chara.rental_min_left, 0);
     assert_eq!(c.chara.mount_state, 0);
@@ -7386,10 +7393,10 @@ async fn rental_expiry_tick_dismounts() {
 #[tokio::test]
 async fn rental_with_time_left_counts_down() {
     let later = common::utils::unix_timestamp() as u32 + 3 * 60 + 30;
-    let (registry, ticker, _world) = rental_world(later).await;
+    let (registry, ticker, _world) = rental_world(RENTER, later).await;
     ticker.tick_once(5_000).await;
 
-    let c = renter(&registry).await;
+    let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.rental_expire_time, later);
     assert_eq!(c.chara.rental_min_left, 3);
     assert_eq!(c.chara.mount_state, 1);
@@ -7401,16 +7408,16 @@ async fn rental_with_time_left_counts_down() {
 #[tokio::test]
 async fn rental_expiry_waits_for_the_event() {
     let past = common::utils::unix_timestamp() as u32 - 10;
-    let (registry, ticker, _world) = rental_world(past).await;
-    crate::event::dispatcher::mark_event_awaiting_client(33, 0x4670_004B);
+    let (registry, ticker, _world) = rental_world(EVENT_RENTER, past).await;
+    crate::event::dispatcher::mark_event_awaiting_client(EVENT_RENTER, 0x4670_004B);
     ticker.tick_once(5_000).await;
-    let c = renter(&registry).await;
+    let c = renter(&registry, EVENT_RENTER).await;
     assert_eq!(c.chara.rental_expire_time, past, "ended during an event");
     assert_eq!(c.chara.mount_state, 1);
 
-    crate::event::dispatcher::clear_event_awaiting_client(33);
+    crate::event::dispatcher::clear_event_awaiting_client(EVENT_RENTER);
     ticker.tick_once(5_100).await;
-    let c = renter(&registry).await;
+    let c = renter(&registry, EVENT_RENTER).await;
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.chara.mount_state, 0);
     assert_eq!(c.base.current_main_state, crate::actor::MAIN_STATE_PASSIVE);
@@ -7420,12 +7427,12 @@ async fn rental_expiry_waits_for_the_event() {
 /// is not needed for either).
 async fn kill_and_revive(registry: &ActorRegistry, world: &WorldManager) {
     let zone = world.zone(900).await.expect("rental zone");
-    crate::runtime::dispatcher::apply_die(33, registry, world, &zone, None, None).await;
-    let c = renter(registry).await;
+    crate::runtime::dispatcher::apply_die(RENTER, registry, world, &zone, None, None).await;
+    let c = renter(registry, RENTER).await;
     assert_eq!(c.base.current_main_state, crate::actor::MAIN_STATE_DEAD);
     assert_eq!(c.chara.mount_state, 0, "a dead rider is off the bird");
     assert_eq!(c.chara.rental_expire_time, 0, "death ends the rental");
-    crate::runtime::dispatcher::apply_revive(33, registry, world, &zone).await;
+    crate::runtime::dispatcher::apply_revive(RENTER, registry, world, &zone).await;
 }
 
 /// Killed on a rental and revived: on foot with no rental, so the old end
@@ -7433,17 +7440,17 @@ async fn kill_and_revive(registry: &ActorRegistry, world: &WorldManager) {
 #[tokio::test]
 async fn a_rider_killed_on_a_rental_revives_on_foot() {
     let end = common::utils::unix_timestamp() as u32 + 600;
-    let (registry, ticker, world) = rental_world(end).await;
+    let (registry, ticker, world) = rental_world(RENTER, end).await;
     kill_and_revive(&registry, &world).await;
     {
-        let handle = registry.get(33).await.unwrap();
+        let handle = registry.get(RENTER).await.unwrap();
         let mut c = handle.character.write().await;
         assert_ne!(c.base.current_main_state, crate::actor::MAIN_STATE_DEAD);
         // Fighting when the old end time would have come round.
         c.base.current_main_state = crate::actor::MAIN_STATE_ACTIVE;
     }
     ticker.tick_once(5_000).await;
-    let c = renter(&registry).await;
+    let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.mount_state, 0);
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.chara.rental_min_left, 0);
@@ -7455,16 +7462,16 @@ async fn a_rider_killed_on_a_rental_revives_on_foot() {
 #[tokio::test]
 async fn own_bird_after_a_rental_death_is_kept() {
     let end = common::utils::unix_timestamp() as u32 + 600;
-    let (registry, ticker, world) = rental_world(end).await;
+    let (registry, ticker, world) = rental_world(RENTER, end).await;
     kill_and_revive(&registry, &world).await;
-    crate::runtime::quest_apply::apply_set_mount_state(33, 1, &registry, &world).await;
+    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 1, &registry, &world).await;
     {
-        let handle = registry.get(33).await.unwrap();
+        let handle = registry.get(RENTER).await.unwrap();
         let mut c = handle.character.write().await;
         c.base.current_main_state = crate::actor::MAIN_STATE_MOUNTED;
     }
     ticker.tick_once(5_000).await;
-    let c = renter(&registry).await;
+    let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.mount_state, 1);
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.base.current_main_state, crate::actor::MAIN_STATE_MOUNTED);
@@ -7476,15 +7483,15 @@ async fn own_bird_after_a_rental_death_is_kept() {
 #[tokio::test]
 async fn an_expired_rental_off_the_bird_is_only_cleared() {
     let past = common::utils::unix_timestamp() as u32 - 10;
-    let (registry, ticker, _world) = rental_world(past).await;
+    let (registry, ticker, _world) = rental_world(RENTER, past).await;
     {
-        let handle = registry.get(33).await.unwrap();
+        let handle = registry.get(RENTER).await.unwrap();
         let mut c = handle.character.write().await;
         c.base.current_main_state = crate::actor::MAIN_STATE_DEAD;
         c.chara.new_main_state = crate::actor::MAIN_STATE_DEAD;
     }
     ticker.tick_once(5_000).await;
-    let c = renter(&registry).await;
+    let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.chara.rental_min_left, 0);
     assert_eq!(c.base.current_main_state, crate::actor::MAIN_STATE_DEAD);
@@ -7496,10 +7503,10 @@ async fn an_expired_rental_off_the_bird_is_only_cleared() {
 #[tokio::test]
 async fn dismounting_ends_the_rental() {
     let later = common::utils::unix_timestamp() as u32 + 600;
-    let (registry, _ticker, _world) = rental_world(later).await;
+    let (registry, _ticker, _world) = rental_world(RENTER, later).await;
     let world = WorldManager::new();
-    crate::runtime::quest_apply::apply_set_mount_state(33, 0, &registry, &world).await;
-    let c = renter(&registry).await;
+    crate::runtime::quest_apply::apply_set_mount_state(RENTER, 0, &registry, &world).await;
+    let c = renter(&registry, RENTER).await;
     assert_eq!(c.chara.mount_state, 0);
     assert_eq!(c.chara.rental_expire_time, 0);
     assert_eq!(c.chara.rental_min_left, 0);
