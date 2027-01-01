@@ -37,6 +37,11 @@ local UNDEAD_TRIGGER = 1090938;
 
 local JOB_PALADIN = 16;
 
+-- Quest Item: the free paladin's crystal, a key item from processEvent015
+-- until Jenlyns takes it (#995). The client's scene shows its own "you
+-- obtain" message, so the server sends none. Slot 1 (11000559) stays 0.
+local ITEM_CRYSTAL = 11000558;
+
 local FIGHT = { 172, -1726.0, 56.1, -270.0, 3.1 };
 
 local TALKS = {
@@ -49,7 +54,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -87,6 +93,9 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020");
 		jobQuest.giveSoulCrystal(player, JOB_PALADIN);
 		callClientFunction(player, "delegateEvent", player, quest, "processEventKokuti", jobQuest.SOUL_CRYSTAL[JOB_PALADIN]);
+		-- Taken if held (a save from before #995 never had it), with no scene
+		-- between it and the completion: a cut cannot take it twice.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_CRYSTAL, 1);
 		player:CompleteQuest(quest);
 	else
 		jobQuest.chatter(player, quest, TALKS, seq, npcClassId);
@@ -107,13 +116,15 @@ end
 -- The undead are down; a free paladin hands over a crystal.
 jobQuest.registerFight(111281, SEQ_010, function(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
+	player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_CRYSTAL, 1, 1);
 	quest:StartSequence(SEQ_020);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 2 the crystal while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return 0, player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_CRYSTAL) and 1 or 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

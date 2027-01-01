@@ -74,12 +74,18 @@ REWARD_EXP			= 500;
 REWARD_GIL			= 7500;
 REWARD_ASH_MASK		= 8090201;
 
+-- Quest Item: the talismans, a key item from accept until the last one is
+-- delivered (#995). Key items are unique on this server, so one item stands
+-- for the five; the journal shows how many are left while it is held.
+ITEM_TALISMANS		= 11000172;
+
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 local function delivered(data)
@@ -121,6 +127,8 @@ function onTalk(player, quest, npc)
 		local accepted = callClientFunction(player, "delegateEvent", player, quest, "processEventPeneliZuneliStart");
 		if (accepted == 1) then
 			player:AcceptQuest(quest);
+			player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_TALISMANS, 1, 1);
+			attentionMessage(player, 25246, ITEM_TALISMANS, #RECIPIENTS);
 		end
 		player:EndEvent();
 		return;
@@ -142,6 +150,9 @@ function onTalk(player, quest, npc)
 						callClientFunction(player, "delegateEvent", player, quest, "processEvent005_" .. r.letter);
 						data:SetFlag(i - 1);
 						if (delivered(data) == #RECIPIENTS) then
+							-- The last one handed over; taken if held (a save
+							-- from before #995 never had it).
+							player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_TALISMANS, 1);
 							attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
 						end
 					end
@@ -200,8 +211,13 @@ function loseEtc3u1Fight(player, area, why)
 	questBattle.warp(player, WRECK_LEAVE_SPOT);
 end
 
+-- The journal's Quest Items (#995): slot 1 the talismans left to deliver,
+-- while the player holds them.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	if (not player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_TALISMANS)) then
+		return 0, 0, 0, 0, 0;
+	end
+	return #RECIPIENTS - delivered(quest:GetData()), 0, 0, 0, 0;
 end
 
 -- The journal's step (#995): with all five talismans delivered, the

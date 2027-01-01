@@ -32,13 +32,20 @@ local GNAT_TRIGGER	= 1090929;
 
 local JOB_BLACK_MAGE = 26;
 
+-- Quest Item: the Gem of Shatotto, a key item from processEvent010 on (#995).
+-- The player keeps it: the closing lines call it the sigil you hold. A
+-- dropped quest takes it back. The client's scene shows its own "you
+-- obtain" message, so the server sends none.
+local ITEM_GEM = 11000556;
+
 local FIGHT = { 172, -880.0, 88.4, 250.0, 0.0 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -84,13 +91,15 @@ end
 -- The gnats are dead; Kazagg Chah brings the Gem of Shatotto.
 jobQuest.registerFight(111261, SEQ_000, function(player, quest)
 	callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
+	player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_GEM, 1, 1);
 	quest:StartSequence(SEQ_010);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 1 the gem while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_GEM) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
