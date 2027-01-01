@@ -57,6 +57,21 @@ pub(crate) fn event_awaiting_client(player: u32, owner: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// True while the client is inside any event the server sent it and hasn't
+/// ended (a talk, menu or cutscene).
+pub(crate) fn in_event_with_client(player: u32) -> bool {
+    AWAITING_CLIENT
+        .lock()
+        .map(|m| m.contains_key(&player))
+        .unwrap_or(false)
+}
+
+/// Test hook: mark `player`'s client as playing an event of `owner`.
+#[cfg(test)]
+pub(crate) fn mark_event_awaiting_client(player: u32, owner: u32) {
+    AWAITING_CLIENT.lock().unwrap().insert(player, owner);
+}
+
 /// Forget the event the client was playing for `player`. A zone-in (login,
 /// warp, private-area change) tears down whatever scene or dialog the client
 /// had open without an EndEvent, e.g. a client that crashed or zoned out

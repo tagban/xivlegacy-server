@@ -577,6 +577,74 @@ impl GameTicker {
         }
     }
 
+    /// A rented chocobo whose time is up goes home (#981). The rental end
+    /// is wall-clock (`StartChocoboRental` stamps `unix_timestamp()`), so
+    /// it is compared with wall-clock time, never the ticker's
+    /// server-start-relative `now_ms` (which never reached it: rentals
+    /// never ended). The dismount waits while the player is in an event
+    /// (talk, menu, cutscene) or a warp, then runs the ride command
+    /// script's `onRentalExpired`: the same dismount as the chocobo icon,
+    /// plus the rental's own line.
+    async fn end_rental_if_expired(&self, handle: &ActorHandle) {
+        let now = common::utils::unix_timestamp() as u32;
+        {
+            let mut c = handle.character.write().await;
+            let expire = c.chara.rental_expire_time;
+            if expire == 0 {
+                return;
+            }
+            if expire > now {
+                c.chara.rental_min_left = rental_minutes_left(expire, now);
+                return;
+            }
+        }
+        // The event the client is playing, not `event_session`: a script's
+        // `player:EndEvent()` never clears that one (see the dispatcher).
+        if crate::event::dispatcher::in_event_with_client(handle.actor_id) {
+            return;
+        }
+        if let Some(session) = self.world.session(handle.session_id).await
+            && (session.reload_in_flight
+                || session.pending_zone_in.is_some()
+                || session.warp_position_pending)
+        {
+            return;
+        }
+        let snapshot = {
+            let mut c = handle.character.write().await;
+            // Once only: the script's dismount clears it too, but a missing
+            // or failing script must not retry every tick.
+            c.chara.rental_min_left = 0;
+            let snapshot = crate::processor::build_player_snapshot_from_character(&c);
+            c.chara.rental_expire_time = 0;
+            snapshot
+        };
+        let Some(lua) = self.lua.as_ref() else {
+            return;
+        };
+        let script = lua.resolver().command("ChocoboRideCommand");
+        let lua_clone = lua.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            lua_clone.call_player_hook_best_effort(&script, "onRentalExpired", snapshot)
+        })
+        .await;
+        let Ok(partial) = result else {
+            return;
+        };
+        if let Some(e) = partial.error {
+            tracing::warn!(player = handle.actor_id, error = %e, "rental expiry script failed");
+        }
+        crate::runtime::quest_apply::apply_runtime_lua_commands(
+            partial.commands,
+            &self.registry,
+            &self.db,
+            &self.world,
+            self.lua.as_ref(),
+        )
+        .await;
+        tracing::info!(player = handle.actor_id, "chocobo rental ended");
+    }
+
     async fn tick_zone(&self, now_ms: u64, zone_id: u32, zone: &Arc<RwLock<Zone>>) {
         let actors = self.registry.actors_in_zone(zone_id).await;
         // Hoist the zone's `is_inn` flag once per tick so the per-actor
@@ -683,17 +751,14 @@ impl GameTicker {
                 .await;
             }
 
-            // Chocobo rental expiry — port of Meteor commit `8687e431`'s
-            // `Player.Update` arm. If the actor has an active rental
-            // whose expire timestamp has elapsed, dismount and
-            // restore the zone's BGM; otherwise tick down the
-            // UI-visible minutes-remaining counter.
-            //
+            // Chocobo rental expiry (#981): see `end_rental_if_expired`.
+            if matches!(handle.kind, ActorKindTag::Player) {
+                self.end_rental_if_expired(&handle).await;
+            }
+
             // Inn auto-accrual — Tier 4 #17 follow-up. While the
             // player is in an `is_inn` zone, accumulate `restBonus`
-            // toward the +100% cap. Tracked alongside the chocobo
-            // tick because both touch CharaState under the same write
-            // lock; sharing the lock keeps the per-tick cost flat.
+            // toward the +100% cap.
             //
             // Accrual rate: 1% per `INN_REST_INTERVAL_SECS` (default
             // 60s) — coarse enough that long inn stays visibly fill
@@ -704,19 +769,6 @@ impl GameTicker {
             {
                 let tick_utc = (now_ms / 1000) as u32;
                 let mut chara = handle.character.write().await;
-                if chara.chara.rental_expire_time != 0 {
-                    if chara.chara.rental_expire_time <= tick_utc {
-                        chara.chara.rental_expire_time = 0;
-                        chara.chara.rental_min_left = 0;
-                        chara.chara.mount_state = 0;
-                        chara.base.current_main_state = crate::actor::MAIN_STATE_PASSIVE;
-                        chara.chara.new_main_state = crate::actor::MAIN_STATE_PASSIVE;
-                    } else {
-                        chara.chara.rental_min_left =
-                            ((chara.chara.rental_expire_time - tick_utc) / 60) as u8;
-                    }
-                }
-
                 if zone_is_inn && chara.chara.rest_bonus_exp_rate < INN_REST_BONUS_CAP {
                     if chara.chara.last_rest_accrual_utc == 0 {
                         // Fresh entry — anchor the accrual window
@@ -1874,6 +1926,11 @@ impl ActorArena for LeveledArena<'_> {
 
 fn _zone_is_actor_arena(z: &Zone) -> &dyn ActorArena {
     z
+}
+
+/// Whole minutes left on a rental, for the client's counter.
+fn rental_minutes_left(expire: u32, now: u32) -> u8 {
+    (expire.saturating_sub(now) / 60).min(u8::MAX as u32) as u8
 }
 
 #[cfg(test)]

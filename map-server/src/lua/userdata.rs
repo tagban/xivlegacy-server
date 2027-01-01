@@ -972,6 +972,11 @@ impl UserData for LuaPlayer {
         fields.add_field_method_get("actorId", |_, this| Ok(this.snapshot.actor_id));
         fields.add_field_method_get("hasChocobo", |_, this| Ok(this.snapshot.has_chocobo));
         fields.add_field_method_get("mountState", |_, this| Ok(this.snapshot.mount_state));
+        // The rental's end as a Unix time, 0 when not on a rented bird
+        // (ChocoboRideCommand picks the dismount line by it, #981).
+        fields.add_field_method_get("rentalExpireTime", |_, this| {
+            Ok(this.snapshot.rental_expire_time)
+        });
         fields.add_field_method_get("chocoboAppearance", |_, this| {
             Ok(this.snapshot.chocobo_appearance)
         });

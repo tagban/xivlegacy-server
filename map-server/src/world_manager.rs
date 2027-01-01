@@ -3113,6 +3113,17 @@ impl WorldManager {
             actor_id,
             crate::seasonal::special_event_work(),
         ));
+        // The player's own chocobo, as Meteor's `CreatePlayerRelatedPackets`
+        // sends it: the client keeps the name and fills it into its own
+        // lines ("You call <name>.", #981), which were blank without it.
+        let (has_chocobo, chocobo_name) = {
+            let c = actor_handle.character.read().await;
+            (c.chara.has_chocobo, c.chara.chocobo_name.clone())
+        };
+        if has_chocobo && !chocobo_name.is_empty() {
+            subpackets.push(tx::player::build_set_chocobo_name(actor_id, &chocobo_name));
+            subpackets.push(tx::player::build_set_has_chocobo(actor_id, true));
+        }
         // Real achievement state at login/zone-in. `chara_id == session_id`
         // in this server's lobby flow, so the session id keys the DB reads.
         // Empty/failed reads degrade to the previous zero-state instead of

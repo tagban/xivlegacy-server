@@ -7456,16 +7456,6 @@ end
                 "gathering not driven in the client; 40301's params are wrong",
             ),
             (
-                "commands/ChocoboRideCommand.lua",
-                "26001",
-                "\"You call .\": the chocobo name param is missing",
-            ),
-            (
-                "commands/ChocoboRideCommand.lua",
-                "26003",
-                "\"You dismount .\": the chocobo name param is missing",
-            ),
-            (
                 "commands/PartyTargetCommand.lua",
                 "30412",
                 "\"You is marked with\": wrong actor param",
