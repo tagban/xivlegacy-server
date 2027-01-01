@@ -6446,11 +6446,16 @@ pub(crate) async fn apply_die(
         return;
     };
     let mut status_outbox = crate::status::StatusOutbox::new();
+    let was_riding;
     {
         let mut c = handle.character.write().await;
         if c.base.current_main_state == crate::actor::MAIN_STATE_DEAD {
             return;
         }
+        was_riding = matches!(
+            handle.kind,
+            crate::runtime::actor_registry::ActorKindTag::Player
+        ) && c.chara.mount_state != 0;
         // Force HP to zero so `is_dead` stays consistent if some caller
         // invoked `apply_die` without a prior damage settle (e.g. a
         // scripted `BattleNpc::die`).
@@ -6529,6 +6534,11 @@ pub(crate) async fn apply_die(
         zone,
     )
     .await;
+    // A rider falls off: the ride (and any rental) ends with the death, so
+    // the player revives on foot at walking speed (#981).
+    if was_riding {
+        crate::runtime::quest_apply::end_ride_quietly(owner_actor_id, registry, world).await;
+    }
     // Retail rides npcWork.hateType=4 with the death state (pcap kill
     // sequences pack it with the hp=0 stateAtQuicklyForAll) — the
     // corpse plate style. BattleNpcs only; players carry no npcWork.

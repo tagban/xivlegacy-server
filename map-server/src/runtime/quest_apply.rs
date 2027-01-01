@@ -1156,6 +1156,14 @@ pub async fn apply_runtime_lua_command(
             apply_reset_music(player_id, registry, world).await;
             true
         }
+        LC::SetMountState { player_id, state } => {
+            apply_set_mount_state(player_id, state, registry, world).await;
+            true
+        }
+        LC::SendMountAppearance { player_id } => {
+            apply_send_mount_appearance(player_id, registry, world).await;
+            true
+        }
         LC::ChangeSpeed {
             player_id,
             stop,
@@ -7691,6 +7699,123 @@ pub(crate) const ACTOR_PARAM_TAG: i64 = -(1 << 40);
 /// Encode an actor id for a `SendGameMessage` param list.
 pub(crate) fn actor_param(actor_id: u32) -> i64 {
     ACTOR_PARAM_TAG - actor_id as i64
+}
+
+/// Ends a ride without the dismount: no line, no state change (the caller
+/// owns the state, e.g. a death). Mount state 0, any rental cleared, walking
+/// speed and the player's own music back. (#981: a rider killed on a rental
+/// kept it, and its timer later dismounted them mid-fight or took their own
+/// bird away.)
+pub(crate) async fn end_ride_quietly(
+    player_id: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+) {
+    let Some(handle) = registry.get(player_id).await else {
+        return;
+    };
+    {
+        let mut c = handle.character.write().await;
+        c.chara.mount_state = 0;
+        c.chara.rental_expire_time = 0;
+        c.chara.rental_min_left = 0;
+    }
+    apply_change_speed(player_id, 0.0, 2.0, 5.0, 5.0, registry, world).await;
+    apply_reset_music(player_id, registry, world).await;
+}
+
+/// `player:SetMountState(state)`: 0 on foot, 1 chocobo, 2 goobbue. Getting
+/// off also ends a rental: the bird goes home the moment its rider
+/// dismounts, so its timer must not dismount them again later (#981).
+pub(crate) async fn apply_set_mount_state(
+    player_id: u32,
+    state: u8,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+) {
+    let Some(handle) = registry.get(player_id).await else {
+        return;
+    };
+    {
+        let mut c = handle.character.write().await;
+        c.chara.mount_state = state;
+        if state == 0 {
+            c.chara.rental_expire_time = 0;
+            c.chara.rental_min_left = 0;
+        }
+    }
+    // A full mount appearance broadcast so nearby players see the mount
+    // swap at once, as Meteor's `Player.SetMountState` does.
+    apply_send_mount_appearance(player_id, registry, world).await;
+}
+
+/// Sends the mount's appearance to its rider and everyone nearby; nothing
+/// when on foot. (Moved from the processor so the runtime drain and the
+/// rental ticker use it too, #981.)
+pub(crate) async fn apply_send_mount_appearance(
+    player_id: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+) {
+    let Some(handle) = registry.get(player_id).await else {
+        return;
+    };
+    let (mount_state, appearance, expire, min_left) = {
+        let c = handle.character.read().await;
+        (
+            c.chara.mount_state,
+            c.chara.chocobo_appearance,
+            c.chara.rental_expire_time,
+            c.chara.rental_min_left,
+        )
+    };
+    if mount_state == 0 {
+        return; // No mount — nothing to broadcast.
+    }
+    let pkt = match mount_state {
+        1 => crate::packets::send::player::build_set_current_mount_chocobo(
+            handle.actor_id,
+            appearance,
+            expire,
+            min_left,
+        ),
+        2 => crate::packets::send::player::build_set_current_mount_goobbue(handle.actor_id, 1),
+        _ => return,
+    };
+    // Raw subpacket bytes — the map-server writer task owns BasePacket
+    // framing (`wrap_subpackets_in_basepacket`); pre-framing here both
+    // double-wrapped the frame AND hid the zero `target_id` from the
+    // stamp helper, so the packet died at the world-server proxy.
+    {
+        let mut self_bytes = pkt.to_bytes();
+        // Self-emit — the mount owner needs the packet for their
+        // own HUD regardless of whether any neighbours are
+        // around to see them.
+        if let Some(client) = world.client(handle.session_id).await {
+            common::subpacket::SubPacket::stamp_target_id_if_zero(
+                &mut self_bytes,
+                handle.session_id,
+            );
+            client.send_bytes(self_bytes).await;
+        }
+        // Fan to every nearby Player via the shared zone-grid
+        // broadcast (source is auto-excluded by `actors_around`).
+        if let Some(zone) = world.zone(handle.zone_id).await {
+            let sent = crate::runtime::broadcast::broadcast_around_actor(
+                world,
+                registry,
+                &zone,
+                handle.actor_id,
+                pkt.to_bytes(),
+            )
+            .await;
+            tracing::debug!(
+                player = player_id,
+                nearby = sent,
+                "SendMountAppearance broadcast fan-out",
+            );
+        }
+    }
 }
 
 pub(crate) async fn apply_send_game_message(

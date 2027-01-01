@@ -5181,79 +5181,22 @@ impl PacketProcessor {
     }
 
     async fn apply_set_mount_state(&self, player_id: u32, state: u8) {
-        let Some(handle) = self.registry.get(player_id).await else {
-            return;
-        };
-        {
-            let mut c = handle.character.write().await;
-            c.chara.mount_state = state;
-        }
-        // Trigger a full mount appearance broadcast so nearby players
-        // see the mount swap immediately — matches Meteor's
-        // `Player.SetMountState` which calls SendMountAppearance.
-        self.apply_send_mount_appearance(player_id).await;
+        crate::runtime::quest_apply::apply_set_mount_state(
+            player_id,
+            state,
+            &self.registry,
+            &self.world,
+        )
+        .await;
     }
 
     async fn apply_send_mount_appearance(&self, player_id: u32) {
-        let Some(handle) = self.registry.get(player_id).await else {
-            return;
-        };
-        let (mount_state, appearance, expire, min_left) = {
-            let c = handle.character.read().await;
-            (
-                c.chara.mount_state,
-                c.chara.chocobo_appearance,
-                c.chara.rental_expire_time,
-                c.chara.rental_min_left,
-            )
-        };
-        if mount_state == 0 {
-            return; // No mount — nothing to broadcast.
-        }
-        let pkt = match mount_state {
-            1 => crate::packets::send::player::build_set_current_mount_chocobo(
-                handle.actor_id,
-                appearance,
-                expire,
-                min_left,
-            ),
-            2 => crate::packets::send::player::build_set_current_mount_goobbue(handle.actor_id, 1),
-            _ => return,
-        };
-        // Raw subpacket bytes — the map-server writer task owns BasePacket
-        // framing (`wrap_subpackets_in_basepacket`); pre-framing here both
-        // double-wrapped the frame AND hid the zero `target_id` from the
-        // stamp helper, so the packet died at the world-server proxy.
-        {
-            let mut self_bytes = pkt.to_bytes();
-            // Self-emit — the mount owner needs the packet for their
-            // own HUD regardless of whether any neighbours are
-            // around to see them.
-            if let Some(client) = self.world.client(handle.session_id).await {
-                common::subpacket::SubPacket::stamp_target_id_if_zero(
-                    &mut self_bytes,
-                    handle.session_id,
-                );
-                client.send_bytes(self_bytes).await;
-            }
-            // Fan to every nearby Player via the shared zone-grid
-            // broadcast (source is auto-excluded by `actors_around`).
-            if let Some(zone) = self.world.zone(handle.zone_id).await {
-                let sent = crate::runtime::broadcast::broadcast_around_actor(
-                    &self.world,
-                    &self.registry,
-                    &zone,
-                    handle.actor_id,
-                    pkt.to_bytes(),
-                )
-                .await;
-                tracing::debug!(
-                    player = player_id,
-                    nearby = sent,
-                    "SendMountAppearance broadcast fan-out",
-                );
-            }
-        }
+        crate::runtime::quest_apply::apply_send_mount_appearance(
+            player_id,
+            &self.registry,
+            &self.world,
+        )
+        .await;
     }
 
     async fn apply_set_chocobo_name(&self, player_id: u32, name: String) {
