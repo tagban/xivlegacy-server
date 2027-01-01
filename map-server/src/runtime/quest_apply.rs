@@ -7701,6 +7701,29 @@ pub(crate) fn actor_param(actor_id: u32) -> i64 {
     ACTOR_PARAM_TAG - actor_id as i64
 }
 
+/// Ends a ride without the dismount: no line, no state change (the caller
+/// owns the state, e.g. a death). Mount state 0, any rental cleared, walking
+/// speed and the player's own music back. (#981: a rider killed on a rental
+/// kept it, and its timer later dismounted them mid-fight or took their own
+/// bird away.)
+pub(crate) async fn end_ride_quietly(
+    player_id: u32,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+) {
+    let Some(handle) = registry.get(player_id).await else {
+        return;
+    };
+    {
+        let mut c = handle.character.write().await;
+        c.chara.mount_state = 0;
+        c.chara.rental_expire_time = 0;
+        c.chara.rental_min_left = 0;
+    }
+    apply_change_speed(player_id, 0.0, 2.0, 5.0, 5.0, registry, world).await;
+    apply_reset_music(player_id, registry, world).await;
+}
+
 /// `player:SetMountState(state)`: 0 on foot, 1 chocobo, 2 goobbue. Getting
 /// off also ends a rental: the bird goes home the moment its rider
 /// dismounts, so its timer must not dismount them again later (#981).

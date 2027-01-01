@@ -597,6 +597,13 @@ impl GameTicker {
                 c.chara.rental_min_left = rental_minutes_left(expire, now);
                 return;
             }
+            // Off the bird some other way (a death, a world-end wipe):
+            // the rental is over, with nothing left to dismount.
+            if c.base.current_main_state != crate::actor::MAIN_STATE_MOUNTED {
+                c.chara.rental_expire_time = 0;
+                c.chara.rental_min_left = 0;
+                return;
+            }
         }
         // The event the client is playing, not `event_session`: a script's
         // `player:EndEvent()` never clears that one (see the dispatcher).
@@ -612,6 +619,15 @@ impl GameTicker {
         }
         let snapshot = {
             let mut c = handle.character.write().await;
+            // The lock was let go for the session read: recheck that the
+            // rental is still there, still over, and still being ridden.
+            let expire = c.chara.rental_expire_time;
+            if expire == 0
+                || expire > now
+                || c.base.current_main_state != crate::actor::MAIN_STATE_MOUNTED
+            {
+                return;
+            }
             // Once only: the script's dismount clears it too, but a missing
             // or failing script must not retry every tick.
             c.chara.rental_min_left = 0;
