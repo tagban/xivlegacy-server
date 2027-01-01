@@ -61,15 +61,8 @@ pub const KNOWN: &[(u32, &str)] = &[
         110101,
         "Exc300: the client's five finds don't match the script's log, bill and parchment flags",
     ),
-    (
-        110695,
-        "Etc3u0: two of the five name lists can't be told apart by who hands them over",
-    ),
     (110321, "Bsm300: no change"),
     (110480, "Hrv200: no change"),
-    (111431, "Gcl105: no change"),
-    (111631, "Gcg105: no change"),
-    (111831, "Gcu105: no change"),
 ];
 
 /// Quests whose Current text still prints a slot the script sends as 0.
