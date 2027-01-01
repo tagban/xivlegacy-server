@@ -7588,83 +7588,18 @@ impl PacketProcessor {
         let Some(handle) = self.registry.get(player_id).await else {
             return;
         };
-        let save_tuple = {
-            let mut c = handle.character.write().await;
-            if c.quest_journal.has(quest_id) {
-                tracing::debug!(
-                    player = player_id,
-                    quest = quest_id,
-                    "AddQuest skipped — quest already in journal",
-                );
-                return;
-            }
-            if c.quest_journal.is_completed(quest_id) {
-                tracing::debug!(
-                    player = player_id,
-                    quest = quest_id,
-                    "AddQuest skipped — quest already completed",
-                );
-                return;
-            }
-            let actor_id = crate::actor::quest::quest_actor_id(quest_id);
-            let name = self
-                .lua
-                .as_ref()
-                .and_then(|e| e.catalogs().quest_script_name(quest_id))
-                .unwrap_or_default();
-            let quest = crate::actor::quest::Quest::new(actor_id, name);
-            let Some(slot) = c.quest_journal.add(quest) else {
-                tracing::warn!(
-                    player = player_id,
-                    quest = quest_id,
-                    "AddQuest failed — journal full (16 slots)",
-                );
-                return;
-            };
-            (slot as i32, actor_id)
-        };
-        let (slot, actor_id) = save_tuple;
-        if let Err(e) = self
-            .db
-            .save_quest(player_id, slot, actor_id, 0, 0, 0, 0, 0, 0)
-            .await
+        if !crate::runtime::quest_apply::add_quest_to_journal(
+            &handle,
+            player_id,
+            quest_id,
+            &self.db,
+            &self.world,
+            self.lua.as_ref(),
+        )
+        .await
         {
-            tracing::warn!(
-                error = %e,
-                player = player_id,
-                quest = quest_id,
-                "AddQuest DB persist failed",
-            );
+            return;
         }
-        tracing::info!(
-            player = player_id,
-            quest = quest_id,
-            slot,
-            "AddQuest applied"
-        );
-
-        // Fan out the canonical "<Quest> added to journal" toast.
-        // Mirror C# `WorldManager.AddQuest`'s
-        // `SendGameMessage(WorldMaster, 25224, 0x20, questId)`. Routed
-        // through the auto-tier text-sheet builder; receiver = the
-        // owning client only (no broadcast — this is a personal
-        // system message).
-        if let Some(client) = self.world.client(handle.session_id).await {
-            let mut pkt = crate::packets::send::misc::build_text_sheet_no_source_auto(
-                // Header source = WorldMaster (the client dispatches by
-                // header source; it must be an always-present static
-                // actor, never the player — Garlemald-Server #28 crash RCA).
-                crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-                crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-                /* text_id */ 25224,
-                crate::packets::send::misc::MESSAGE_TYPE_SYSTEM,
-                &[common::luaparam::LuaParam::UInt32(quest_id)],
-                /* prefer_alt */ false,
-            );
-            pkt.set_target_id(handle.session_id);
-            client.send_bytes(pkt.to_bytes()).await;
-        }
-
         self.fire_quest_hook(&handle, quest_id, "onStart", vec![])
             .await;
     }
@@ -8206,10 +8141,14 @@ impl PacketProcessor {
             OP_HANDSHAKE_RESPONSE => self.handle_gm_handshake_ack(client, source).await?,
             OP_RX_LANGUAGE_CODE => self.handle_language_code(source, &sub.data).await?,
             OP_RX_UPDATE_PLAYER_POSITION => self.handle_update_position(source, &sub.data).await?,
-            OP_RX_EVENT_START => self.handle_event_start(source, &sub.data).await?,
+            OP_RX_EVENT_START => {
+                self.handle_event_start(source, &sub.data).await?;
+                self.refresh_quest_offers_after_event(source).await;
+            }
             OP_RX_EVENT_UPDATE => {
                 self.handle_event_update(source, &sub.data).await?;
                 self.replay_queued_event_start(source).await?;
+                self.refresh_quest_offers_after_event(source).await;
             }
             OP_RX_CHAT_MESSAGE => self.handle_chat_message(source, &sub.data).await?,
             OP_RX_BLACKLIST_ADD => self.handle_blacklist_add(source, &sub.data).await?,
@@ -11654,7 +11593,7 @@ impl PacketProcessor {
         }
         // A level-up since the offers were built (a kill, a reward) can
         // unlock a level-gated quest such as the level 8 story quest.
-        self.refresh_quest_offers_if_level_changed(&handle).await;
+        self.refresh_quest_offers_if_stale(&handle).await;
 
         // TEMP (#41 stand-and-mark): echo the client-reported position so
         // scene-NPC floor heights can be read straight off the log —
