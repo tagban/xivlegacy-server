@@ -182,6 +182,18 @@ pub fn check(
                     &with_libraries(script_root, &own),
                     &r,
                 );
+                let printed = crate::quest_items::printed_problems(class, *id, &r);
+                let known = crate::quest_items::KNOWN_PRINTED
+                    .iter()
+                    .find(|(q, _)| q == id);
+                match known {
+                    Some((_, why)) if printed.is_empty() => problems.push(format!(
+                        "{class} ({id}): printed slots: listed as known wrong ({why}) but right \
+                         now: remove it from quest_items::KNOWN_PRINTED"
+                    )),
+                    Some(_) => {}
+                    None => item_problems.extend(printed),
+                }
                 let known = crate::quest_items::KNOWN.iter().find(|(q, _)| q == id);
                 match known {
                     Some((_, why)) if found.is_empty() => problems.push(format!(
@@ -246,7 +258,10 @@ pub fn check(
                 problems.push(format!("quest {id}: journal_steps has a row but no script"));
             }
         }
-        for (id, _) in crate::quest_items::KNOWN {
+        for (id, _) in crate::quest_items::KNOWN
+            .iter()
+            .chain(crate::quest_items::KNOWN_PRINTED)
+        {
             if !scripted.contains(id) {
                 problems.push(format!(
                     "quest {id}: quest_items::KNOWN has a row but no script"

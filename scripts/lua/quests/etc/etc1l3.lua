@@ -103,8 +103,10 @@ function onKillBNpc(player, quest, bnpc)
 	end
 end
 
+-- Slot 5 is the amount to bring back, which the Current text prints as a
+-- number word with the item's name (#1016).
 function getJournalInformation(player, quest)
-	return quest:GetData():GetCounter(COUNTER_QUESTITEM), 0, 0, 0, 0;
+	return quest:GetData():GetCounter(COUNTER_QUESTITEM), 0, 0, 0, OBJECTIVE_AMOUNT;
 end
 
 function getJournalMapMarkerList(player, quest)

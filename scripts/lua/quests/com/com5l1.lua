@@ -173,10 +173,13 @@ end
 
 -- Quest Items (#995): slot 1 the medallion (11000269), slot 5 the dowsing
 -- rod (11000270), each while held.
+-- Slots 2-4 are what the Current text prints (#1016): the time limit in
+-- minutes (slot 2), the party size (slot 3, a number word) and the entry
+-- level (slot 4), the same constants the guard uses.
 function getJournalInformation(player, quest)
 	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
 	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
-	return held(MEDALLION), 0, 0, 0, held(DOWSING_ROD);
+	return held(MEDALLION), TIME_LIMIT, PARTY_MAX, ENTRY_LEVEL, held(DOWSING_ROD);
 end
 
 function getJournalMapMarkerList(player, quest)
