@@ -50,7 +50,8 @@
 //! state) and raise a Lua error on mismatch, which the runner reports as a
 //! failed test.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use mlua::{AnyUserData, UserData, UserDataMethods};
 
@@ -98,7 +99,89 @@ pub struct Walkthrough {
     /// Bag slots taken by other items (`fillBag`), on top of one slot per
     /// tracked item, so a spec can run a step with a full bag (#918).
     filler_slots: usize,
+
+    /// EXP and gil the quest has paid so far, for the disconnect sweep.
+    exp_total: i64,
+    gil_total: i64,
+
+    /// What the spec did, for the disconnect sweep to replay. `None` for a
+    /// replay itself.
+    recording: Option<Arc<Mutex<Recording>>>,
+
+    /// Accepting the quest itself (`AcceptQuest`, an `AddQuest` of its own
+    /// id at SEQ_ACCEPT) puts it in the journal at sequence 0 and runs
+    /// `onStart`, as the server does. Only the disconnect explorer models
+    /// this; the specs drive `onStart` themselves.
+    accepts: bool,
+    /// An accept is waiting for its `onStart`.
+    pending_start: bool,
 }
+
+/// One argument of a recorded hook call.
+#[derive(Clone, Debug)]
+pub enum Arg {
+    Npc(u32),
+    Int(i64),
+    Str(String),
+}
+
+/// One state-changing thing a spec did to a walkthrough. Every spec method
+/// that changes state goes through [`Walkthrough::act`], so a recording
+/// replays the spec exactly.
+#[derive(Clone, Debug)]
+pub enum Action {
+    /// Fire a quest hook; `drive_time` resumes `wait(n)` parks after it.
+    Fire {
+        hook: String,
+        args: Vec<Arg>,
+        drive_time: bool,
+    },
+    /// Resume the waiting client call (`ack`/`answer`).
+    Resume(Vec<LuaParam>),
+    Counter(usize, u16),
+    SetFlag(u32),
+    Give(u32, i32),
+    FillBag(usize),
+    FreeSlot,
+    Unique(Vec<u32>),
+}
+
+/// A walkthrough's start and everything a spec did to it.
+#[derive(Clone, Debug)]
+pub struct Recording {
+    pub script_root: PathBuf,
+    pub code: String,
+    pub start_sequence: u32,
+    pub actions: Vec<Action>,
+}
+
+/// Recordings of the walkthroughs started since the last [`take_recordings`].
+static RECORDINGS: Mutex<Vec<Arc<Mutex<Recording>>>> = Mutex::new(Vec::new());
+
+/// The recordings of every walkthrough started since the last call.
+pub fn take_recordings() -> Vec<Recording> {
+    let taken = std::mem::take(&mut *RECORDINGS.lock().unwrap());
+    taken
+        .into_iter()
+        .map(|r| r.lock().unwrap().clone())
+        .collect()
+}
+
+/// What a playthrough ended with: what was saved and what was paid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub completed: Vec<u32>,
+    pub added: Vec<u32>,
+    pub inventory: Vec<(u32, i32)>,
+    pub exp: i64,
+    pub gil: i64,
+    pub sequence: u32,
+    pub flags: u32,
+    pub counters: [u16; 4],
+}
+
+/// `SEQ_ACCEPT` in `quest.lua`: a quest on offer, not yet accepted.
+pub(crate) const SEQ_ACCEPT: u32 = 65_535;
 
 /// The catalog id `fillBag` fills the bag with: no quest gives it.
 const FILLER_ITEM: u32 = 10_009_999;
@@ -113,6 +196,24 @@ impl Walkthrough {
     /// the hand-off, without re-running the SEQ_000 tutorial (whose flags the
     /// content warp clears anyway).
     pub fn new(script_root: &Path, quest_code: &str, start_sequence: u32) -> Result<Self, String> {
+        let mut w = Self::unrecorded(script_root, quest_code, start_sequence)?;
+        let recording = Arc::new(Mutex::new(Recording {
+            script_root: script_root.to_path_buf(),
+            code: quest_code.to_string(),
+            start_sequence,
+            actions: Vec::new(),
+        }));
+        RECORDINGS.lock().unwrap().push(recording.clone());
+        w.recording = Some(recording);
+        Ok(w)
+    }
+
+    /// A walkthrough that records nothing (the disconnect sweep's replays).
+    pub fn unrecorded(
+        script_root: &Path,
+        quest_code: &str,
+        start_sequence: u32,
+    ) -> Result<Self, String> {
         let lower = quest_code.to_lowercase();
         let prefix: String = lower.chars().take(3).collect();
         let script_path = script_root
@@ -125,9 +226,15 @@ impl Walkthrough {
                 script_path.display()
             ));
         }
-        let (quest_id, zone_id) = resolve_quest(quest_code).ok_or_else(|| {
-            format!("unknown quest code '{quest_code}': add it to resolve_quest()")
-        })?;
+        // Codes missing from the table come from gamedata_quests (zone 0).
+        let (quest_id, zone_id) = resolve_quest(quest_code)
+            .or_else(|| {
+                quest_rows(script_root)
+                    .into_iter()
+                    .find(|(_, class, _)| class.eq_ignore_ascii_case(quest_code))
+                    .map(|(id, _, _)| (id, 0))
+            })
+            .ok_or_else(|| format!("unknown quest code '{quest_code}': not in gamedata_quests"))?;
         let engine = LuaEngine::new(script_root.to_path_buf());
         if let Some(min_level) = quest_min_level(script_root, quest_id) {
             engine
@@ -147,7 +254,130 @@ impl Walkthrough {
             completed: Vec::new(),
             inventory: Vec::new(),
             filler_slots: 0,
+            exp_total: 0,
+            gil_total: 0,
+            recording: None,
+            accepts: false,
+            pending_start: false,
         })
+    }
+
+    /// Record an action, then do it.
+    pub fn act(&mut self, action: Action) -> Result<(), String> {
+        if let Some(recording) = &self.recording {
+            recording.lock().unwrap().actions.push(action.clone());
+        }
+        self.run(&action)
+    }
+
+    /// Do an action without recording it.
+    pub fn run(&mut self, action: &Action) -> Result<(), String> {
+        match action {
+            Action::Fire {
+                hook,
+                args,
+                drive_time,
+            } => {
+                let args = args
+                    .iter()
+                    .map(|a| match a {
+                        Arg::Npc(class_id) => self.make_npc(*class_id),
+                        Arg::Int(v) => QuestHookArg::Int(*v),
+                        Arg::Str(v) => QuestHookArg::Str(v.clone()),
+                    })
+                    .collect();
+                self.fire(hook, args)?;
+                if *drive_time {
+                    self.drive_time_parks()?;
+                }
+            }
+            Action::Resume(params) => self.resume(params)?,
+            Action::Counter(idx, value) => {
+                *self
+                    .counters
+                    .get_mut(*idx)
+                    .ok_or_else(|| format!("no quest counter {idx}"))? = *value;
+            }
+            Action::SetFlag(idx) => self.flags |= 1 << idx,
+            Action::Give(item, qty) => self.change_item(*item, *qty),
+            Action::FillBag(free) => self.fill_bag(*free),
+            Action::FreeSlot => self.filler_slots = self.filler_slots.saturating_sub(1),
+            Action::Unique(ids) => self.engine.catalogs().install_unique_items(ids),
+        }
+        Ok(())
+    }
+
+    /// The quest this walkthrough plays.
+    pub fn quest_id(&self) -> u32 {
+        self.quest_id
+    }
+
+    /// Whether a script is waiting on a client call (a scene, a menu).
+    pub fn waiting_on_client(&self) -> bool {
+        self.engine
+            .scheduler()
+            .lock()
+            .map(|s| s.pending_event_count() > 0)
+            .unwrap_or(false)
+    }
+
+    /// What a disconnect does to a waiting script: the session end purges
+    /// it, and the rest of it never runs (`handle_session_end`).
+    pub fn disconnect(&mut self) {
+        if let Ok(mut s) = self.engine.scheduler().lock() {
+            s.purge_owner(PLAYER_ID);
+            s.discard_parked_event(PLAYER_ID);
+        }
+    }
+
+    /// What login does for an active quest: re-run `onStateChange` at the
+    /// saved sequence to rebuild its NPC markers. Returns the marked NPCs as
+    /// (class id, talk, push, emote); empty once the quest is complete.
+    pub fn relog(&mut self) -> Vec<(u32, bool, bool, bool)> {
+        if self.completed.contains(&self.quest_id) {
+            return Vec::new();
+        }
+        let seq = self.sequence as i64;
+        let _ = self.fire("onStateChange", vec![QuestHookArg::Int(seq)]);
+        self.step
+            .iter()
+            .filter_map(|c| match c {
+                LuaCommand::QuestSetEnpc {
+                    actor_class_id,
+                    is_talk_enabled,
+                    is_push_enabled,
+                    is_emote_enabled,
+                    ..
+                } => Some((
+                    *actor_class_id,
+                    *is_talk_enabled,
+                    *is_push_enabled,
+                    *is_emote_enabled,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the playthrough has saved and paid so far.
+    pub fn outcome(&self) -> Outcome {
+        let mut inventory: Vec<(u32, i32)> = self
+            .inventory
+            .iter()
+            .copied()
+            .filter(|(_, q)| *q != 0)
+            .collect();
+        inventory.sort();
+        Outcome {
+            completed: self.completed.clone(),
+            added: self.added.clone(),
+            inventory,
+            exp: self.exp_total,
+            gil: self.gil_total,
+            sequence: self.sequence,
+            flags: self.flags,
+            counters: self.counters,
+        }
     }
 
     fn snapshot(&self) -> PlayerSnapshot {
@@ -190,7 +420,7 @@ impl Walkthrough {
 
     /// A throwaway NPC the quest's `onTalk`/`onPush` reads only via
     /// `npc:GetActorClassId()`, so only `actor_class_id` needs to be real.
-    fn make_npc(&self, class_id: u32) -> QuestHookArg {
+    pub(crate) fn make_npc(&self, class_id: u32) -> QuestHookArg {
         QuestHookArg::Npc(LuaNpcSpec {
             actor_id: 0x4600_0000 | (class_id & 0x00FF_FFFF),
             name: String::new(),
@@ -208,7 +438,7 @@ impl Walkthrough {
     }
 
     /// Fire a hook, replacing the current step's command buffer.
-    fn fire(&mut self, hook: &str, extra: Vec<QuestHookArg>) -> Result<(), String> {
+    pub(crate) fn fire(&mut self, hook: &str, extra: Vec<QuestHookArg>) -> Result<(), String> {
         let snapshot = self.snapshot();
         let handle = self.handle();
         let result = self
@@ -228,7 +458,7 @@ impl Walkthrough {
     /// the live game-loop ticker (`LuaEngine::tick` once per tick) and the
     /// testkit's `advance_one_time_park`, minus the wall-clock sleep. Bounded
     /// so a pathological wait-loop fails the spec instead of hanging the run.
-    fn drive_time_parks(&mut self) -> Result<(), String> {
+    pub(crate) fn drive_time_parks(&mut self) -> Result<(), String> {
         const MAX_WAIT_HOPS: usize = 8;
         for _ in 0..MAX_WAIT_HOPS {
             let pending = self
@@ -255,7 +485,7 @@ impl Walkthrough {
 
     /// Resume a parked coroutine with a simulated client `EventUpdate`,
     /// extending the current step's command buffer.
-    fn resume(&mut self, params: &[LuaParam]) -> Result<(), String> {
+    pub(crate) fn resume(&mut self, params: &[LuaParam]) -> Result<(), String> {
         // The bag as it is now, as the server reads it on every resume.
         let bag = (self.inventory.clone(), self.bag_slots());
         match self
@@ -305,7 +535,17 @@ impl Walkthrough {
                     let s = &mut self.counters[*idx as usize];
                     *s = s.saturating_sub(1);
                 }
-                LuaCommand::AddQuest { quest_id, .. } => self.added.push(*quest_id),
+                LuaCommand::AddQuest { quest_id, .. } => {
+                    self.added.push(*quest_id);
+                    if self.accepts && *quest_id == self.quest_id && self.sequence == SEQ_ACCEPT {
+                        self.sequence = 0;
+                        self.flags = 0;
+                        self.counters = [0; 4];
+                        self.pending_start = true;
+                    }
+                }
+                LuaCommand::AddExp { exp, .. } => self.exp_total += *exp as i64,
+                LuaCommand::AddGil { amount, .. } => self.gil_total += *amount as i64,
                 LuaCommand::CompleteQuest { quest_id, .. } => self.completed.push(*quest_id),
                 LuaCommand::AddItem {
                     item_id, quantity, ..
@@ -612,7 +852,7 @@ impl Walkthrough {
     }
 
     /// Fill the bag with other items, leaving `free` slots empty.
-    fn fill_bag(&mut self, free: usize) {
+    pub(crate) fn fill_bag(&mut self, free: usize) {
         let capacity = map_server::lua::userdata::bag_capacity() as usize;
         self.filler_slots = capacity.saturating_sub(free + self.inventory.len());
     }
@@ -737,21 +977,39 @@ impl Walkthrough {
     }
 }
 
-/// Resolve a quest class code to `(quest_id, default_zone_id)`. Only the three
-/// starting-city openers and their immediate follow-ups are wired today; the
-/// zone is informational (quest hooks don't gate on it).
-/// The quest's `minLevel` from the repo's `gamedata_quests` data file, so
-/// `QuestExp` works as on a server (#736). Rows look like
-/// `(110667, 'Name', 'Etc2g3', 0, 24),`.
-fn quest_min_level(script_root: &Path, quest_id: u32) -> Option<u16> {
+/// The rows of the repo's `gamedata_quests` data file as (id, class name,
+/// `minLevel`). Rows look like `(110667, 'Name', 'Etc2g3', 0, 24),`.
+pub(crate) fn quest_rows(script_root: &Path) -> Vec<(u32, String, u16)> {
     let data = script_root.join("../../common/sql/data/gamedata_quests.sql");
-    let text = std::fs::read_to_string(data).ok()?;
-    let prefix = format!("({quest_id}, ");
-    let row = text.lines().find(|l| l.starts_with(&prefix))?;
-    let row = row.trim_end_matches([',', ';']).trim_end_matches(')');
-    row.rsplit(", ").next()?.trim().parse().ok()
+    let Ok(text) = std::fs::read_to_string(data) else {
+        return Vec::new();
+    };
+    text.lines()
+        .filter_map(|l| {
+            let row = l.strip_prefix('(')?;
+            let row = row.trim_end_matches([',', ';']).trim_end_matches(')');
+            let id = row.split(", ").next()?.parse().ok()?;
+            let mut tail = row.rsplitn(3, ", ");
+            let level = tail.next()?.trim().parse().ok()?;
+            let _prerequisite = tail.next()?;
+            // The class name is the last quoted field (names may hold '').
+            let class = tail.next()?.rsplit('\'').nth(1)?.to_string();
+            Some((id, class, level))
+        })
+        .collect()
 }
 
+/// The quest's `minLevel`, so `QuestExp` works as on a server (#736).
+fn quest_min_level(script_root: &Path, quest_id: u32) -> Option<u16> {
+    quest_rows(script_root)
+        .into_iter()
+        .find(|(id, _, _)| *id == quest_id)
+        .map(|(_, _, level)| level)
+}
+
+/// Resolve a quest class code to `(quest_id, default_zone_id)` for the quests
+/// with a known zone; other codes are looked up in gamedata_quests. The zone
+/// is informational (quest hooks don't gate on it).
 fn resolve_quest(code: &str) -> Option<(u32, u32)> {
     Some(match code {
         "Man0l0" => (110_001, 193),
@@ -890,30 +1148,42 @@ impl UserData for Walkthrough {
         // --- drivers (reset the step buffer) ---------------------------
         methods.add_function("onStart", |_, this: AnyUserData| {
             this.borrow_mut::<Walkthrough>()?
-                .fire("onStart", Vec::new())
+                .act(Action::Fire {
+                    hook: "onStart".to_string(),
+                    args: Vec::new(),
+                    drive_time: false,
+                })
                 .map_err(lua_err)?;
             Ok(this)
         });
         methods.add_function("stateChange", |_, (this, seq): (AnyUserData, u32)| {
             this.borrow_mut::<Walkthrough>()?
-                .fire("onStateChange", vec![QuestHookArg::Int(seq as i64)])
+                .act(Action::Fire {
+                    hook: "onStateChange".to_string(),
+                    args: vec![Arg::Int(seq as i64)],
+                    drive_time: false,
+                })
                 .map_err(lua_err)?;
             Ok(this)
         });
         methods.add_function("talk", |_, (this, class_id): (AnyUserData, u32)| {
-            {
-                let mut w = this.borrow_mut::<Walkthrough>()?;
-                let npc = w.make_npc(class_id);
-                w.fire("onTalk", vec![npc]).map_err(lua_err)?;
-            }
+            this.borrow_mut::<Walkthrough>()?
+                .act(Action::Fire {
+                    hook: "onTalk".to_string(),
+                    args: vec![Arg::Npc(class_id)],
+                    drive_time: false,
+                })
+                .map_err(lua_err)?;
             Ok(this)
         });
         methods.add_function("push", |_, (this, class_id): (AnyUserData, u32)| {
-            {
-                let mut w = this.borrow_mut::<Walkthrough>()?;
-                let npc = w.make_npc(class_id);
-                w.fire("onPush", vec![npc]).map_err(lua_err)?;
-            }
+            this.borrow_mut::<Walkthrough>()?
+                .act(Action::Fire {
+                    hook: "onPush".to_string(),
+                    args: vec![Arg::Npc(class_id)],
+                    drive_time: false,
+                })
+                .map_err(lua_err)?;
             Ok(this)
         });
         // `counter(idx, value)` sets one of the quest's counters, for a spec
@@ -921,13 +1191,9 @@ impl UserData for Walkthrough {
         methods.add_function(
             "counter",
             |_, (this, idx, value): (AnyUserData, usize, u16)| {
-                let mut w = this.borrow_mut::<Walkthrough>()?;
-                let slot = w
-                    .counters
-                    .get_mut(idx)
-                    .ok_or_else(|| lua_err(format!("no quest counter {idx}")))?;
-                *slot = value;
-                drop(w);
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::Counter(idx, value))
+                    .map_err(lua_err)?;
                 Ok(this)
             },
         );
@@ -936,14 +1202,13 @@ impl UserData for Walkthrough {
         methods.add_function(
             "readCall",
             |_, (this, from, step): (AnyUserData, i64, i64)| {
-                let mut w = this.borrow_mut::<Walkthrough>()?;
-                w.fire(
-                    "onNpcLS",
-                    vec![QuestHookArg::Int(from), QuestHookArg::Int(step)],
-                )
-                .map_err(lua_err)?;
-                w.drive_time_parks().map_err(lua_err)?;
-                drop(w);
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::Fire {
+                        hook: "onNpcLS".to_string(),
+                        args: vec![Arg::Int(from), Arg::Int(step)],
+                        drive_time: true,
+                    })
+                    .map_err(lua_err)?;
                 Ok(this)
             },
         );
@@ -971,7 +1236,11 @@ impl UserData for Walkthrough {
         // `quest:OnNotice(player)` does on the server: with no target.
         methods.add_function("notice", |_, this: AnyUserData| {
             this.borrow_mut::<Walkthrough>()?
-                .fire("onNotice", Vec::new())
+                .act(Action::Fire {
+                    hook: "onNotice".to_string(),
+                    args: Vec::new(),
+                    drive_time: false,
+                })
                 .map_err(lua_err)?;
             Ok(this)
         });
@@ -983,13 +1252,13 @@ impl UserData for Walkthrough {
         methods.add_function(
             "emote",
             |_, (this, class_id, event_name): (AnyUserData, u32, String)| {
-                {
-                    let mut w = this.borrow_mut::<Walkthrough>()?;
-                    let npc = w.make_npc(class_id);
-                    w.fire("onEmote", vec![npc, QuestHookArg::Str(event_name)])
-                        .map_err(lua_err)?;
-                    w.drive_time_parks().map_err(lua_err)?;
-                }
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::Fire {
+                        hook: "onEmote".to_string(),
+                        args: vec![Arg::Npc(class_id), Arg::Str(event_name)],
+                        drive_time: true,
+                    })
+                    .map_err(lua_err)?;
                 Ok(this)
             },
         );
@@ -997,13 +1266,13 @@ impl UserData for Walkthrough {
         // --- resumes (extend the step buffer) --------------------------
         methods.add_function("ack", |_, this: AnyUserData| {
             this.borrow_mut::<Walkthrough>()?
-                .resume(&[])
+                .act(Action::Resume(Vec::new()))
                 .map_err(lua_err)?;
             Ok(this)
         });
         methods.add_function("answer", |_, (this, choice): (AnyUserData, i64)| {
             this.borrow_mut::<Walkthrough>()?
-                .resume(&[LuaParam::Int32(choice as i32)])
+                .act(Action::Resume(vec![LuaParam::Int32(choice as i32)]))
                 .map_err(lua_err)?;
             Ok(this)
         });
@@ -1039,7 +1308,8 @@ impl UserData for Walkthrough {
             "give",
             |_, (this, item, qty): (AnyUserData, u32, Option<i32>)| {
                 this.borrow_mut::<Walkthrough>()?
-                    .change_item(item, qty.unwrap_or(1));
+                    .act(Action::Give(item, qty.unwrap_or(1)))
+                    .map_err(lua_err)?;
                 Ok(this)
             },
         );
@@ -1049,23 +1319,24 @@ impl UserData for Walkthrough {
             "fillBag",
             |_, (this, free): (AnyUserData, Option<usize>)| {
                 this.borrow_mut::<Walkthrough>()?
-                    .fill_bag(free.unwrap_or(0));
+                    .act(Action::FillBag(free.unwrap_or(0)))
+                    .map_err(lua_err)?;
                 Ok(this)
             },
         );
         // `unique({ids})` marks catalog ids Unique (`isRare`) in the
         // engine's item catalog, which is empty in the runner (#931).
         methods.add_function("unique", |_, (this, ids): (AnyUserData, Vec<u32>)| {
-            {
-                let w = this.borrow::<Walkthrough>()?;
-                w.engine.catalogs().install_unique_items(&ids);
-            }
+            this.borrow_mut::<Walkthrough>()?
+                .act(Action::Unique(ids))
+                .map_err(lua_err)?;
             Ok(this)
         });
         methods.add_function("freeSlot", |_, this: AnyUserData| {
             {
-                let mut w = this.borrow_mut::<Walkthrough>()?;
-                w.filler_slots = w.filler_slots.saturating_sub(1);
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::FreeSlot)
+                    .map_err(lua_err)?;
             }
             Ok(this)
         });
@@ -1125,18 +1396,18 @@ impl UserData for Walkthrough {
             if idx >= 32 {
                 return Err(lua_err(format!("no flag {idx}")));
             }
-            this.borrow_mut::<Walkthrough>()?.flags |= 1 << idx;
+            this.borrow_mut::<Walkthrough>()?
+                .act(Action::SetFlag(idx))
+                .map_err(lua_err)?;
             Ok(this)
         });
         // A character saved partway: preset one of the quest's counters.
         methods.add_function(
             "setCounter",
             |_, (this, idx, value): (AnyUserData, usize, u16)| {
-                let mut w = this.borrow_mut::<Walkthrough>()?;
-                *w.counters
-                    .get_mut(idx)
-                    .ok_or_else(|| lua_err(format!("no counter {idx}")))? = value;
-                drop(w);
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::Counter(idx, value))
+                    .map_err(lua_err)?;
                 Ok(this)
             },
         );
@@ -1265,7 +1536,7 @@ impl UserData for Walkthrough {
 const REWARD_BAG_FULL: u32 = 40228;
 
 /// Integer literals in Lua source (decimal only), in order of appearance.
-fn lua_integers(src: &str) -> Vec<u64> {
+pub(crate) fn lua_integers(src: &str) -> Vec<u64> {
     let mut out = Vec::new();
     for line in src.lines() {
         let code = line.split("--").next().unwrap_or("");
@@ -1295,7 +1566,7 @@ fn lua_integers(src: &str) -> Vec<u64> {
 }
 
 /// The values of `SEQ_xxx = n` assignments.
-fn lua_sequences(src: &str) -> Vec<u32> {
+pub(crate) fn lua_sequences(src: &str) -> Vec<u32> {
     let mut out = vec![0];
     for line in src.lines() {
         let code = line.split("--").next().unwrap_or("").trim_start();
@@ -1313,7 +1584,7 @@ fn lua_sequences(src: &str) -> Vec<u32> {
 
 /// A script's source followed by the quest libraries it `require`s, two
 /// levels deep (a library's own `require`s included).
-fn with_libraries(script_root: &Path, src: &str) -> String {
+pub(crate) fn with_libraries(script_root: &Path, src: &str) -> String {
     let mut all = src.to_string();
     let mut todo = vec![src.to_string()];
     for _ in 0..2 {
@@ -1340,6 +1611,23 @@ fn with_libraries(script_root: &Path, src: &str) -> String {
 /// Quest scripts (relative to `quests/`) with a reward room check, their
 /// own or in a quest library they require.
 pub fn reward_guard_files(script_root: &Path) -> Vec<String> {
+    quest_files(script_root)
+        .into_iter()
+        .filter(|rel| {
+            std::fs::read_to_string(script_root.join("quests").join(rel)).is_ok_and(|s| {
+                let all = with_libraries(script_root, &s);
+                (all.contains("function onTalk")
+                    || all.contains("function onPush")
+                    || all.contains("function onEmote"))
+                    && all.contains("QUEST_BAG_FULL_REWARD")
+            })
+        })
+        .collect()
+}
+
+/// Every quest script under `quests/` (as paths below it), leaving out the
+/// shared files that wrappers `require`.
+pub(crate) fn quest_files(script_root: &Path) -> Vec<String> {
     fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -1380,15 +1668,6 @@ pub fn reward_guard_files(script_root: &Path) -> Vec<String> {
                 .unwrap_or_default();
             !libraries.contains(&rel)
         })
-        .filter(|p| {
-            std::fs::read_to_string(p).is_ok_and(|s| {
-                let all = with_libraries(script_root, &s);
-                (all.contains("function onTalk")
-                    || all.contains("function onPush")
-                    || all.contains("function onEmote"))
-                    && all.contains("QUEST_BAG_FULL_REWARD")
-            })
-        })
         .filter_map(|p| {
             p.strip_prefix(&quests)
                 .ok()
@@ -1420,6 +1699,49 @@ pub enum SweepExpect {
 }
 
 impl Walkthrough {
+    /// A walkthrough of a quest script, starting from a saved state, for
+    /// the disconnect explorer.
+    pub(crate) fn at_state(
+        script_root: &Path,
+        script_path: &Path,
+        quest_id: u32,
+        min_level: u16,
+        start: &Outcome,
+    ) -> Self {
+        let engine = LuaEngine::new(script_root.to_path_buf());
+        let class = script_path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        engine.catalogs().install_quest(quest_id, &class, min_level);
+        Self {
+            engine,
+            script_path: script_path.to_path_buf(),
+            quest_id,
+            zone_id: 0,
+            sequence: start.sequence,
+            flags: start.flags,
+            counters: start.counters,
+            step: Vec::new(),
+            added: Vec::new(),
+            completed: Vec::new(),
+            inventory: start.inventory.clone(),
+            filler_slots: 0,
+            exp_total: 0,
+            gil_total: 0,
+            recording: None,
+            accepts: true,
+            pending_start: false,
+        }
+    }
+
+    /// Run `onStart` for an accept the last batch made (see `accepts`).
+    pub(crate) fn run_pending_start(&mut self) {
+        if std::mem::take(&mut self.pending_start) {
+            let _ = self.fire("onStart", Vec::new());
+        }
+    }
+
     fn for_sweep(script_root: &Path, rel: &str, state: SweepState, items: &[u32]) -> Self {
         Self {
             engine: LuaEngine::new(script_root.to_path_buf()),
@@ -1438,12 +1760,17 @@ impl Walkthrough {
                 Vec::new()
             },
             filler_slots: 0,
+            exp_total: 0,
+            gil_total: 0,
+            recording: None,
+            accepts: false,
+            pending_start: false,
         }
     }
 
     /// Acknowledge every client call until the event ends (first choice
     /// in menus), at most `limit` times.
-    fn run_to_end(&mut self, limit: usize) {
+    pub(crate) fn run_to_end(&mut self, limit: usize) {
         for _ in 0..limit {
             if self.resume(&[LuaParam::Int32(1)]).is_err() {
                 return;

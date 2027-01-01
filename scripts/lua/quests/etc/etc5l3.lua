@@ -92,7 +92,9 @@ function onStateChange(player, quest, sequence)
         quest:SetENpc(COFFER_AND_COFFIN_PUSH, QFLAG_PUSH, false, true, false, true);
         quest:SetENpc(HILDIBRAND);
         quest:SetENpc(NASHU_MHAKARACCA);
-        quest:SetENpc(ALRET);
+        -- All five counted and still here only when an older disconnect cut
+        -- the fifth one's step off (#969): Alret finishes it.
+        quest:SetENpc(ALRET, data:GetCounter(COUNTER_BANE) >= 5 and QFLAG_REWARD or QFLAG_NONE);
         quest:SetENpc(BOMB_BANE_1, bane1Flag);
         quest:SetENpc(BOMB_BANE_2, bane2Flag);
         quest:SetENpc(BOMB_BANE_3, bane3Flag);
@@ -109,6 +111,14 @@ end
 function onTalk(player, quest, npc)
     local sequence = quest:getSequence();
     local classId = npc:GetActorClassId();
+
+    -- An older save with all five counted at SEQ_005 (#969): take the
+    -- step now and go on to Alret's finish below.
+    if (sequence == SEQ_005 and classId == ALRET and quest:GetData():GetCounter(COUNTER_BANE) >= 5) then
+        quest:GetData():ClearData();
+        quest:StartSequence(SEQ_010);
+        sequence = SEQ_010;
+    end
 
     if (sequence == SEQ_ACCEPT) then
         if (classId == KOPURU_FUPURU) then
@@ -164,14 +174,19 @@ function onTalk(player, quest, npc)
         
         if (incCounter == true) then
             counterAmount = data:IncCounter(COUNTER_BANE);
+            if (counterAmount >= 5) then
+                -- The fifth bomb and the next step land together, before the
+                -- count's scene, so a disconnect during it can't leave all
+                -- five counted with no step left (#969).
+                quest:GetData():ClearData();
+                quest:UpdateENPCs(); -- Band-aid for a QFLAG_TALK issue
+                quest:StartSequence(SEQ_010);
+            end
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_005_4", counterAmount, 5);
             wait(1);
             
             if (counterAmount >= 5) then
                 attentionMessage(player, 25225, quest:GetQuestId()); -- "Seeing the Seers" objectives complete!
-                quest:GetData():ClearData();
-                quest:UpdateENPCs(); -- Band-aid for a QFLAG_TALK issue
-                quest:StartSequence(SEQ_010);
             end
         end
     
@@ -182,8 +197,6 @@ function onTalk(player, quest, npc)
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_005_2");    
         elseif (classId == ALRET) then  -- Finish the quest
                 callClientFunction(player, "delegateEvent", player, quest, "processEvent_020");
-                --TO-DO: Get the scaled EXP for this sqrwa figured out
-                --TO-DO: Also confirm reward was issued before flagging quest as complete
                 callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 9);
                 player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
                 GetWorldManager():WarpToPublicArea(player);

@@ -65,7 +65,10 @@ function onStateChange(player, quest, sequence)
 	end
 
 	quest:SetENpc(BERTHAR);
-	quest:SetENpc(JANDONAUT, (sequence == SEQ_000 and QFLAG_TALK) or (sequence == SEQ_015 and QFLAG_REWARD) or QFLAG_NONE);
+	-- All piles poisoned and still at SEQ_010 only when an older disconnect
+	-- cut the last one's step off (#969): Jandonaut finishes it.
+	local fed = sequence == SEQ_010 and quest:GetData():GetCounter(COUNTER_POISONED) >= FEED_TOTAL;
+	quest:SetENpc(JANDONAUT, (sequence == SEQ_000 and QFLAG_TALK) or ((sequence == SEQ_015 or fed) and QFLAG_REWARD) or QFLAG_NONE);
 	if (sequence == SEQ_010) then
 		for pile in pairs(FEED_PILES) do
 			quest:SetENpc(pile, QFLAG_PUSH, false, true);
@@ -76,6 +79,14 @@ end
 function onTalk(player, quest, npc)
 	local sequence = quest:GetSequence();
 	local classId = npc:GetActorClassId();
+
+	-- An older save with every pile poisoned at SEQ_010 (#969): take the
+	-- step now and go on to the finish below.
+	if (classId == JANDONAUT and sequence == SEQ_010
+		and quest:GetData():GetCounter(COUNTER_POISONED) >= FEED_TOTAL) then
+		quest:StartSequence(SEQ_015);
+		sequence = SEQ_015;
+	end
 
 	if (classId == BERTHAR and sequence == SEQ_ACCEPT) then
 		-- the war drakes of Zahar'ak, and the Tears of Nymeia
@@ -120,11 +131,15 @@ function onPush(player, quest, npc)
 			-- the counter reads back stale within this hook: count this one by hand
 			local poisoned = quest:GetData():GetCounter(COUNTER_POISONED) + 1;
 			quest:GetData():IncCounter(COUNTER_POISONED);
+			if (poisoned >= FEED_TOTAL) then
+				-- The last one and the next step land together, before the
+				-- count's scene (#969).
+				quest:StartSequence(SEQ_015);
+			end
 			-- You poisoned the drake feed! (poisoned of total)
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent_010_01", poisoned, FEED_TOTAL);
 			if (poisoned >= FEED_TOTAL) then
 				attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
-				quest:StartSequence(SEQ_015);
 			end
 		end
 	end

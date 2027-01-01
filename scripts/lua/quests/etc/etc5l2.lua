@@ -111,7 +111,6 @@ function onPush(player, quest, npc)
             return;
         end
         callClientFunction(player, "delegateEvent", player, quest, "processEvent005_NQ"); 
-        --TO-DO: Get the scaled EXP for this sqrwa figured out
         callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 9);
         player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
         

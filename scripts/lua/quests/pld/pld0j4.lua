@@ -44,11 +44,20 @@ end
 function onFinish(player, quest)
 end
 
+-- Every piece found. Only an older disconnect leaves the quest open
+-- then (#969): the last piece's step was cut off.
+local function allFound(data)
+	for _, piece in pairs(PIECES) do
+		if (not data:GetFlag(piece.flag)) then return false; end
+	end
+	return true;
+end
+
 function onStateChange(player, quest, sequence)
 	if (sequence == SEQ_ACCEPT) then
 		quest:SetENpc(ENPC_JENLYNS, QFLAG_TALK);
 	elseif (sequence == SEQ_000) then
-		quest:SetENpc(ENPC_JENLYNS);
+		quest:SetENpc(ENPC_JENLYNS, allFound(quest:GetData()) and QFLAG_REWARD or QFLAG_NONE);
 		local data = quest:GetData();
 		for classId, piece in pairs(PIECES) do
 			if (not data:GetFlag(piece.flag)) then
@@ -59,6 +68,12 @@ function onStateChange(player, quest, sequence)
 end
 
 function onTalk(player, quest, npc, eventName)
+	if (npc.GetActorClassId() == ENPC_JENLYNS and quest:GetSequence() == SEQ_000
+		and allFound(quest:GetData())) then
+		player:EndEvent();
+		player:CompleteQuest(quest);
+		return;
+	end
 	if (npc.GetActorClassId() == ENPC_JENLYNS) then
 		if (quest:GetSequence() == SEQ_ACCEPT) then
 			-- The gallant armor (1 = accepted).
@@ -82,9 +97,12 @@ function onPush(player, quest, npc)
 			player:EndEvent();
 			return;
 		end
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");
+		-- The flag, the piece and what follows land together after the
+		-- scene, so a disconnect during it leaves the trigger to walk into
+		-- again (#969).
 		data:SetFlag(piece.flag);
 		player:GetItemPackage(INVENTORY_NORMAL):AddItem(piece.item, 1, 1);
-		callClientFunction(player, "delegateEvent", player, quest, "processEvent_getAF_info");
 		local found = 0;
 		for _, p in pairs(PIECES) do
 			if (data:GetFlag(p.flag)) then found = found + 1; end
