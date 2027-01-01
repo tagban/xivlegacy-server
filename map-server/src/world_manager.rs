@@ -1125,7 +1125,11 @@ pub(crate) fn push_npc_spawn(
             e.is_emote_enabled,
             Some(e.is_push_enabled),
         ),
-        None => (true, true, None),
+        None => (
+            crate::packets::send::actor::NPC_SPAWN_TALK_ENABLED,
+            crate::packets::send::actor::NPC_SPAWN_EMOTE_ENABLED,
+            None,
+        ),
     };
     subpackets.extend(crate::packets::send::build_actor_event_status_packets(
         actor_id,
@@ -1133,7 +1137,7 @@ pub(crate) fn push_npc_spawn(
         talk_enabled,
         emote_enabled,
         push_enabled,
-        true,
+        crate::packets::send::actor::NPC_SPAWN_NOTICE_ENABLED,
     ));
 
     // BattleNpc `/npcWork/hate` tail is load-bearing — omitting it

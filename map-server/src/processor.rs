@@ -7530,13 +7530,10 @@ impl PacketProcessor {
             return;
         }
 
-        let subpackets = crate::packets::send::build_actor_event_status_packets(
+        // Back to exactly what a fresh spawn gives the NPC (#781, #1027).
+        let subpackets = crate::packets::send::actor::build_actor_default_event_status_packets(
             npc_actor_id,
             &conditions,
-            /* talk */ false,
-            /* emote */ false,
-            /* push */ None, // back to the class default (#781)
-            /* notice */ false,
         );
         for mut sub in subpackets {
             // Same target_id requirement as `broadcast_quest_enpc_update`.
@@ -7674,6 +7671,7 @@ impl PacketProcessor {
             &handle,
             player_id,
             quest_id,
+            &self.registry,
             &self.db,
             &self.world,
         )
