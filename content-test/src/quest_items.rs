@@ -57,10 +57,6 @@ pub const KNOWN: &[(u32, &str)] = &[
         110442,
         "Cul306: slot 4 lists the devilshroom at 0-9 before it is given, and the text reads 10 or more as the meatball ready",
     ),
-    (
-        110828,
-        "Etc5g0: the well-worn bag is announced at accept (message 25246) but never an item, so it is listed by step from the first state",
-    ),
     (110101, "Exc300: batch 4"),
     (110695, "Etc3u0: batch 4"),
     (110772, "Wld0l2: batch 4"),
