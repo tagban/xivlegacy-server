@@ -7674,46 +7674,14 @@ impl PacketProcessor {
         )
         .await;
 
-        let had = {
-            let mut c = handle.character.write().await;
-            c.quest_journal.remove(quest_id).is_some()
-        };
-        if !had {
-            tracing::debug!(
-                player = player_id,
-                quest = quest_id,
-                "AbandonQuest skipped — quest not in journal",
-            );
-            return;
-        }
-        if let Err(e) = self.db.remove_quest(player_id, quest_id).await {
-            tracing::warn!(
-                error = %e,
-                player = player_id,
-                quest = quest_id,
-                "AbandonQuest DB delete failed",
-            );
-        }
-        tracing::info!(player = player_id, quest = quest_id, "AbandonQuest applied",);
-
-        // Fan out the canonical "<Quest> abandoned." toast.
-        // Mirror C# `WorldManager.AbandonQuest`'s
-        // `SendGameMessage(this, WorldMaster, 25236, 0x20, abandoned.GetQuestId())`.
-        if let Some(client) = self.world.client(handle.session_id).await {
-            let mut pkt = crate::packets::send::misc::build_text_sheet_no_source_auto(
-                // Header source = WorldMaster (the client dispatches by
-                // header source; it must be an always-present static
-                // actor, never the player — Garlemald-Server #28 crash RCA).
-                crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-                crate::packets::send::misc::WORLD_MASTER_ACTOR_ID,
-                /* text_id */ 25236,
-                crate::packets::send::misc::MESSAGE_TYPE_SYSTEM,
-                &[common::luaparam::LuaParam::UInt32(quest_id)],
-                /* prefer_alt */ false,
-            );
-            pkt.set_target_id(handle.session_id);
-            client.send_bytes(pkt.to_bytes()).await;
-        }
+        crate::runtime::quest_apply::remove_quest_from_journal(
+            &handle,
+            player_id,
+            quest_id,
+            &self.db,
+            &self.world,
+        )
+        .await;
     }
 
     /// Build a `PlayerSnapshot` + `LuaQuestHandle`, invoke the named

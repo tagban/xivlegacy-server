@@ -4502,18 +4502,36 @@ pub async fn apply_abandon_quest(
         )
         .await;
     }
-    let had = {
+    remove_quest_from_journal(&handle, player_id, quest_id, db, world).await;
+}
+
+/// Drop core shared by BOTH `AbandonQuest` drain paths, run after
+/// `onFinish(false)`: the journal slot, its DB row, the emptied client
+/// slot and the 25236 "abandoned" line (C# `WorldManager.AbandonQuest`).
+/// The offers are marked stale so the giver offers the quest again.
+pub(crate) async fn remove_quest_from_journal(
+    handle: &ActorHandle,
+    player_id: u32,
+    quest_id: u32,
+    db: &Database,
+    world: &WorldManager,
+) {
+    let slot = {
         let mut c = handle.character.write().await;
-        c.quest_journal.remove(quest_id).is_some()
+        let slot = c.quest_journal.slot_of(quest_id);
+        if c.quest_journal.remove(quest_id).is_some() {
+            c.quest_offers_stale = true;
+        }
+        slot
     };
-    if !had {
+    let Some(slot) = slot else {
         tracing::debug!(
             player = player_id,
             quest = quest_id,
             "AbandonQuest skipped — not in journal",
         );
         return;
-    }
+    };
     if let Err(e) = db.remove_quest(player_id, quest_id).await {
         tracing::warn!(
             error = %e,
@@ -4522,7 +4540,8 @@ pub async fn apply_abandon_quest(
             "AbandonQuest DB delete failed",
         );
     }
-    tracing::info!(player = player_id, quest = quest_id, "AbandonQuest applied",);
+    tracing::info!(player = player_id, quest = quest_id, "AbandonQuest applied");
+    send_journal_slot(handle, world, slot as u32, 0, 25236, quest_id).await;
 }
 
 pub async fn apply_quest_start_sequence(
@@ -10974,11 +10993,11 @@ mod complete_quest_turn_in_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// Accepting on the runtime path puts the quest in the open journal's
-    /// slot with the accepted line, and marks the offers stale so the
-    /// giver's offer comes down.
+    /// Accepting and dropping on the runtime path update the open journal
+    /// (the slot's quest, then 0) with the accepted / abandoned lines, and
+    /// mark the offers stale so the giver offers the quest again.
     #[tokio::test]
-    async fn runtime_accept_updates_the_open_journal() {
+    async fn runtime_accept_and_drop_update_the_open_journal() {
         use crate::data::ClientHandle;
         use common::db::ConnCallExt;
 
@@ -11040,6 +11059,18 @@ mod complete_quest_turn_in_tests {
         );
         assert!(packets.iter().any(|p| p.len() >= 8 && p[4..8] == wm));
         assert!(handle.character.read().await.quest_offers_stale);
+
+        handle.character.write().await.quest_offers_stale = false;
+        apply_abandon_quest(PLAYER_ID, QUEST_ID, true, &registry, &db, &world, None).await;
+        let packets = drain(&mut rx);
+        assert!(
+            journal_slot(&packets, 0),
+            "a drop must empty the client's journal slot 2",
+        );
+        assert!(packets.iter().any(|p| p.len() >= 8 && p[4..8] == wm));
+        let c = handle.character.read().await;
+        assert!(!c.quest_journal.has(QUEST_ID));
+        assert!(c.quest_offers_stale);
     }
 
     /// Completion must clear the journal slot (questScenario wire-clear),
