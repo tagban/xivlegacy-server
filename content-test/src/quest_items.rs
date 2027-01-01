@@ -57,12 +57,16 @@ pub const KNOWN: &[(u32, &str)] = &[
         110442,
         "Cul306: slot 4 lists the devilshroom at 0-9 before it is given, and the text reads 10 or more as the meatball ready",
     ),
-    (110101, "Exc300: batch 4"),
-    (110695, "Etc3u0: batch 4"),
-    (110772, "Wld0l2: batch 4"),
+    (
+        110101,
+        "Exc300: the client's five finds don't match the script's log, bill and parchment flags",
+    ),
+    (
+        110695,
+        "Etc3u0: two of the five name lists can't be told apart by who hands them over",
+    ),
     (110321, "Bsm300: no change"),
     (110480, "Hrv200: no change"),
-    (110774, "Wld0l4: no change"),
     (111431, "Gcl105: no change"),
     (111631, "Gcg105: no change"),
     (111831, "Gcu105: no change"),
@@ -72,7 +76,10 @@ pub const KNOWN: &[(u32, &str)] = &[
 /// Remove a row when its fix lands.
 #[rustfmt::skip]
 pub const KNOWN_PRINTED: &[(u32, &str)] = &[
-    (111222, "Mnk0j2: slot 1 picks the item name's number at step 0 (#1016)"),
+    (
+        111222,
+        "Mnk0j2: slot 1 is the aetheriometer held; a save from before #995 holds none and reads the plural",
+    ),
 ];
 
 /// The problems with the numbers one quest's Current text prints: a slot
