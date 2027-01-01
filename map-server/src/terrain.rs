@@ -441,6 +441,17 @@ impl Area {
         })
     }
 
+    /// (verts, tris, cell index entries, cells) counts.
+    #[cfg(test)]
+    pub fn counts(&self) -> (usize, usize, usize, usize) {
+        (
+            self.verts.len(),
+            self.tris.len(),
+            self.index.len(),
+            self.keys.len(),
+        )
+    }
+
     /// Bytes this area holds (its vectors' capacity).
     #[cfg(test)]
     pub fn heap_bytes(&self) -> usize {
@@ -937,7 +948,8 @@ mod tests {
     /// per area, old storage and compact (`XIV_CLIENT=... cargo test
     /// --release -p map-server --lib terrain::tests::field_load_cost --
     /// --ignored --nocapture --test-threads 1`; `KEEP=old` or `KEEP=new`
-    /// keeps every area loaded to show the total).
+    /// keeps every area loaded to show the total; `KEEP=new-only` loads only
+    /// the compact storage, with a size breakdown).
     #[test]
     #[ignore]
     fn field_load_cost() {
@@ -955,6 +967,31 @@ mod tests {
                 / 1024
         };
         let keep = std::env::var("KEEP").unwrap_or_default();
+        if keep == "new-only" {
+            // Only the compact storage, all kept: what a server holding
+            // every area would be at, without the old storage's freed memory.
+            let r0 = rss();
+            let mut held = 0usize;
+            let mut areas = Vec::new();
+            for (name, bytes) in &layouts {
+                let a = Area::load(&data, bytes).unwrap();
+                let (v, t, i, c) = a.counts();
+                println!(
+                    "{name}: {v} verts ({} MB), {t} tris ({} MB), {i} cell entries ({} MB), {c} cells",
+                    v * 12 / 1_000_000,
+                    t * 12 / 1_000_000,
+                    i * 4 / 1_000_000
+                );
+                held += a.heap_bytes();
+                areas.push(a);
+            }
+            println!(
+                "all areas (new only): held {} MB; RSS {r0} -> {} MB",
+                held / 1_000_000,
+                rss()
+            );
+            return;
+        }
         let (mut kept_old, mut kept_new) = (Vec::new(), Vec::new());
         let (mut held_old, mut held_new) = (0usize, 0usize);
         for (name, bytes) in &layouts {
