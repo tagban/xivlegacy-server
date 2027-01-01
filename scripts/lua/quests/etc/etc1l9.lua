@@ -147,8 +147,12 @@ function onTalk(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- Quest Items (#995): slot 1 the shells while held (the client lists them
+-- for any count; the Current text doesn't print slot 1).
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(ITEM_CONCH_SHELLS), 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

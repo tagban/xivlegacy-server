@@ -889,6 +889,17 @@ impl Walkthrough {
     /// The quest's Quest Items values at the tracked state (#995): what its
     /// `getJournalInformation` returns, as numbers.
     pub(crate) fn journal_info(&self) -> Result<Vec<i64>, String> {
+        self.journal_values(usize::MAX)
+    }
+
+    /// The Quest Items values (#995): `getJournalInformation`'s first five
+    /// returns, which must be numbers. What follows them (the MSQ's
+    /// nickname string) is the Current text's, not checked here.
+    pub(crate) fn journal_slots(&self) -> Result<Vec<i64>, String> {
+        self.journal_values(5)
+    }
+
+    fn journal_values(&self, count: usize) -> Result<Vec<i64>, String> {
         let params = self
             .engine
             .call_quest_getter(
@@ -900,6 +911,7 @@ impl Walkthrough {
             .map_err(|e| format!("getJournalInformation errored: {e}"))?;
         params
             .iter()
+            .take(count)
             .map(|p| match p {
                 LuaParam::Int32(i) => Ok(i64::from(*i)),
                 LuaParam::UInt32(u) => Ok(i64::from(*u)),

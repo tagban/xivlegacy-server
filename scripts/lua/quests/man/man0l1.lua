@@ -1047,7 +1047,7 @@ function getJournalInformation(player, quest)
 	-- objective text reads args 2-3 — '0,5,20' renders "visited both
 	-- guilds", see the SEQ_007 sequence note up top). Sibling quests
 	-- pass quest-item ids in this slot; man0l1 has none.
-	return 0, quest:GetData():GetCounter(CNTR_SEQ7_CUL) * 5, quest:GetData():GetCounter(CNTR_SEQ7_MSK) * 5;
+	return 0, quest:GetData():GetCounter(CNTR_SEQ7_CUL) * 5, quest:GetData():GetCounter(CNTR_SEQ7_MSK) * 5, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

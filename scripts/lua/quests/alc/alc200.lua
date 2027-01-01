@@ -187,6 +187,12 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- Quest Items (#995): the client lists the medicine at steps 7-15 while
+-- slot 1 is 0 (a nonzero value would hide it), so every slot stays 0.
+function getJournalInformation(player, quest)
+	return 0, 0, 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	local seq = quest:GetSequence();
 	if (seq == SEQ_010) then

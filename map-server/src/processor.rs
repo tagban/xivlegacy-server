@@ -10650,8 +10650,15 @@ impl PacketProcessor {
                 } else {
                     ("qtmap", "getJournalMapMarkerList")
                 };
+                // One read of the bag for both getters of this open (#995):
+                // Quest Items and the step both read what the player holds.
+                let snapshot = {
+                    let c = handle.character.read().await;
+                    build_player_snapshot_from_character(&c)
+                };
+                let snapshot = self.with_item_totals(snapshot).await;
                 let extra = self
-                    .call_journal_getter(handle, quest_id, getter, quest_handle)
+                    .call_journal_getter(quest_id, getter, snapshot.clone(), quest_handle)
                     .await;
                 let mut params = vec![
                     LuaParam::String("requestedData".to_string()),
@@ -10664,7 +10671,7 @@ impl PacketProcessor {
                     // step inside a sequence, from its flags or counters),
                     // else the map.
                     let own = self
-                        .call_journal_getter(handle, quest_id, "getJournalStep", step_handle)
+                        .call_journal_getter(quest_id, "getJournalStep", snapshot, step_handle)
                         .await;
                     let step = match own.first() {
                         Some(LuaParam::Int32(n)) if *n >= 0 => *n as u32,
@@ -10765,15 +10772,17 @@ impl PacketProcessor {
     }
 
     /// Run `getJournalInformation` / `getJournalMapMarkerList` against the
-    /// quest's script and capture its returns (see
+    /// quest's script, with the player and bag as `snapshot` (the caller
+    /// reads the bag once for every getter of a journal open; a getter may
+    /// read what the player carries, #995), and capture its returns (see
     /// [`crate::lua::LuaEngine::call_quest_getter`]). Empty on any miss —
     /// quests without the getter fall back to pmeteor's default-empty
     /// journalInfo / marker list.
     async fn call_journal_getter(
         &self,
-        handle: &ActorHandle,
         quest_id: u32,
         getter_name: &'static str,
+        snapshot: crate::lua::userdata::PlayerSnapshot,
         quest_handle: crate::lua::LuaQuestHandle,
     ) -> Vec<common::luaparam::LuaParam> {
         let Some(engine) = self.lua.as_ref() else {
@@ -10786,13 +10795,6 @@ impl PacketProcessor {
         if !script_path.exists() {
             return Vec::new();
         }
-        let snapshot = {
-            let c = handle.character.read().await;
-            build_player_snapshot_from_character(&c)
-        };
-        // The bag, as quest hooks see it: a getter may read what the player
-        // carries (`getJournalStep` in Bsm200/Fsh200, #995).
-        let snapshot = self.with_item_totals(snapshot).await;
         let engine_clone = engine.clone();
         let result = tokio::task::spawn_blocking(move || {
             engine_clone.call_quest_getter(&script_path, getter_name, snapshot, quest_handle)

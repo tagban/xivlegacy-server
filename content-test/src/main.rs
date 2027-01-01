@@ -44,6 +44,8 @@ mod client_steps;
 mod combat;
 mod disconnect;
 mod journal;
+mod quest_item_rules;
+mod quest_items;
 mod walkthrough;
 use combat::CombatWalkthrough;
 use walkthrough::Walkthrough;
@@ -346,7 +348,7 @@ fn main() -> anyhow::Result<()> {
                     .map_or(1, |n| n.get())
                     .min(8)
             });
-        let problems = journal::check(&script_root, args.filter.as_deref(), workers);
+        let (problems, items) = journal::check(&script_root, args.filter.as_deref(), workers);
         for p in &problems {
             println!("  JOURNAL {p}");
             println!("        fix: {}", journal::ADVICE);
@@ -354,8 +356,16 @@ fn main() -> anyhow::Result<()> {
                 println!("::error file=map-server/src/journal_steps.rs,title=Journal step::{p}");
             }
         }
+        for p in &items {
+            println!("  ITEMS {p}");
+            println!("        fix: {}", quest_items::ADVICE);
+            if std::env::var_os("GITHUB_ACTIONS").is_some() {
+                println!("::error title=Quest Items::{p}");
+            }
+        }
         println!("{} journal step problem(s)", problems.len());
-        gate_failures += problems.len();
+        println!("{} Quest Items problem(s)", items.len());
+        gate_failures += problems.len() + items.len();
     }
     if gate_failures > 0 {
         println!("{gate_failures} gate failure(s)");

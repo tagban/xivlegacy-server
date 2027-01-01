@@ -93,8 +93,12 @@ function onKillBNpc(player, quest, bnpc)
 	end
 end
 
+-- Quest Items (#995): slot 1 lists the item the cadaver drops (11000155,
+-- never a bag item here: the kill only says it is obtained) from 1 up,
+-- so it shows once the cadaver is down. COUNTER_QUESTITEM was never
+-- defined, so the counter read always gave 0.
 function getJournalInformation(player, quest)
-	return quest:GetData():GetCounter(COUNTER_QUESTITEM);
+	return quest:GetSequence() == SEQ_001 and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

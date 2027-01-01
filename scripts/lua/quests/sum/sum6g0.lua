@@ -156,8 +156,12 @@ function onPush(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- Quest Items (#995): slot 1 lists the Vortex Fletchings while they are
+-- held. The Current text doesn't print slot 1.
 function getJournalInformation(player, quest)
-	return HEADDRESSES_NEEDED, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(VORTEX_FLETCHINGS), 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

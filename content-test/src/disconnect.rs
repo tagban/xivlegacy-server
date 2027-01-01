@@ -461,6 +461,29 @@ pub struct Reached {
     /// (sequence, step) for every state where the script's own
     /// `getJournalStep` gave a step.
     pub own_steps: std::collections::BTreeSet<(u32, u32)>,
+    /// Every state a step starts from (after the first), with its Quest
+    /// Items values and client step, and whether a player gets there by
+    /// playing from the quest's first sequence with an empty bag
+    /// (`true`) or only from a seeded one.
+    pub states: Vec<JournalState>,
+    /// Items a step added to the bag (however the script names them).
+    pub given: std::collections::BTreeSet<u32>,
+}
+
+/// One state the explorer reached, as the journal sees it (#995).
+pub struct JournalState {
+    pub sequence: u32,
+    pub flags: u32,
+    pub counters: [u16; 4],
+    /// What the player holds: (item, quantity).
+    pub inventory: Vec<(u32, i32)>,
+    /// `getJournalInformation`'s first five values, or why they aren't
+    /// numbers.
+    pub info: Result<Vec<i64>, String>,
+    /// The step `qtdata` sends.
+    pub step: u32,
+    /// Reached by playing from the start with an empty bag.
+    pub played: bool,
 }
 
 /// The sequences the explorer reaches in a quest script (#995): the
@@ -486,7 +509,10 @@ pub fn reached_sequences(
         flags: 0,
         counters: [0; 4],
     };
-    let mut queue: VecDeque<(usize, Outcome)> = VecDeque::new();
+    // (seed, state, played from the start with an empty bag). The played
+    // states go first, so a seed never claims one a player reaches.
+    let mut played_queue: VecDeque<(usize, Outcome, bool)> = VecDeque::new();
+    let mut queue: VecDeque<(usize, Outcome, bool)> = VecDeque::new();
     let mut seqs = lua_sequences(&all_src);
     if all_src.contains("SEQ_ACCEPT") {
         seqs.insert(0, crate::walkthrough::SEQ_ACCEPT);
@@ -496,29 +522,56 @@ pub fn reached_sequences(
             sequence: *seq,
             ..blank.clone()
         };
-        queue.push_back((seed, state.clone()));
+        if seed == 0 {
+            played_queue.push_back((seed, state.clone(), true));
+        } else {
+            queue.push_back((seed, state.clone(), false));
+        }
         state.inventory = items.iter().map(|&id| (id, 99)).collect();
         state.inventory.sort();
-        queue.push_back((seed, state));
+        queue.push_back((seed, state, false));
     }
     let mut budget = vec![0usize; seqs.len()];
     let mut seen: HashSet<String> = HashSet::new();
     let mut reached = Reached::default();
-    while let Some((seed, start)) = queue.pop_front() {
+    while let Some((seed, start, played)) = played_queue.pop_front().or_else(|| queue.pop_front()) {
         if budget[seed] >= MAX_STATES || !seen.insert(format!("{start:?}")) {
             continue;
         }
         budget[seed] += 1;
-        if start.sequence != crate::walkthrough::SEQ_ACCEPT
-            && let Some(step) = ex.at(&start).journal_step()?
-        {
-            reached.own_steps.insert((start.sequence, step));
+        if start.sequence != crate::walkthrough::SEQ_ACCEPT {
+            let at = ex.at(&start);
+            let own = at.journal_step()?;
+            if let Some(step) = own {
+                reached.own_steps.insert((start.sequence, step));
+            }
+            reached.states.push(JournalState {
+                sequence: start.sequence,
+                flags: start.flags,
+                counters: start.counters,
+                inventory: start.inventory.clone(),
+                info: at.journal_slots(),
+                step: own.unwrap_or_else(|| {
+                    map_server::journal_steps::client_step(quest_id, start.sequence)
+                }),
+                played,
+            });
         }
         for (hook, class) in ex.steps(&start) {
             let Some(done) = ex.step(&start, &hook, class) else {
                 continue;
             };
             let done = done.outcome;
+            for &(item, qty) in &done.inventory {
+                let before = start
+                    .inventory
+                    .iter()
+                    .find(|(i, _)| *i == item)
+                    .map_or(0, |(_, q)| *q);
+                if qty > before {
+                    reached.given.insert(item);
+                }
+            }
             if done.completed.contains(&quest_id) {
                 continue;
             }
@@ -526,7 +579,11 @@ pub fn reached_sequences(
                 reached.sequences.insert(done.sequence);
             }
             if start_of(&done) != start {
-                queue.push_back((seed, start_of(&done)));
+                if played {
+                    played_queue.push_back((seed, start_of(&done), true));
+                } else {
+                    queue.push_back((seed, start_of(&done), false));
+                }
             }
         }
     }

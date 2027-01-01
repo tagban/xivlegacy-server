@@ -127,8 +127,13 @@ fn started_by_name(script_root: &Path, rel: &str, quest_id: u32) -> BTreeSet<u32
 type Reached = std::sync::Mutex<Option<Result<crate::disconnect::Reached, String>>>;
 
 /// Check every quest script (those whose path contains `filter`). Returns
-/// the problems, one line each.
-pub fn check(script_root: &Path, filter: Option<&str>, workers: usize) -> Vec<String> {
+/// the journal step problems and the Quest Items problems
+/// (`quest_items`), one line each.
+pub fn check(
+    script_root: &Path,
+    filter: Option<&str>,
+    workers: usize,
+) -> (Vec<String>, Vec<String>) {
     let rows = quest_rows(script_root);
     let mut jobs = Vec::new();
     for rel in quest_files(script_root) {
@@ -162,12 +167,30 @@ pub fn check(script_root: &Path, filter: Option<&str>, workers: usize) -> Vec<St
         }
     });
     let mut problems = Vec::new();
+    let mut item_problems = Vec::new();
     let mut scripted = BTreeSet::new();
     for ((rel, id, class, _), result) in jobs.iter().zip(results) {
         scripted.insert(*id);
         let own_steps;
         let reached = match result.into_inner().unwrap() {
             Some(Ok(r)) => {
+                let own = std::fs::read_to_string(script_root.join("quests").join(rel))
+                    .unwrap_or_default();
+                let found = crate::quest_items::problems(
+                    class,
+                    *id,
+                    &with_libraries(script_root, &own),
+                    &r,
+                );
+                let known = crate::quest_items::KNOWN.iter().find(|(q, _)| q == id);
+                match known {
+                    Some((_, why)) if found.is_empty() => problems.push(format!(
+                        "{class} ({id}): Quest Items: listed as known wrong ({why}) but right now: \
+                         remove it from quest_items::KNOWN"
+                    )),
+                    Some(_) => {}
+                    None => item_problems.extend(found),
+                }
                 own_steps = r.own_steps;
                 let mut seqs = r.sequences;
                 seqs.extend(started_by_name(script_root, rel, *id));
@@ -223,8 +246,15 @@ pub fn check(script_root: &Path, filter: Option<&str>, workers: usize) -> Vec<St
                 problems.push(format!("quest {id}: journal_steps has a row but no script"));
             }
         }
+        for (id, _) in crate::quest_items::KNOWN {
+            if !scripted.contains(id) {
+                problems.push(format!(
+                    "quest {id}: quest_items::KNOWN has a row but no script"
+                ));
+            }
+        }
     }
-    problems
+    (problems, item_problems)
 }
 
 /// What a script author should do about a journal-gate problem.

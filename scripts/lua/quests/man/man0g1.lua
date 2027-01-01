@@ -978,7 +978,7 @@ end
 
 function getJournalInformation(player, quest)
 	local data = quest:GetData();
-	return ENABLE_GL_TUTORIAL and 1 or 0, data:GetCounter(CNTR_SEQ15_LTW) * 5, data:GetCounter(CNTR_SEQ15_CNJ) * 5;
+	return ENABLE_GL_TUTORIAL and 1 or 0, data:GetCounter(CNTR_SEQ15_LTW) * 5, data:GetCounter(CNTR_SEQ15_CNJ) * 5, 0, 0;
 end
 
 -- Journal map markers (Garlemald-Server #41 bugs 3-5): the SEQ_015
