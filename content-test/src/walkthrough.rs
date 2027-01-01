@@ -1296,6 +1296,30 @@ impl UserData for Walkthrough {
                 .map_err(lua_err)?;
             Ok(this)
         });
+        // `answerWith(...)`: a scene that returns several values (numbers
+        // and booleans, in order), like a trade widget.
+        methods.add_function(
+            "answerWith",
+            |_, (this, values): (AnyUserData, mlua::Variadic<mlua::Value>)| {
+                let params = values
+                    .iter()
+                    .map(|v| match v {
+                        mlua::Value::Integer(i) => Ok(LuaParam::Int32(*i as i32)),
+                        mlua::Value::Number(n) => Ok(LuaParam::Int32(*n as i32)),
+                        mlua::Value::Boolean(true) => Ok(LuaParam::True),
+                        mlua::Value::Boolean(false) => Ok(LuaParam::False),
+                        mlua::Value::Nil => Ok(LuaParam::Nil),
+                        other => Err(mlua::Error::RuntimeError(format!(
+                            "answerWith: unsupported value {other:?}"
+                        ))),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                this.borrow_mut::<Walkthrough>()?
+                    .act(Action::Resume(params))
+                    .map_err(lua_err)?;
+                Ok(this)
+            },
+        );
 
         // --- assertions (return self for chaining) ---------------------
         methods.add_function(

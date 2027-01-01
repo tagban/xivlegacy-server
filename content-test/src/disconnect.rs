@@ -908,16 +908,6 @@ impl Paid {
     }
 }
 
-/// Dropping a quest: play it from its offer along every marked step (and
-/// every state a disconnect can save), drop it at each state short of
-/// completion (`onFinish(player, quest, false)`, as `AbandonQuest` runs),
-/// and report what the player keeps: EXP, gil, seals, and items the quest
-/// gave on balance (Unique story items left out: a second can't be had).
-/// A retake pays those again, so
-/// EXP, gil, seals and sellable or tradeable items are KEPT PAYOUT (fails
-/// the gate); items only good for the quest are KEPT STORY ITEMS (report
-/// only). A quest with no offer (`SEQ_ACCEPT`) is reported as one that
-/// can't be taken again; the server refuses the journal's drop for those.
 /// The search key for a drop state: the quest's sequence and flags, its
 /// counters held to 8, each item's change from the start (99 of every
 /// script item) held to -2..=2, and which quests were completed or added.
@@ -943,6 +933,17 @@ fn drop_key(state: &Outcome) -> String {
     )
 }
 
+/// Dropping a quest: play it from its offer along every marked step (and
+/// every state a disconnect can save), drop it at each state short of
+/// completion (`onFinish(player, quest, false)`, as `AbandonQuest` runs),
+/// and report what the player keeps: EXP, gil, seals, and items the quest
+/// gave on balance (Unique story items left out: a second can't be had).
+/// A retake pays those again, so EXP, gil, seals and sellable or tradeable
+/// items are KEPT PAYOUT (fails the gate); items only good for the quest
+/// are KEPT STORY ITEMS (report only). A quest with no offer (`SEQ_ACCEPT`)
+/// is reported as one that can't be taken again; the server refuses the
+/// journal's drop for those. A search that reaches `MAX_DROP_STATES` is
+/// reported as CAPPED.
 pub fn abandon(
     script_root: &Path,
     rel: &str,

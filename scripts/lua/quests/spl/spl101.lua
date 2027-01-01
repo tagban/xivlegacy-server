@@ -285,20 +285,26 @@ local function tradeSet(player, quest, ev, data)
 	if (refuseHeldUnique(player, {set.item})) then
 		return;
 	end
-	takeSet(player, data, set);
+	-- The scenes first; the eggs, the flag and the gift change together
+	-- after the last one, so a disconnect during them changes nothing
+	-- (#969).
 	event(player, quest, "processEvent005" .. ev.sfx);
 	if (set.kind == "ring") then
 		event(player, quest, "processEvent005_3" .. ev.sfx);
-		data:SetFlag(FLAG_RING + set.ring - 1);
 	elseif (set.kind == "cap") then
 		event(player, quest, "processEvent005_1" .. ev.sfx);
-		data:SetFlag(FLAG_CAP + set.cap - 1);
 	elseif (set.kind == "had") then
 		event(player, quest, "processEvent005_2" .. ev.sfx, true);
 	elseif (set.kind == "odd") then
 		event(player, quest, "processEvent005_4" .. ev.sfx);
 	else
 		event(player, quest, "processEvent005_1" .. ev.sfx);
+	end
+	takeSet(player, data, set);
+	if (set.kind == "ring") then
+		data:SetFlag(FLAG_RING + set.ring - 1);
+	elseif (set.kind == "cap") then
+		data:SetFlag(FLAG_CAP + set.cap - 1);
 	end
 	bag(player):AddItem(set.item, set.count, 1);
 end

@@ -71,3 +71,44 @@ describe("Spl101: the thief's motley egg", function()
         w:finish(true):expectNoRemoveItem()
     end)
 end)
+
+-- A set is traded after its scenes (#969): the eggs, the ring flag and the
+-- ring change together once the last scene ends, so a disconnect during
+-- the scenes keeps the eggs and earns nothing yet.
+local JIHLI       = 1001588 -- the Dreamer in Gridania
+local ARCHON_EGG  = 10012001
+local RED_EGG     = 10012024
+local YELLOW_EGG  = 10012027
+local PRISTINE    = 9050058
+
+local function pristineSet()
+    local w = walkthrough.start("Spl101", 0)
+    w:give(ARCHON_EGG, 1)
+    w:give(RED_EGG, 3)
+    w:give(YELLOW_EGG, 2)
+    w:talk(JIHLI):expectDelegate("processEvent000"):answer(4)
+        :expectDelegate("askEgg"):answerWith(ARCHON_EGG, 3, 0, 0, 2, 0, false, true)
+    return w
+end
+
+describe("Spl101: a set is traded after its scenes", function()
+    it("cut during the song: the eggs are still held, no ring yet", function()
+        local w = pristineSet()
+        w:expectDelegate("processEvent005"):expectNoRemoveItem():expectNoAddItem()
+    end)
+
+    it("cut during the ring's scene: the eggs are still held, no ring yet", function()
+        local w = pristineSet()
+        w:expectDelegate("processEvent005"):ack()
+            :expectDelegate("processEvent005_3"):expectNoRemoveItem():expectNoAddItem()
+    end)
+
+    it("after the last scene: the eggs, the flag and the ring together", function()
+        local w = pristineSet()
+        w:expectDelegate("processEvent005"):ack()
+            :expectDelegate("processEvent005_3"):ack()
+            :expectRemoveItem(RED_EGG, 3):expectRemoveItem(YELLOW_EGG, 2)
+            :expectRemoveItem(ARCHON_EGG, 1)
+            :expectFlagSet(0):expectAddItem(PRISTINE, 1)
+    end)
+end)
