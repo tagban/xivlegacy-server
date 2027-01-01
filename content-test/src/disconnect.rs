@@ -67,6 +67,7 @@ fn describe(action: &Action) -> String {
                     Arg::Npc(c) => c.to_string(),
                     Arg::Int(v) => v.to_string(),
                     Arg::Str(s) => format!("{s:?}"),
+                    Arg::Bool(b) => b.to_string(),
                 })
                 .collect();
             format!("{hook}({})", args.join(", "))

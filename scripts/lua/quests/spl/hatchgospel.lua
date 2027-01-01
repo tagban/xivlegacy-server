@@ -18,11 +18,32 @@ beforeGirl/beforeBoy/beforeSp1/beforeSp2/afterBoy/isCapMes (chatter).
 GOSPEL_SEQ_000		= 0;	-- Gather the eggs and trade them to the helper.
 GOSPEL_FLAG_HELPER	= 0;	-- the helper has explained the eggs
 GOSPEL_COUNTER_EGG	= 0;	-- minute stamp of the Dreamer's last egg
+-- Flags 1-12: the kinds of egg the Dreamer gave (flag = egg id - 10012000).
 
 local H = HATCHINGTIDE;
 
 function gospelStart(player, quest)
 	quest:StartSequence(GOSPEL_SEQ_000);
+end
+
+-- The Dreamer's egg, and which kind it was.
+local function dreamerEgg(player, quest, pick)
+	local egg = hatchGiveEgg(player, pick);
+	quest:GetData():SetFlag(egg - 10012000);
+	hatchStampEgg(quest, GOSPEL_COUNTER_EGG);
+end
+
+-- The Dreamer's eggs go back with the quest when it ends without the
+-- trade: one of each kind she gave, if it's still held.
+function gospelFinish(player, quest, completed)
+	if (completed) then return; end
+	local b = player:GetItemPackage(INVENTORY_NORMAL);
+	for kind = 1, 12 do
+		local egg = 10012000 + kind;
+		if (quest:GetData():GetFlag(kind) and b:HasItem(egg, 1)) then
+			b:RemoveItem(egg, 1);
+		end
+	end
 end
 
 function gospelStateChange(city, player, quest, sequence)
@@ -47,8 +68,7 @@ function gospelTalk(city, player, quest, npc)
 			elseif (IsSeasonalQuestOpen(quest:GetQuestId())
 				and callClientFunction(player, "delegateEvent", player, quest, "processEventGirlStart") == 1) then
 				player:AcceptQuest(quest);
-				hatchGiveEgg(player, {H.ARCHON_EGG});
-				hatchStampEgg(quest, GOSPEL_COUNTER_EGG);
+				dreamerEgg(player, quest, {H.ARCHON_EGG});
 			end
 		end
 		player:EndEvent();
@@ -58,8 +78,7 @@ function gospelTalk(city, player, quest, npc)
 	if (classId == city.dreamer) then
 		if (hatchEggReady(quest, GOSPEL_COUNTER_EGG)) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent000_over10");
-			hatchGiveEgg(player, {H.ARCHON_EGG, H.FIRE_EGG, H.ICE_EGG, H.WIND_EGG, H.EARTH_EGG, H.LIGHTNING_EGG, H.WATER_EGG});
-			hatchStampEgg(quest, GOSPEL_COUNTER_EGG);
+			dreamerEgg(player, quest, {H.ARCHON_EGG, H.FIRE_EGG, H.ICE_EGG, H.WIND_EGG, H.EARTH_EGG, H.LIGHTNING_EGG, H.WATER_EGG});
 		else
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent000");
 		end

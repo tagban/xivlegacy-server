@@ -20,7 +20,7 @@ numbers are in quests/spl/hatchingtide.lua.
 local CITY = HATCHINGTIDE.CITIES.uldah;
 
 function onStart(player, quest) gospelStart(player, quest); end
-function onFinish(player, quest) end
+function onFinish(player, quest, completed) gospelFinish(player, quest, completed); end
 function onStateChange(player, quest, sequence) gospelStateChange(CITY, player, quest, sequence); end
 function onTalk(player, quest, npc, eventName) gospelTalk(CITY, player, quest, npc); end
 function onKillBNpc(player, quest, bnpc) gospelKill(player, quest, bnpc); end
