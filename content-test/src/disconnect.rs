@@ -267,6 +267,7 @@ fn start_of(o: &Outcome) -> Outcome {
         added: Vec::new(),
         exp: 0,
         gil: 0,
+        seals: 0,
         ..o.clone()
     }
 }
@@ -334,7 +335,9 @@ pub type Explored = Result<Vec<Finding>, String>;
 /// Whether a problem line fails the CI gate (`--disconnect-gate`): a quest
 /// that can no longer be finished, or a reward paid twice.
 pub fn blocks_ci(problem: &str) -> bool {
-    problem.starts_with("STUCK") || problem.starts_with("PAID TWICE")
+    problem.starts_with("STUCK")
+        || problem.starts_with("PAID TWICE")
+        || problem.starts_with("KEPT PAYOUT")
 }
 
 /// What a script author should do about a problem that fails the gate.
@@ -347,25 +350,47 @@ pub fn advice(problem: &str) -> &'static str {
         "a disconnect during this step's scenes keeps the reward while the \
          step can be done again: give EXP, gil and items after the last scene, \
          in the same batch as StartSequence or CompleteQuest"
+    } else if problem.starts_with("KEPT PAYOUT") {
+        "dropping the quest here keeps a payout a retake pays again: pay EXP, \
+         gil and seals together with the completion, and give sellable or \
+         tradeable items at the step that uses them or take them back in \
+         onFinish(player, quest, false)"
     } else {
         "the explorer couldn't run this script; fix the error above"
     }
 }
 
-/// Catalog ids marked Unique (`isRare`) in the repo's `gamedata_items`
-/// data file: the server won't give one the player already holds.
-fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
-    static UNIQUE: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
-    UNIQUE.get_or_init(|| {
+/// What the gates need to know of a catalog item, from the repo's
+/// `gamedata_items` data file.
+#[derive(Clone, Copy, Default)]
+struct ItemInfo {
+    /// Unique (`isRare`): the server won't give one the player holds.
+    unique: bool,
+    /// Can't be traded (`isExclusive`).
+    untradeable: bool,
+    /// What a vendor pays (`sellPrice`).
+    sell_price: i64,
+}
+
+impl ItemInfo {
+    /// Only good for its quest: no vendor buys it and it can't be traded.
+    fn story_only(self) -> bool {
+        self.untradeable && self.sell_price == 0
+    }
+}
+
+fn item_table(script_root: &Path) -> &'static HashMap<u32, ItemInfo> {
+    static ITEMS: std::sync::OnceLock<HashMap<u32, ItemInfo>> = std::sync::OnceLock::new();
+    ITEMS.get_or_init(|| {
         let data = script_root.join("../../common/sql/data/gamedata_items.sql");
         let text = std::fs::read_to_string(data).unwrap_or_default();
-        let mut out = HashSet::new();
+        let mut out = HashMap::new();
         for line in text.lines() {
             let Some(row) = line.strip_prefix('(') else {
                 continue;
             };
             // Drop the quoted fields (names may hold commas and ''), then
-            // count: catalogID, maxStack, stackSize, isRare, ...
+            // count the columns.
             let mut plain = String::new();
             let mut quoted = false;
             let mut chars = row.chars().peekable();
@@ -385,15 +410,33 @@ fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
             }
             let fields: Vec<&str> = plain.split(',').map(str::trim).collect();
             // catalogID, name, singular, plural, category, maxStack,
-            // stackSize, isRare.
-            if let (Some(id), Some(rare)) = (fields.first(), fields.get(7))
-                && *rare == "1"
-                && let Ok(id) = id.parse::<u32>()
-            {
-                out.insert(id);
-            }
+            // stackSize, isRare, isExclusive, durability, sellPrice.
+            let Some(Ok(id)) = fields.first().map(|f| f.parse::<u32>()) else {
+                continue;
+            };
+            out.insert(
+                id,
+                ItemInfo {
+                    unique: fields.get(7) == Some(&"1"),
+                    untradeable: fields.get(8) == Some(&"1"),
+                    sell_price: fields.get(10).and_then(|f| f.parse().ok()).unwrap_or(0),
+                },
+            );
         }
         out
+    })
+}
+
+/// Catalog ids marked Unique (`isRare`): the server won't give one the
+/// player already holds.
+fn unique_items(script_root: &Path) -> &'static HashSet<u32> {
+    static UNIQUE: std::sync::OnceLock<HashSet<u32>> = std::sync::OnceLock::new();
+    UNIQUE.get_or_init(|| {
+        item_table(script_root)
+            .iter()
+            .filter(|(_, i)| i.unique)
+            .map(|(id, _)| *id)
+            .collect()
     })
 }
 
@@ -541,6 +584,12 @@ fn paid_twice(clean: &Outcome, redo: &Outcome) -> Vec<String> {
             redo.gil, clean.gil
         ));
     }
+    if redo.seals > clean.seals {
+        out.push(format!(
+            "seals paid twice: {} (once: {})",
+            redo.seals, clean.seals
+        ));
+    }
     let count = |o: &Outcome, id: u32| {
         o.inventory
             .iter()
@@ -566,21 +615,14 @@ fn paid_twice(clean: &Outcome, redo: &Outcome) -> Vec<String> {
     out
 }
 
-/// Explore one quest script from each of its sequences and the states its
-/// steps lead to. At each player step (an NPC the relog markers allow),
-/// cut at every client call, disconnect and relog. Then:
-/// * STUCK: the quest can no longer be completed by any run of marked
-///   steps, though it can from the uninterrupted step's end;
-/// * PAID TWICE: redoing the step (when its NPC is still marked) pays or
-///   takes more than the step does once;
-/// * LOST: the quest completed before the scene ended and something the
-///   step does after it (a payment, a hand-over) is gone.
-pub fn explore(
-    script_root: &Path,
+/// Load a quest script for exploring: the explorer, the script's item ids,
+/// its short name and its source with the shared libraries.
+fn load<'a>(
+    script_root: &'a Path,
     rel: &str,
     quest_id: u32,
     min_level: u16,
-) -> Result<Vec<Finding>, String> {
+) -> Result<(Explorer<'a>, Vec<u32>, String, String), String> {
     let path = script_root.join("quests").join(rel);
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{rel}: {e}"))?;
     let all_src = with_libraries(script_root, &src);
@@ -611,7 +653,7 @@ pub fn explore(
         wins.push(JOB_WIN.to_string());
     }
     let name = rel.trim_end_matches(".lua").to_string();
-    let mut ex = Explorer {
+    let ex = Explorer {
         script_root,
         script,
         quest_id,
@@ -631,12 +673,32 @@ pub fn explore(
         finishable: HashMap::new(),
     };
 
+    Ok((ex, items, name, all_src))
+}
+
+/// Explore one quest script from each of its sequences and the states its
+/// steps lead to. At each player step (an NPC the relog markers allow),
+/// cut at every client call, disconnect and relog. Then:
+/// * STUCK: the quest can no longer be completed by any run of marked
+///   steps, though it can from the uninterrupted step's end;
+/// * PAID TWICE: redoing the step (when its NPC is still marked) pays or
+///   takes more than the step does once;
+/// * LOST: the quest completed before the scene ended and something the
+///   step does after it (a payment, a hand-over) is gone.
+pub fn explore(
+    script_root: &Path,
+    rel: &str,
+    quest_id: u32,
+    min_level: u16,
+) -> Result<Vec<Finding>, String> {
+    let (mut ex, items, name, all_src) = load(script_root, rel, quest_id, min_level)?;
     let blank = Outcome {
         completed: Vec::new(),
         added: Vec::new(),
         inventory: Vec::new(),
         exp: 0,
         gil: 0,
+        seals: 0,
         sequence: 0,
         flags: 0,
         counters: [0; 4],
@@ -710,6 +772,7 @@ pub fn explore(
                             let mut o = r.outcome();
                             o.exp += saved.exp;
                             o.gil += saved.gil;
+                            o.seals += saved.seals;
                             o.completed.extend(saved.completed.iter().copied());
                             o
                         })
@@ -801,6 +864,192 @@ pub fn explore(
                 });
             }
         }
+    }
+    Ok(findings)
+}
+
+/// States the abandon pass visits per quest.
+const MAX_DROP_STATES: usize = 400;
+
+/// What the quest has paid along a path, and the item counts it changed.
+#[derive(Clone, Default)]
+struct Paid {
+    exp: i64,
+    gil: i64,
+    seals: i64,
+    items: HashMap<u32, i32>,
+}
+
+impl Paid {
+    fn add(&self, before: &Outcome, after: &Outcome) -> Paid {
+        let mut p = self.clone();
+        p.exp += after.exp;
+        p.gil += after.gil;
+        p.seals += after.seals;
+        let count = |o: &Outcome, id: u32| {
+            o.inventory
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map_or(0, |(_, q)| *q)
+        };
+        let ids: HashSet<u32> = before
+            .inventory
+            .iter()
+            .chain(after.inventory.iter())
+            .map(|(i, _)| *i)
+            .collect();
+        for id in ids {
+            let d = count(after, id) - count(before, id);
+            if d != 0 {
+                *p.items.entry(id).or_insert(0) += d;
+            }
+        }
+        p
+    }
+}
+
+/// Dropping a quest: play it from its offer along every marked step (and
+/// every state a disconnect can save), drop it at each state short of
+/// completion (`onFinish(player, quest, false)`, as `AbandonQuest` runs),
+/// and report what the player keeps: EXP, gil, seals, and items the quest
+/// gave on balance, Unique ones left out. A retake pays those again, so
+/// EXP, gil, seals and sellable or tradeable items are KEPT PAYOUT (fails
+/// the gate); items only good for the quest are KEPT STORY ITEMS (report
+/// only). A quest with no offer (`SEQ_ACCEPT`) is reported as one that
+/// can't be taken again; the server refuses the journal's drop for those.
+pub fn abandon(
+    script_root: &Path,
+    rel: &str,
+    quest_id: u32,
+    min_level: u16,
+) -> Result<Vec<Finding>, String> {
+    let (ex, items, name, all_src) = load(script_root, rel, quest_id, min_level)?;
+    if !all_src.contains("SEQ_ACCEPT") {
+        return Ok(vec![Finding {
+            quest: name,
+            cut: 0,
+            step: "drop".to_string(),
+            problems: vec!["NO RETAKE: no offer in the script (SEQ_ACCEPT)".to_string()],
+        }]);
+    }
+    let offer = Outcome {
+        completed: Vec::new(),
+        added: Vec::new(),
+        // The script's items on hand, so hand-ins go through.
+        inventory: {
+            let mut v: Vec<(u32, i32)> = items.iter().map(|&id| (id, 99)).collect();
+            v.sort();
+            v
+        },
+        exp: 0,
+        gil: 0,
+        seals: 0,
+        sequence: crate::walkthrough::SEQ_ACCEPT,
+        flags: 0,
+        counters: [0; 4],
+    };
+    let mut queue: VecDeque<(Outcome, Paid, Vec<String>)> =
+        VecDeque::from([(offer, Paid::default(), Vec::new())]);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut findings = Vec::new();
+    let mut reported: HashSet<String> = HashSet::new();
+    // Story items any drop keeps, reported once for the quest.
+    let mut story_kept: std::collections::BTreeSet<u32> = Default::default();
+    while let Some((state, paid, path)) = queue.pop_front() {
+        if seen.len() >= MAX_DROP_STATES || !seen.insert(format!("{state:?}")) {
+            continue;
+        }
+        if state.sequence != crate::walkthrough::SEQ_ACCEPT {
+            // Drop here.
+            let mut w = ex.at(&state);
+            let _ = w.fire("onFinish", vec![QuestHookArg::Bool(false)]);
+            let kept = paid.add(&state, &w.outcome());
+            let mut what = Vec::new();
+            if kept.exp > 0 {
+                what.push(format!("EXP {}", kept.exp));
+            }
+            if kept.gil > 0 {
+                what.push(format!("gil {}", kept.gil));
+            }
+            if kept.seals > 0 {
+                what.push(format!("seals {}", kept.seals));
+            }
+            let mut gained: Vec<(u32, i32)> = kept
+                .items
+                .iter()
+                .filter(|(id, q)| **q > 0 && !ex.uniques.contains(id))
+                .map(|(id, q)| (*id, *q))
+                .collect();
+            gained.sort();
+            let table = item_table(script_root);
+            let (story_items, payout_items): (Vec<_>, Vec<_>) = gained
+                .into_iter()
+                .partition(|(id, _)| table.get(id).copied().unwrap_or_default().story_only());
+            if !payout_items.is_empty() {
+                what.push(format!("sellable or tradeable items {payout_items:?}"));
+            }
+            story_kept.extend(story_items.iter().map(|(id, _)| *id));
+            if !what.is_empty() {
+                let problems = vec![format!("KEPT PAYOUT: {}", what.join(", "))];
+                let key = problems.join("; ");
+                if reported.insert(key.clone()) {
+                    findings.push(Finding {
+                        quest: name.clone(),
+                        cut: 0,
+                        step: format!(
+                            "drop at sequence {} flags {:#x} counters {:?} after [{}]",
+                            state.sequence,
+                            state.flags,
+                            state.counters,
+                            path.join(" > ")
+                        ),
+                        problems,
+                    });
+                }
+            }
+        }
+        for (hook, class) in ex.steps(&state) {
+            let Some(clean) = ex.step(&state, &hook, class) else {
+                continue;
+            };
+            let label = format!("{hook}({class})");
+            let mut next_states = Vec::new();
+            if !clean.outcome.completed.contains(&quest_id) {
+                next_states.push((clean.outcome.clone(), label.clone()));
+            }
+            // What a disconnect at each call saves.
+            for cut in 0..clean.calls {
+                let mut w = ex.at(&state);
+                let _ = fire_step(&mut w, &hook, class);
+                for _ in 0..cut {
+                    let _ = answer(&mut w);
+                }
+                if !w.waiting_on_client() {
+                    break;
+                }
+                w.disconnect();
+                let saved = w.outcome();
+                if !saved.completed.contains(&quest_id) {
+                    next_states.push((saved, format!("{label} cut {}", cut + 1)));
+                }
+            }
+            for (o, l) in next_states {
+                let next = start_of(&o);
+                if next != state {
+                    let mut p = path.clone();
+                    p.push(l);
+                    queue.push_back((next, paid.add(&state, &o), p));
+                }
+            }
+        }
+    }
+    if !story_kept.is_empty() {
+        findings.push(Finding {
+            quest: name,
+            cut: 0,
+            step: "drop before completion".to_string(),
+            problems: vec![format!("KEPT STORY ITEMS: {story_kept:?}")],
+        });
     }
     Ok(findings)
 }

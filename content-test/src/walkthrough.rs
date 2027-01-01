@@ -103,6 +103,8 @@ pub struct Walkthrough {
     /// EXP and gil the quest has paid so far, for the disconnect sweep.
     exp_total: i64,
     gil_total: i64,
+    /// Seals the quest has paid so far, any company.
+    seals_total: i64,
 
     /// What the spec did, for the disconnect sweep to replay. `None` for a
     /// replay itself.
@@ -176,6 +178,7 @@ pub struct Outcome {
     pub inventory: Vec<(u32, i32)>,
     pub exp: i64,
     pub gil: i64,
+    pub seals: i64,
     pub sequence: u32,
     pub flags: u32,
     pub counters: [u16; 4],
@@ -257,6 +260,7 @@ impl Walkthrough {
             filler_slots: 0,
             exp_total: 0,
             gil_total: 0,
+            seals_total: 0,
             recording: None,
             accepts: false,
             pending_start: false,
@@ -376,6 +380,7 @@ impl Walkthrough {
             inventory,
             exp: self.exp_total,
             gil: self.gil_total,
+            seals: self.seals_total,
             sequence: self.sequence,
             flags: self.flags,
             counters: self.counters,
@@ -548,6 +553,7 @@ impl Walkthrough {
                 }
                 LuaCommand::AddExp { exp, .. } => self.exp_total += *exp as i64,
                 LuaCommand::AddGil { amount, .. } => self.gil_total += *amount as i64,
+                LuaCommand::AddSeals { amount, .. } => self.seals_total += *amount as i64,
                 LuaCommand::CompleteQuest { quest_id, .. } => self.completed.push(*quest_id),
                 LuaCommand::AddItem {
                     item_id, quantity, ..
@@ -1743,6 +1749,7 @@ impl Walkthrough {
             filler_slots: 0,
             exp_total: 0,
             gil_total: 0,
+            seals_total: 0,
             recording: None,
             accepts: true,
             pending_start: false,
@@ -1776,6 +1783,7 @@ impl Walkthrough {
             filler_slots: 0,
             exp_total: 0,
             gil_total: 0,
+            seals_total: 0,
             recording: None,
             accepts: false,
             pending_start: false,

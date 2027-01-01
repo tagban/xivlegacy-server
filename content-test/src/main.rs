@@ -74,6 +74,17 @@ struct Args {
     /// that can't be finished (STUCK) or pay a reward twice (PAID TWICE).
     #[arg(long)]
     disconnect_gate: bool,
+
+    /// Report what dropping each quest before it completes leaves the
+    /// player (see `disconnect::abandon`). Report only.
+    #[arg(long)]
+    abandon: bool,
+
+    /// As `--abandon`, and exit non-zero on a drop that keeps a payout a
+    /// retake pays again (KEPT PAYOUT: EXP, gil, seals, sellable or
+    /// tradeable items). Story items are reported only.
+    #[arg(long)]
+    abandon_gate: bool,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -171,7 +182,23 @@ fn main() -> anyhow::Result<()> {
         println!("{disconnect_findings} disconnect finding(s) in the walkthroughs\n");
     }
     let mut gate_failures = 0usize;
+    let mut passes = Vec::new();
     if args.disconnect || args.disconnect_gate {
+        passes.push(false);
+    }
+    if args.abandon || args.abandon_gate {
+        passes.push(true);
+    }
+    let gating = |abandon: bool| {
+        if abandon {
+            args.abandon_gate
+        } else {
+            args.disconnect_gate
+        }
+    };
+    let mut gate_kinds = Vec::new();
+    for abandon in passes {
+        let gate = gating(abandon);
         let rows = walkthrough::quest_rows(&script_root);
         let mut jobs = Vec::new();
         for rel in walkthrough::quest_files(&script_root) {
@@ -217,7 +244,11 @@ fn main() -> anyhow::Result<()> {
                         let Some((rel, quest_id, level)) = jobs.get(i) else {
                             break;
                         };
-                        let result = disconnect::explore(&script_root, rel, *quest_id, *level);
+                        let result = if abandon {
+                            disconnect::abandon(&script_root, rel, *quest_id, *level)
+                        } else {
+                            disconnect::explore(&script_root, rel, *quest_id, *level)
+                        };
                         *results[i].lock().unwrap() = Some(result);
                     }
                 });
@@ -239,17 +270,22 @@ fn main() -> anyhow::Result<()> {
                         );
                         let mut advised = Vec::new();
                         for p in f.problems.iter().filter(|p| disconnect::blocks_ci(p)) {
-                            gate_failures += 1;
+                            if gate {
+                                gate_failures += 1;
+                                if !gate_kinds.contains(&abandon) {
+                                    gate_kinds.push(abandon);
+                                }
+                            }
                             let advice = disconnect::advice(p);
                             if !advised.contains(&advice) {
                                 advised.push(advice);
                                 println!("        fix: {advice}");
                             }
-                            if args.disconnect_gate && std::env::var_os("GITHUB_ACTIONS").is_some()
-                            {
+                            if gate && std::env::var_os("GITHUB_ACTIONS").is_some() {
                                 // An annotation on the script in the PR's checks.
+                                let what = if abandon { "Drop" } else { "Disconnect" };
                                 println!(
-                                    "::error file=scripts/lua/quests/{}.lua,title=Disconnect in {}::{}: {p}. {advice} (see content-test/src/disconnect.rs)",
+                                    "::error file=scripts/lua/quests/{}.lua,title={what} in {}::{}: {p}. {advice} (see content-test/src/disconnect.rs)",
                                     f.quest, f.step, f.quest
                                 );
                             }
@@ -258,23 +294,43 @@ fn main() -> anyhow::Result<()> {
                 }
                 Some(Err(e)) => {
                     // A script the explorer can't run is a gap in the gate.
-                    gate_failures += 1;
+                    if gate {
+                        gate_failures += 1;
+                        if !gate_kinds.contains(&abandon) {
+                            gate_kinds.push(abandon);
+                        }
+                    }
                     println!("  SCAN  {rel}: explore failed: {e}");
                     println!("        fix: {}", disconnect::advice("explore failed"));
                 }
                 None => {
-                    gate_failures += 1;
+                    if gate {
+                        gate_failures += 1;
+                        if !gate_kinds.contains(&abandon) {
+                            gate_kinds.push(abandon);
+                        }
+                    }
                     println!("  SCAN  {rel}: explore didn't run");
                 }
             }
         }
-        println!("{found} disconnect finding(s) over {scanned} quest script(s)");
+        let what = if abandon { "drop" } else { "disconnect" };
+        println!("{found} {what} finding(s) over {scanned} quest script(s)");
     }
-    if args.disconnect_gate && gate_failures > 0 {
+    if gate_kinds.contains(&false) {
         println!(
-            "{gate_failures} STUCK or PAID TWICE finding(s): each SCAN line names the quest \
+            "STUCK or PAID TWICE finding(s): each SCAN line names the quest \
              script, the step (hook and NPC class) and the state a disconnect saves (#969)"
         );
+    }
+    if gate_kinds.contains(&true) {
+        println!(
+            "KEPT PAYOUT finding(s): each SCAN line names the quest script, the state \
+             it was dropped at and what the player kept"
+        );
+    }
+    if gate_failures > 0 {
+        println!("{gate_failures} gate failure(s)");
         std::process::exit(1);
     }
     if failed > 0 {
