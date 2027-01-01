@@ -49,8 +49,11 @@ NORTHERN_PASS			= 1090333;
 -- Places
 CRASH_SITE				= {135, -809.0, 47.5, -2402.0, -1.57};
 
--- Key items
-IMPERIAL_DISRUPTOR		= 11000421;
+-- Key items. The Maelstrom's disruptor is 11000423: the client's journal
+-- lists it for this quest (11000421 is the Flames' in Gcu102). Saves from
+-- before #1013 hold 11000421; the report takes either back.
+IMPERIAL_DISRUPTOR		= 11000423;
+OLD_DISRUPTOR			= 11000421;
 
 -- Rewards (the client's reward sheet row: EXP tier 7 in slot 1, seals in slot 5)
 REWARD_SEALS			= 1000;
@@ -150,7 +153,12 @@ function onTalk(player, quest, npc)
 		-- the report, and word to the Chief Admiral
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
-		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(IMPERIAL_DISRUPTOR, 1);
+		local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+		for _, item in ipairs({ IMPERIAL_DISRUPTOR, OLD_DISRUPTOR }) do
+			if (keyItems:HasItem(item)) then
+				keyItems:RemoveItem(item, 1);
+			end
+		end
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddSeals(COMPANY, REWARD_SEALS);
 		player:EndEvent();
@@ -189,8 +197,12 @@ function startGcl102Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation, 0x16);
 end
 
+-- Quest Items (#995): slot 1 above 0 lists the disruptor. 1 while either
+-- disruptor is held, so an old save's 11000421 shows too.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local held = (keyItems:HasItem(IMPERIAL_DISRUPTOR) or keyItems:HasItem(OLD_DISRUPTOR)) and 1 or 0;
+	return held, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
