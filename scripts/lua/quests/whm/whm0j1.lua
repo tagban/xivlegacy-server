@@ -37,6 +37,10 @@ local DEN_TRIGGER		= 1090920;
 
 local JOB_WHITE_MAGE = 27;
 
+-- Quest Item: the stolen staff, a key item from the vilekin until Raya-O
+-- takes it back (#995).
+local ITEM_STAFF = 11000551;
+
 local FIGHT = { 157, -833.0, -23.8, -2321.0, -1.6 };
 
 local TALKS = {
@@ -49,7 +53,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -89,6 +94,9 @@ function onTalk(player, quest, npc, eventName)
 		jobQuest.giveSoulCrystal(player, JOB_WHITE_MAGE);
 		callClientFunction(player, "delegateEvent", player, quest, "processEventJob", jobQuest.SOUL_CRYSTAL[JOB_WHITE_MAGE]);
 		callClientFunction(player, "delegateEvent", player, quest, "processEventKokuti");
+		-- Taken if held (a save from before #995 never had it), with no scene
+		-- between it and the completion: a cut cannot take it twice.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_STAFF, 1);
 		player:CompleteQuest(quest);
 	else
 		jobQuest.chatter(player, quest, TALKS, seq, npcClassId);
@@ -109,13 +117,16 @@ end
 -- The vilekin are down and the staff is back.
 jobQuest.registerFight(111241, SEQ_010, function(player, quest)
 	attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
+	player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_STAFF, 1, 1);
+	attentionMessage(player, 25246, ITEM_STAFF, 1);
 	quest:StartSequence(SEQ_020);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 1 the staff while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_STAFF) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -39,6 +39,10 @@ local SHIRRER_TRIGGER	= 1090947;
 
 local JOB_BARD = 18;
 
+-- Quest Item: Pukno Poki's charm, a key item from the shirrer until Jehantel
+-- takes it (#995).
+local ITEM_CHARM = 11000557;
+
 local FIGHT = { 154, 845.0, -12.6, 1080.0, 1.6 };
 
 local TALKS = {
@@ -52,7 +56,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -94,6 +99,9 @@ function onTalk(player, quest, npc, eventName)
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent015");
 		jobQuest.giveSoulCrystal(player, JOB_BARD);
 		callClientFunction(player, "delegateEvent", player, quest, "processEventJob", jobQuest.SOUL_CRYSTAL[JOB_BARD]);
+		-- Taken if held (a save from before #995 never had it), with no scene
+		-- between it and the completion: a cut cannot take it twice.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_CHARM, 1);
 		player:CompleteQuest(quest);
 	else
 		jobQuest.chatter(player, quest, TALKS, seq, npcClassId);
@@ -114,13 +122,16 @@ end
 -- The shirrer is down and the charm is back.
 jobQuest.registerFight(111301, SEQ_010, function(player, quest)
 	attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
+	player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_CHARM, 1, 1);
+	attentionMessage(player, 25246, ITEM_CHARM, 1);
 	quest:StartSequence(SEQ_015);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 1 the charm while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_CHARM) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

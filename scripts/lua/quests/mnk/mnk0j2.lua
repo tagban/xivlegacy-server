@@ -26,13 +26,18 @@ local ENPC_ERIK			= 1060033;
 local ENPC_WIDARGELT	= 1060032;
 local GERTRUDE_TRIGGER	= 1090911;
 
+-- Quest Item: Erik's aetheriometer, a key item from accept until the quest ends (#995):
+-- Mnk0j3 opens with it broken.
+local ITEM_AETHERIOMETER = 11000552;
+
 local FIGHT = { 128, 636.3, 45.8, 245.8, -1.6 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -52,6 +57,8 @@ function onTalk(player, quest, npc, eventName)
 			-- The aetheriometer, and Gertrude (1 = accepted).
 			if (callClientFunction(player, "delegateEvent", player, quest, "processEventERIKStart") == 1) then
 				player:AcceptQuest(quest);
+				player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_AETHERIOMETER, 1, 1);
+				attentionMessage(player, 25246, ITEM_AETHERIOMETER, 1);
 			end
 		end
 	elseif (npcClassId == ENPC_ERIK) then
@@ -73,12 +80,16 @@ end
 -- Gertrude is down; the measurement is taken.
 jobQuest.registerFight(111222, SEQ_000, function(player, quest)
 	jobQuest.completeAway(player, quest);
+	-- Taken if held (a save from before #995 never had it), once the quest
+	-- is complete: a cut in the closing scenes cannot take it twice.
+	player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_AETHERIOMETER, 1);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 1 the aetheriometer while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_AETHERIOMETER) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

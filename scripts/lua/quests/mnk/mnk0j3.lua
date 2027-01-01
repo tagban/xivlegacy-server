@@ -32,6 +32,11 @@ local ENPC_WIDARGELT	= 1060032;
 local PRINCE_TRIGGER	= 1090912;
 local MEASURE_POINT		= 1090913;
 
+-- Quest Item: the older device Erik lends, a key item from accept until the
+-- measurement is done (#995). Widargelt's own (11000554) never reaches the
+-- player: slot 2 stays 0.
+local ITEM_OLD_DEVICE = 11000553;
+
 local FIGHT = { 157, -775.0, -14.7, -2345.0, 2.4 };
 
 local TALKS = {
@@ -44,7 +49,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -70,6 +76,8 @@ function onTalk(player, quest, npc, eventName)
 		-- Two more tasks (1 = accepted).
 		if (callClientFunction(player, "delegateEvent", player, quest, "processEventStart") == 1) then
 			player:AcceptQuest(quest);
+			player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_OLD_DEVICE, 1, 1);
+			attentionMessage(player, 25246, ITEM_OLD_DEVICE, 1);
 		end
 		player:EndEvent();
 		return;
@@ -95,6 +103,8 @@ function onPush(player, quest, npc)
 		callClientFunction(player, "delegateEvent", player, quest, "processEventPoint");
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
 		callClientFunction(player, "delegateEvent", player, quest, "processEventAfget");
+		-- Taken if held: a save from before #995 never had it.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_OLD_DEVICE, 1);
 		player:CompleteQuest(quest);
 	end
 	player:EndEvent();
@@ -108,8 +118,9 @@ jobQuest.registerFight(111223, SEQ_010, function(player, quest)
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 1 the older device while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_OLD_DEVICE) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

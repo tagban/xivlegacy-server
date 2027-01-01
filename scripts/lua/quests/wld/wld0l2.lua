@@ -41,6 +41,12 @@ FLAG_TALKED_SHOSHOMA 		= 1;
 FLAG_TALKED_DACA_JINJAHL 	= 2;
 FLAG_TALKED_AENTFOET 		= 3;
 
+-- Quest Item: the Fishtack biscuits, a key item from accept until the last
+-- gourmand takes one (#995). Key items are unique on this server, so one item
+-- stands for the four; the journal shows how many are left while it is held.
+ITEM_FISHTACK				= 11000176;
+GOURMAND_FLAGS = { FLAG_TALKED_FZHUMII, FLAG_TALKED_SHOSHOMA, FLAG_TALKED_DACA_JINJAHL, FLAG_TALKED_AENTFOET };
+
 -- Quest Counters
 COUNTER_TALKED          	= 0;
 
@@ -48,7 +54,8 @@ function onStart(player, quest)
     quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)	
@@ -74,6 +81,8 @@ function onTalk(player, quest, npc)
 		local questAccepted = callClientFunction(player, "delegateEvent", player, quest, "processEventAhldskyffStart");
 		if (questAccepted == 1) then
 			player:AcceptQuest(quest);
+			player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_FISHTACK, 1, 1);
+			attentionMessage(player, 25246, ITEM_FISHTACK, #GOURMAND_FLAGS);
 		end
 		player:EndEvent();
 		return;	
@@ -124,6 +133,9 @@ function onTalk(player, quest, npc)
             attentionMessage(player, 51063, 0, counterAmount, 4); -- ????. (... of 5)
             
             if (seq000_checkCondition(data)) then -- All lost souls spoken to
+                -- The last biscuit handed over; taken if held (a save from
+                -- before #995 never had it).
+                player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_FISHTACK, 1);
                 attentionMessage(player, 25225, quest:GetQuestId()); -- "Letting Out Orion's Belt" objectives complete!
                 quest:UpdateENPCs(); -- Band-aid for a QFLAG_TALK issue
                 quest:StartSequence(SEQ_001);
@@ -154,6 +166,20 @@ function seq000_checkCondition(data)
 			data:GetFlag(FLAG_TALKED_SHOSHOMA) and
 			data:GetFlag(FLAG_TALKED_DACA_JINJAHL) and
 			data:GetFlag(FLAG_TALKED_AENTFOET));
+end
+
+-- The journal's Quest Items (#995): slot 1 the biscuits left to hand out,
+-- while the player holds them.
+function getJournalInformation(player, quest)
+	if (not player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_FISHTACK)) then
+		return 0, 0, 0, 0, 0;
+	end
+	local data = quest:GetData();
+	local left = #GOURMAND_FLAGS;
+	for _, f in ipairs(GOURMAND_FLAGS) do
+		if (data:GetFlag(f)) then left = left - 1 end
+	end
+	return left, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -55,6 +55,10 @@ STUMP_TRIGGER		= 1090609;
 -- Quest flags
 FLAG_ASKED			= 0;	-- Raya-O-Senna has asked once.
 
+-- Quest Item: Colbert's map to the den, a key item until the report to Biddy
+-- (#995).
+ITEM_MAP			= 11000204;
+
 -- Quest Markers
 MRKR_STUMP			= 11073601;
 MRKR_COLBERT		= 11073602;
@@ -72,7 +76,8 @@ function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -120,10 +125,15 @@ function onTalk(player, quest, npc)
 		player:AddExp(QuestExp(quest:GetQuestId()), player.charaWork.parameterSave.state_mainSkill[0], 0);
 		player:AddGil(REWARD_GIL);
 		player:EndEvent();
+		-- Taken if held (a save from before #995 never had it), with no scene
+		-- between it and the completion: a cut cannot take it twice.
+		player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_MAP, 1);
 		player:CompleteQuest(quest);
 		return;
 	elseif (classId == ENPC_COLBERT and seq == SEQ_005) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_010");
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_MAP, 1, 1);
+		attentionMessage(player, 25246, ITEM_MAP, 1);
 		attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
 		player:EndEvent();
 		quest:StartSequence(SEQ_010);
@@ -168,8 +178,12 @@ end
 
 -- QuestDirectorEtc3g201, once the three bandits are down.
 function winEtc3g2Fight(player, quest)
-	attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
-	quest:StartSequence(SEQ_005);
+	-- Only the fight's own step moves on: a win reported again later must not
+	-- send the quest back to Colbert, who would hand over a second map.
+	if (quest:getSequence() == SEQ_000) then
+		attentionMessage(player, 25225, quest:GetQuestId()); -- Objectives complete!
+		quest:StartSequence(SEQ_005);
+	end
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end
@@ -179,8 +193,9 @@ function loseEtc3g2Fight(player, timedOut)
 	questBattle.leave(player, FIGHT);
 end
 
+-- The journal's Quest Items (#995): slot 1 the map while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_MAP) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

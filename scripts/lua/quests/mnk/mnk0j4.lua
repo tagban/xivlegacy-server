@@ -29,13 +29,17 @@ local ENPC_ERIK			= 1060033;
 local ENPC_WIDARGELT	= 1060032;
 local APEP_TRIGGER		= 1090914;
 
+-- Quest Item: Erik's device, a key item from accept until the quest ends (#995).
+local ITEM_DEVICE = 11000555;
+
 local FIGHT = { 172, -1340.0, 56.0, -262.0, -1.6 };
 
 function onStart(player, quest)
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)
@@ -55,6 +59,8 @@ function onTalk(player, quest, npc, eventName)
 			-- The flux northwest of Camp Horizon, and Apep (1 = accepted).
 			if (callClientFunction(player, "delegateEvent", player, quest, "processEventERIKStart") == 1) then
 				player:AcceptQuest(quest);
+				player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(ITEM_DEVICE, 1, 1);
+				attentionMessage(player, 25246, ITEM_DEVICE, 1);
 			end
 		end
 	elseif (npcClassId == ENPC_ERIK) then
@@ -76,12 +82,16 @@ end
 -- Apep is down; the measurement is taken.
 jobQuest.registerFight(111224, SEQ_000, function(player, quest)
 	jobQuest.completeAway(player, quest);
+	-- Taken if held (a save from before #995 never had it), once the quest
+	-- is complete: a cut in the closing scenes cannot take it twice.
+	player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(ITEM_DEVICE, 1);
 	player:EndEvent();
 	questBattle.leave(player, FIGHT);
 end);
 
+-- The journal's Quest Items (#995): slot 1 the device while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(ITEM_DEVICE) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
