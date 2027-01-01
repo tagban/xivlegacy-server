@@ -26,8 +26,20 @@ describe("Souls Gone Wild (Man0g1) - the kids' emotes", function()
         w:emote(SANSA, "emoteDefault1"):expectDelegate("processEvent142_3"):ack()
         w:emote(POWLE, "emoteDefault1"):expectDelegate("processEvent142_4"):ack()
         w:emote(RYD, "emoteDefault1"):expectDelegate("processEvent142_5"):ack()
+        -- The step is saved before the finale plays, so a relog during
+        -- the scene doesn't leave the quest at SEQ_050.
         w:emote(ELYN, "emoteDefault1"):expectDelegate("processEvent142_6"):ack()
-            :expectDelegate("processEvent150"):ack():expectStartSequence(55)
+            :expectDelegate("processEvent150"):expectSequence(55):ack()
+            :expectStartSequence(55)
+    end)
+
+    it("SEQ_050: an old save with every emote done finishes at a kid's talk", function()
+        local w = walkthrough.start("Man0g1", 50)
+        for flag = 1, 6 do
+            w:setFlag(flag)
+        end
+        w:stateChange(50):expectEnpc(ELYN, QFLAG_TALK)
+        w:talk(ELYN):expectDelegate("processEvent150"):ack():expectSequence(55)
     end)
 
     it("SEQ_055: the emote flags stay set, and an emote no longer replays the finale", function()

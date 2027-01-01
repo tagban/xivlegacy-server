@@ -95,11 +95,12 @@ function allSaintsExchange(player, quest, city, completeQuest)
 	if (not questBagHasRoom(player, {{prize, 1}}, {{S.COOKIE, price}}, message)) then
 		return false;
 	end
-	bag:RemoveItem(S.COOKIE, price);
 	if (completeQuest ~= nil) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEventSUMFES003", city);
 	end
 	callClientFunction(player, "delegateEvent", player, quest, "processEventSUMFES004", city);
+	-- The cookies and the prize change hands together, after the scenes.
+	bag:RemoveItem(S.COOKIE, price);
 	bag:AddItem(prize, 1, 1);
 	if (completeQuest ~= nil) then
 		completeQuest();
