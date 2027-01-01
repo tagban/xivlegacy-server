@@ -100,7 +100,7 @@ function onKillBNpc(player, quest, bnpc)
 end
 
 function getJournalInformation(player, quest)
-	return 0, quest:GetData():GetCounter(COUNTER_QUESTITEM);
+	return 0, quest:GetData():GetCounter(COUNTER_QUESTITEM), 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

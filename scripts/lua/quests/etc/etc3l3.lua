@@ -98,7 +98,7 @@ function onTalk(player, quest, npc, eventName)
 end
 
 function getJournalInformation(player, quest)
-	return quest:GetSequence() == SEQ_001 and 1 or 0;
+	return quest:GetSequence() == SEQ_001 and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

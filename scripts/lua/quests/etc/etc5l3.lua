@@ -235,7 +235,7 @@ end
 
 function getJournalInformation(player, quest)
     -- Bugged on the client's end and never shows?
-	return 0, ITEM_BOMB_BANE;
+	return 0, ITEM_BOMB_BANE, 0, 0, 0;
 end
 
 

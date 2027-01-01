@@ -415,7 +415,7 @@ end
 
 function getJournalInformation(player, quest)
 	local data = quest:GetData();
-	return 0, data:GetCounter(COUNTER_015), data:GetCounter(COUNTER_025), data:GetCounter(COUNTER_030);
+	return 0, data:GetCounter(COUNTER_015), data:GetCounter(COUNTER_025), data:GetCounter(COUNTER_030), 0;
 end
 
 function getJournalMapMarkerList(player, quest)
