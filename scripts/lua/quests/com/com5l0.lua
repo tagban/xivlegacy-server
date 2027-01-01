@@ -208,6 +208,9 @@ end
 -- Quest Items (#995): slot 5 picks one item: 1 the petition, 2 the sealed
 -- urn, 3 the accumulator. The quest trades one for the next, so the latest
 -- one held wins.
+-- Slots 2-4 are what the Current text prints (#1016): the time limit in
+-- minutes (slot 2), the party size (slot 3, a number word) and the entry
+-- level (slot 4), the same constants the guard uses.
 function getJournalInformation(player, quest)
 	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
 	local held = 0;
@@ -218,7 +221,7 @@ function getJournalInformation(player, quest)
 	elseif (keyItems:HasItem(PETITION)) then
 		held = 1;
 	end
-	return 0, 0, 0, 0, held;
+	return 0, TIME_LIMIT, PARTY_MAX, ENTRY_LEVEL, held;
 end
 
 function getJournalMapMarkerList(player, quest)

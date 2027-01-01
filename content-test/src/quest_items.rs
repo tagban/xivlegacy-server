@@ -36,11 +36,17 @@
 //!
 //! `KNOWN` lists the quests still wrong, each with the batch that fixes it.
 //! A listed quest that passes is a failure too, so the list only shrinks.
+//!
+//! The Current text prints some slots as numbers (`PRINTED_SLOTS`: a time
+//! limit, a level, a party size, a count to reach). `printed_problems`
+//! fails a reached state at such a step that sends 0 there, which the
+//! player reads as "0 minutes" or "level 0". `KNOWN_PRINTED` lists the
+//! quests still doing it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::disconnect::{JournalState, Reached};
-use crate::quest_item_rules::{ITEM_RULES, ItemRule};
+use crate::quest_item_rules::{ITEM_RULES, ItemRule, PRINTED_SLOTS, Printed};
 
 /// Quests whose Quest Items are still wrong, and the batch of #995 that
 /// fixes them. "no change": the client lists items the script never gives,
@@ -75,6 +81,46 @@ pub const KNOWN: &[(u32, &str)] = &[
     (111631, "Gcg105: no change"),
     (111831, "Gcu105: no change"),
 ];
+
+/// Quests whose Current text still prints a slot the script sends as 0.
+/// Remove a row when its fix lands.
+#[rustfmt::skip]
+pub const KNOWN_PRINTED: &[(u32, &str)] = &[
+    (110013, "Man200: slot 3 picks a name variant at step 10 (#1016)"),
+    (110019, "Man406: slot 3 picks a name variant at steps 20, 25 (#1016)"),
+    (111222, "Mnk0j2: slot 1 picks the item name's number at step 0 (#1016)"),
+];
+
+/// The problems with the numbers one quest's Current text prints: a slot
+/// it prints at a step must not be 0 in any reached state at that step.
+pub fn printed_problems(class: &str, id: u32, reached: &Reached) -> Vec<String> {
+    let mut out: BTreeMap<String, String> = BTreeMap::new();
+    for &(_, slot, how, steps) in PRINTED_SLOTS.iter().filter(|p| p.0 == id) {
+        for s in reached.states.iter().filter(|s| steps.contains(&s.step)) {
+            let Ok(info) = &s.info else { continue };
+            if value(info, slot) == 0 {
+                let what = match how {
+                    Printed::Number => "as a number",
+                    Printed::Words => "as a number word",
+                    Printed::Other => "inside a tag",
+                };
+                out.entry(format!(
+                    "the Current text prints slot {slot} {what} at step {}, and it is 0",
+                    s.step
+                ))
+                .or_insert_with(|| state_name(s));
+            }
+        }
+    }
+    out.into_iter()
+        .map(|(kind, at)| format!("{class} ({id}): {kind}, at {at}"))
+        .collect()
+}
+
+/// What a script author should do about a printed-slot problem.
+pub const PRINTED_ADVICE: &str = "send the number the text means in that slot (the script's own \
+    constant: TIME_LIMIT, ENTRY_LEVEL, PARTY_MAX, the amount to reach); \
+    content-test/src/quest_item_rules.rs PRINTED_SLOTS lists the slots each text prints";
 
 /// The item ids a script passes to `call(`: a number, or a name set to one
 /// in the script (`LETTER = 11000257;`). Arguments held in variables are

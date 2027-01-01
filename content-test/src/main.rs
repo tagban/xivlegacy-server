@@ -358,7 +358,12 @@ fn main() -> anyhow::Result<()> {
         }
         for p in &items {
             println!("  ITEMS {p}");
-            println!("        fix: {}", quest_items::ADVICE);
+            let advice = if p.contains("the Current text prints") {
+                quest_items::PRINTED_ADVICE
+            } else {
+                quest_items::ADVICE
+            };
+            println!("        fix: {advice}");
             if std::env::var_os("GITHUB_ACTIONS").is_some() {
                 println!("::error title=Quest Items::{p}");
             }
