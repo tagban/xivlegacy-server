@@ -1114,7 +1114,7 @@ fn resolve_quest(code: &str) -> Option<(u32, u32)> {
         // Crafting and gathering guild quests (L20/L30/L36).
         "Wdk200" => (110_300, 0),
         "Wdk300" => (110_301, 0),
-        "Wdk306" => (110_302, 0),
+        "Wdk306" => (110_302, 150), // the Mirror, where its last steps are
         "Bsm200" => (110_320, 0),
         "Bsm300" => (110_321, 0),
         "Bsm306" => (110_322, 0),
