@@ -563,6 +563,19 @@ impl Walkthrough {
                     quantity,
                     ..
                 } => self.change_item(*catalog_id, -*quantity),
+                // Fewer held, fewer taken, as the server's TakeBackItem.
+                LuaCommand::TakeBackItem {
+                    catalog_id,
+                    quantity,
+                    ..
+                } => {
+                    let held = self
+                        .inventory
+                        .iter()
+                        .find(|(id, _)| id == catalog_id)
+                        .map_or(0, |(_, q)| *q);
+                    self.change_item(*catalog_id, -(*quantity).min(held));
+                }
                 _ => {}
             }
         }

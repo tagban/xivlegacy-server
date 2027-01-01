@@ -325,8 +325,8 @@ fn main() -> anyhow::Result<()> {
     }
     if gate_kinds.contains(&true) {
         println!(
-            "KEPT PAYOUT finding(s): each SCAN line names the quest script, the state \
-             it was dropped at and what the player kept"
+            "KEPT PAYOUT or KEPT STORY ITEMS finding(s): each SCAN line names the quest \
+             script, the state it was dropped at and what the player kept"
         );
     }
     if gate_failures > 0 {

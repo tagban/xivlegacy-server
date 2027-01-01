@@ -701,6 +701,14 @@ pub async fn apply_runtime_lua_command(
             .await;
             true
         }
+        LC::TakeBackItem {
+            actor_id,
+            catalog_id,
+            quantity,
+        } => {
+            apply_take_back_item(actor_id, catalog_id, quantity, registry, Some(world), db).await;
+            true
+        }
         LC::RemoveItemAtSlot {
             actor_id,
             item_package,
@@ -4506,7 +4514,9 @@ pub async fn apply_abandon_quest(
             lua_engine,
             registry,
             db,
-            None,
+            // Its commands run: a drop takes the quest's story items back
+            // (#980). Without the world they were logged and dropped.
+            Some(world),
         )
         .await;
     }
@@ -7162,6 +7172,34 @@ pub(crate) async fn send_inventory_package_update(
         return;
     }
     send_inventory_bracket(actor_id, cap, package_code, middle, registry, world).await;
+}
+
+/// `LuaCommand::TakeBackItem`: up to `quantity` of the item, from the
+/// key-item bag first, then the normal bag, each counted before it is
+/// taken from, so the two never take more than `quantity` together (#980).
+pub async fn apply_take_back_item(
+    actor_id: u32,
+    catalog_id: u32,
+    quantity: i32,
+    registry: &ActorRegistry,
+    world: Option<&WorldManager>,
+    db: &Database,
+) {
+    let mut left = quantity;
+    for package in [crate::inventory::PKG_KEYITEMS, crate::inventory::PKG_NORMAL] {
+        if left <= 0 {
+            break;
+        }
+        let have = db
+            .item_count(actor_id, package, catalog_id)
+            .await
+            .unwrap_or(0);
+        let take = (have.min(left as i64)) as i32;
+        if take > 0 {
+            apply_remove_item(actor_id, package, catalog_id, take, registry, world, db).await;
+            left -= take;
+        }
+    }
 }
 
 /// `package:RemoveItem(catalogId[, quantity])` drain. Removes up to
@@ -9902,11 +9940,11 @@ async fn fire_quest_hook(
     // the man0g0 opening cinematic does nothing because her pushDefault
     // and talkDefault triggers were just disabled.
     //
-    // Callers without a `world` (apply_abandon_quest's onFinish, plus
-    // the apply_add_quest onStart path which today is reached via the
-    // processor's login pipeline) pass `None` and the legacy
-    // log-and-drop behaviour is preserved. apply_complete_quest passes
-    // `Some(world)` so its onFinish drains like the processor copy's.
+    // Callers without a `world` (the apply_add_quest onStart path, which
+    // today is reached via the processor's login pipeline) pass `None` and
+    // the legacy log-and-drop behaviour is preserved. apply_complete_quest
+    // and apply_abandon_quest (#980) pass `Some(world)` so their onFinish
+    // drains like the processor copy's.
     // Box::pin handles the recursive future size since hooks can emit
     // AddQuest which re-enters fire_quest_hook.
     if !result.commands.is_empty() {
@@ -11419,6 +11457,113 @@ mod complete_quest_turn_in_tests {
         );
         assert!(db.is_quest_completed(PLAYER_ID, QUEST_ID).await.unwrap());
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A journal drop runs `onFinish(false)`'s commands (#980): the quest
+    /// takes its story item back. They used to be logged and dropped.
+    #[tokio::test]
+    async fn abandon_runs_onfinish_commands_and_takes_the_item_back() {
+        use common::db::ConnCallExt;
+
+        const PLAYER_ID: u32 = 63;
+        const QUEST_ID: u32 = 110_002;
+        const FEED: u32 = 11_000_025;
+
+        let root = tmpdir();
+        std::fs::write(
+            root.join("quests/man/man0l1.lua"),
+            r#"
+                function onFinish(player, quest, completed)
+                    if (not completed) then
+                        player:TakeBackItem(11000025, 1)
+                    end
+                end
+            "#,
+        )
+        .unwrap();
+        let lua = Arc::new(LuaEngine::new(&root));
+        {
+            let mut quests = std::collections::HashMap::new();
+            quests.insert(
+                QUEST_ID,
+                crate::gamedata::QuestMeta {
+                    id: QUEST_ID,
+                    quest_name: "Treasures of the Main".to_string(),
+                    class_name: "Man0l1".to_string(),
+                    prerequisite: 0,
+                    min_level: 1,
+                },
+            );
+            lua.catalogs().install_quests(quests);
+        }
+        let db = crate::database::Database::open(tempdb()).await.unwrap();
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (63, 0, 0, 0, 'Dropper')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let registry = ActorRegistry::new();
+        let mut character = Character::new(PLAYER_ID);
+        let mut quest = Quest::new(quest_actor_id(QUEST_ID), "Man0l1".to_string());
+        quest.clear_dirty();
+        character.quest_journal.add(quest);
+        registry
+            .insert(ActorHandle::new(
+                PLAYER_ID,
+                ActorKindTag::Player,
+                100,
+                44,
+                character,
+            ))
+            .await;
+        let world = WorldManager::new();
+        apply_add_item(
+            PLAYER_ID,
+            crate::inventory::PKG_KEYITEMS,
+            FEED,
+            1,
+            &registry,
+            None,
+            &db,
+        )
+        .await;
+
+        apply_abandon_quest(
+            PLAYER_ID,
+            QUEST_ID,
+            false,
+            &registry,
+            &db,
+            &world,
+            Some(&lua),
+        )
+        .await;
+
+        assert_eq!(
+            db.item_count(PLAYER_ID, crate::inventory::PKG_KEYITEMS, FEED)
+                .await
+                .unwrap(),
+            0,
+            "the drop takes the feed back",
+        );
+        assert!(
+            !registry
+                .get(PLAYER_ID)
+                .await
+                .unwrap()
+                .character
+                .read()
+                .await
+                .quest_journal
+                .has(QUEST_ID)
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }
