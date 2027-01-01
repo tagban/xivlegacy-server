@@ -106,8 +106,6 @@ pub const KNOWN: &[(u32, &str)] = &[
 /// Remove a row when its fix lands.
 #[rustfmt::skip]
 pub const KNOWN_PRINTED: &[(u32, &str)] = &[
-    (110013, "Man200: slot 3 picks a name variant at step 10 (#1016)"),
-    (110019, "Man406: slot 3 picks a name variant at steps 20, 25 (#1016)"),
     (111222, "Mnk0j2: slot 1 picks the item name's number at step 0 (#1016)"),
 ];
 
