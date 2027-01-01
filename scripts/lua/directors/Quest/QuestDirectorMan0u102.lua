@@ -9,8 +9,8 @@ require ("quests/man/man0u1")
 --   onEventStarted dismisses the staging veil (questBaseRewardSeting)
 --   → EndEvent → parks on "man0u1EscortComplete" → the content script
 --   signals arrival at Camp Black Brush → arrival cutscene
---   (processEvent075 — man0u175; retail: "Thank you. We have arrived
---   in Camp Black Brush.") → SEQ_065 journal update + unbind →
+--   (processEvent080 — man0u180, staged at the camp: Ascilia brought
+--   in wounded, says 147-163) → SEQ_065 journal update + unbind →
 --   ContentFinished teardown → drop to PUBLIC zone 170 at the camp
 --   (no client-provable PA exists for wil0Fld01 — the Ascilia echo
 --   cast is SetENpc-gated there instead; design-doc checkpoint 4).
@@ -42,10 +42,11 @@ function onEventStarted(player, actor, triggerName)
 	wait(2);
 
 	kickEventContinue(player, actor, "noticeEvent", "noticeEvent");
-	-- man0u175: the camp-arrival cutscene. Ends by arming an
+	-- man0u180: the camp-arrival cutscene. Ends by arming an
 	-- after-warp veil — the public drop below resolves it.
-	callClientFunction(player, "delegateEvent", player, man0u1Quest, "processEvent075");
+	callClientFunction(player, "delegateEvent", player, man0u1Quest, "processEvent080");
 	-- Camp handoff (retail order: journal update → unbind → reload).
+	man0u1Quest:GetData():SetFlag(FLAG_CAMP_ARRIVED);
 	man0u1Quest:StartSequence(SEQ_065);
 	player:SendGameMessage(GetWorldMaster(), 50012, 0x20);
 	player:EndEvent();

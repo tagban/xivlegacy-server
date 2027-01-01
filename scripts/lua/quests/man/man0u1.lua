@@ -34,15 +34,15 @@ SEQ_015 = 15;  -- Visiting guilds (GSM Eshtaime's, GLD Coliseum) — parallel co
 SEQ_045 = 45;  -- Go to Amajina & Sons Mineral Concern (Linette)
 SEQ_050 = 50;  -- Miner's Guild Instance #1 — F'lhaminn teaches the six emotes
 SEQ_057 = 57;  -- Calm the two miners (Maddened: Beckon; Manic: Soothe, Furious, Laugh)
-SEQ_058 = 58;  -- Miner's Guild Instance #2 — Corguevais / Linette assignment
+SEQ_058 = 58;  -- Miner's Guild Instance #2 — speak to F'lhaminn (Linette's assignment)
 SEQ_060 = 60;  -- Meet F'lhaminn at the Gate of Nald; the escort duty runs here
-SEQ_065 = 65;  -- Camp Black Brush — the Ascilia echo + the camp leader
-SEQ_070 = 70;  -- Return to Ul'dah — Momodi gossip
+SEQ_065 = 65;  -- Camp Black Brush — talk to Ascilia (Thancred, then the camp leader)
+SEQ_070 = 70;  -- old saves only: back in Ul'dah before the payment (Momodi gossip)
 SEQ_075 = 75;  -- F'lhaminn at the Concern stage — escort payment
 SEQ_080 = 80;  -- Frondale's Phrontistery — Nogeloix
-SEQ_085 = 85;  -- Master Faustigeant — sickroom survey assignment
-SEQ_090 = 90;  -- Survey the sickrooms (ward instance) → the Warburton echo
-SEQ_095 = 95;  -- Report to Faustigeant (no pay)
+SEQ_085 = 85;  -- Master Faustigeant (and Checheroya) — sickroom survey assignment
+SEQ_090 = 90;  -- Survey the sickrooms: the ward door → Ascilia and Warburton
+SEQ_095 = 95;  -- old saves only: in the ward before the Warburton scene
 SEQ_100 = 100; -- Momodi's linkpearl call
 SEQ_105 = 105; -- Turn-in at Momodi
 SEQ_110 = 110; -- declared upstream, unused — completion fires at SEQ_105
@@ -177,6 +177,10 @@ FLAG_ESCORT_PAID     = 3; -- SEQ_075: the 3,000-gil escort payment is made
 FLAG_MANIC_SOOTHE    = 4; -- SEQ_057: the Manic Miner's three emotes, in any order
 FLAG_MANIC_FURIOUS   = 5;
 FLAG_MANIC_LAUGH     = 6;
+-- The scene order follows the client's journal steps (#995). Saves from
+-- before that carry the old meanings; these two tell the new states apart.
+FLAG_CAMP_ARRIVED    = 7; -- SEQ_065: the arrival scene (man0u180) has played
+FLAG_FAUSTIGEANT_MET = 8; -- SEQ_090: Faustigeant's scene (man0u220) has played
 
 -- The six taught emotes (EmoteStandardCommand 100-range ids — the
 -- client-side F'lhaminn demo schedulers encode exactly these:
@@ -312,9 +316,11 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(MADDENED_MINER, (not maddenedDone) and QFLAG_TALK or QFLAG_NONE, true, false, not maddenedDone);
 		seq050_common_cast(quest, true);
 	elseif (sequence == SEQ_058) then
-		-- Miner instance #2 (same PA, reloaded) — Corguevais recovered.
-		quest:SetENpc(CORGUEVAIS_SCENE, QFLAG_TALK);
-		quest:SetENpc(FLHAMINN_SCENE);
+		-- Miner instance #2 (same PA, reloaded) — the brawl is over
+		-- (man0u160 played as the calming ended); F'lhaminn tells what
+		-- happened (journal step 58: "Speak to F'lhaminn").
+		quest:SetENpc(CORGUEVAIS_SCENE);
+		quest:SetENpc(FLHAMINN_SCENE, QFLAG_TALK);
 		quest:SetENpc(LINETTE, QFLAG_TALK); -- outside: the way back in
 		quest:SetENpc(LINETTE_SCENE);
 		quest:SetENpc(POPOKKULI);
@@ -336,8 +342,11 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(GATE_OF_NALD_TRIGGER, QFLAG_PUSH, false, true);
 	elseif (sequence == SEQ_065) then
 		-- Camp Black Brush, public zone 170 (no client-provable PA for
-		-- wil0Fld01 — design-doc checkpoint 4). The Ascilia echo plays
-		-- from her talk; the leader beat unlocks after it.
+		-- wil0Fld01 — design-doc checkpoint 4). The arrival scene
+		-- (man0u180) plays as the escort ends; Ascilia's talk plays
+		-- man0u190 + man0u200 (Thancred takes her, then the camp
+		-- leader) and heads home. A save from between the two scenes
+		-- (FLAG_CAMP_ECHO_SEEN, the old order) finishes at the leader.
 		local echoSeen = data:GetFlag(FLAG_CAMP_ECHO_SEEN);
 		quest:SetENpc(ASCILIA_CAMP, (not echoSeen) and QFLAG_TALK or QFLAG_NONE);
 		quest:SetENpc(CORGUEVAIS);
@@ -346,7 +355,10 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(MALNOURISHED_MIDLANDER);
 		quest:SetENpc(HELPLESS_HYUR, echoSeen and QFLAG_TALK or QFLAG_NONE);
 	elseif (sequence == SEQ_070) then
+		-- Old saves only (the camp used to send you to Momodi first):
+		-- her gossip still moves on, and F'lhaminn pays straight away.
 		quest:SetENpc(MOMODI, QFLAG_TALK);
+		quest:SetENpc(FLHAMINN, QFLAG_TALK);
 	elseif (sequence == SEQ_075) then
 		-- Marker off once paid (takes effect on the next refresh; the
 		-- flag reads back stale inside the hook that set it).
@@ -368,6 +380,8 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(WORRISOME_ASSISTANT);
 		quest:SetENpc(WELL_WASHED_LEECH);
 	elseif (sequence == SEQ_095) then
+		-- Old saves only: inside the ward, where Faustigeant's talk
+		-- plays the Warburton scene (man0u230).
 		quest:SetENpc(FAUSTIGEANT, QFLAG_TALK);
 		quest:SetENpc(WARD_DOOR);
 		quest:SetENpc(SLOW_WITTED_MINER);
@@ -380,6 +394,11 @@ function onStateChange(player, quest, sequence)
 		-- exit back to the Phrontistery public floor.
 		quest:SetENpc(WARD_DOOR, QFLAG_PUSH, false, true);
 		quest:SetENpc(FAUSTIGEANT);
+		quest:SetENpc(SLOW_WITTED_MINER);
+		quest:SetENpc(MUSCULAR_MINER);
+		quest:SetENpc(QUALMISH_MINER);
+		quest:SetENpc(WORRISOME_ASSISTANT);
+		quest:SetENpc(WELL_WASHED_LEECH);
 	elseif (sequence == SEQ_105) then
 		quest:SetENpc(MOMODI, QFLAG_REWARD);
 		quest:SetENpc(WARD_DOOR, QFLAG_PUSH, false, true);
@@ -474,11 +493,12 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_057) then
 		seq057_onTalk(player, quest, npc, classId);
 	elseif (sequence == SEQ_058) then
-		if (classId == CORGUEVAIS_SCENE) then
-			-- man0u160: Corguevais's thanks + Linette's Camp Black
-			-- Brush assignment + F'lhaminn volunteering, one cutscene
-			-- (retail CS9); veil resolved by the exit warp to public.
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent060");
+		if (classId == FLHAMINN_SCENE) then
+			-- man0u170, staged in the Miners' Guild: Corguevais's
+			-- thanks, Linette's Camp Black Brush assignment and
+			-- F'lhaminn volunteering (says 119-134). Ends after-warp;
+			-- the exit warp to public resolves it.
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent070");
 			quest:StartSequence(SEQ_060);
 			player:EndEvent();
 			GetWorldManager():DoZoneChange(player, 209, nil, 0, 15, -95.0, 195.6, 305.0, 1.6);
@@ -507,18 +527,13 @@ function onTalk(player, quest, npc)
 			player:EndEvent();
 			quest:StartSequence(SEQ_075);
 			quest:UpdateENPCs();
+		elseif (classId == FLHAMINN) then
+			payEscort(player, quest, SEQ_075);
 		end
 	elseif (sequence == SEQ_075) then
 		if (classId == FLHAMINN) then
 			if (not quest:GetData():GetFlag(FLAG_ESCORT_PAID)) then
-				-- man0u200: the escort payment at the Concern stage — an
-				-- in-place cutscene (fadeInCutSceneDefault; no warp
-				-- needed). "You obtain 3,000 gil." is on camera.
-				callClientFunction(player, "delegateEvent", player, quest, "processEvent200");
-				quest:GetData():SetFlag(FLAG_ESCORT_PAID);
-				player:AddGil(3000);
-				player:EndEvent();
-				quest:NewNpcLsMsg(1);
+				payEscort(player, quest);
 			else
 				-- Paid already; the sequence moves on at Momodi's
 				-- linkpearl. Talking again replayed the payment (and
@@ -530,8 +545,8 @@ function onTalk(player, quest, npc)
 		end
 	elseif (sequence == SEQ_080) then
 		if (classId == NOGELOIX) then
-			-- man0u205: reception (in-place cutscene).
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent205");
+			-- man0u210: reception (says 187-189; in-place cutscene).
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent210");
 			player:EndEvent();
 			quest:StartSequence(SEQ_085);
 			-- Push the SEQ_085 markers (Faustigeant's talk icon); without
@@ -540,23 +555,28 @@ function onTalk(player, quest, npc)
 		end
 	elseif (sequence == SEQ_085) then
 		if (classId == FAUSTIGEANT) then
-			-- man0u210: the Checheroya cave-in exchange + the sickroom
-			-- survey assignment (in-place cutscene). The ward door
-			-- arms at SEQ_090.
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent210");
-			player:EndEvent();
+			-- man0u220: the Checheroya cave-in exchange + the sickroom
+			-- survey assignment (says 190-197). Ends after-warp: the
+			-- same-zone reload below resolves it. The ward door arms at
+			-- SEQ_090.
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent220");
+			quest:GetData():SetFlag(FLAG_FAUSTIGEANT_MET);
 			quest:StartSequence(SEQ_090);
+			player:EndEvent();
 			quest:UpdateENPCs();
+			GetWorldManager():DoZoneChange(player, 209, nil, 0, 15, player.positionX, player.positionY, player.positionZ, player.rotation);
+			return;
 		elseif (classId == NOGELOIX) then
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent210_2");
 			player:EndEvent();
 		end
-	elseif (sequence == SEQ_090) then
+	elseif (sequence == SEQ_090 or sequence == SEQ_100) then
 		seq090_onTalk(player, quest, npc, classId);
 	elseif (sequence == SEQ_095) then
 		if (classId == FAUSTIGEANT) then
-			-- man0u230: the no-pay report ("It doesn't even warrant a
-			-- wage", texts 218/219) → Momodi's glow.
+			-- Old saves only (they saw the Faustigeant scene in the
+			-- ward): man0u230, Ascilia and Warburton (says 201-217),
+			-- then Momodi's glow.
 			callClientFunction(player, "delegateEvent", player, quest, "processEvent230");
 			player:EndEvent();
 			quest:NewNpcLsMsg(1);
@@ -814,32 +834,36 @@ end
 function seq065_onTalk(player, quest, npc, classId)
 	local data = quest:GetData();
 
-	if (classId == ASCILIA_CAMP and not data:GetFlag(FLAG_CAMP_ECHO_SEEN)) then
-		-- man0u180: the Ascilia/Corguevais/Thancred echo (retail
-		-- CS11+CS12). Ends fadeInAfterWarp — the same-zone public
-		-- reload below resolves the veil (the man0l1 seq000 same-zone
-		-- warp recipe; design-doc checkpoint 3).
+	if (classId == ASCILIA_CAMP and not data:GetFlag(FLAG_CAMP_ECHO_SEEN)
+		and not data:GetFlag(FLAG_CAMP_ARRIVED)) then
+		-- A save from the old order, whose arrival played the gate
+		-- scene instead: the arrival scene first (man0u180, says
+		-- 147-163). Ends after-warp — the same-zone reload resolves it;
+		-- her next talk plays the rest.
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent080");
-		data:SetFlag(FLAG_CAMP_ECHO_SEEN);
-		-- F'lhaminn's post-echo pivot to the camp leader (text 176).
-		player:SendGameMessage(quest, 176, 0x20);
+		data:SetFlag(FLAG_CAMP_ARRIVED);
 		player:EndEvent();
 		quest:UpdateENPCs();
 		GetWorldManager():DoZoneChange(player, 170, nil, 0, 15, player.positionX, player.positionY, player.positionZ, player.rotation);
 		return true;
+	elseif (classId == ASCILIA_CAMP and not data:GetFlag(FLAG_CAMP_ECHO_SEEN)) then
+		-- Thancred comes for her, F'lhaminn turns to the task, and the
+		-- camp leader hears them out (man0u190 + man0u200, says
+		-- 164-183, one client event); then home (retail: Now Loading
+		-- straight after "Let us return"). Ends after-warp — the warp
+		-- to Ul'dah resolves it.
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent090");
+		quest:StartSequence(SEQ_075);
+		player:EndEvent();
+		quest:UpdateENPCs();
+		GetWorldManager():DoZoneChange(player, 175, nil, 0, 15, -75.242, 195.009, 74.572, -0.046);
+		return true;
 	elseif (classId == HELPLESS_HYUR and data:GetFlag(FLAG_CAMP_ECHO_SEEN)) then
-		-- The camp leader rebuffs F'lhaminn (texts 177-183 — no client
-		-- event exists for the exchange; server-side says), then the
-		-- pair returns to Ul'dah (retail: Now Loading straight after
-		-- "Let us return").
-		player:SendGameMessage(quest, 177, 0x20);
-		player:SendGameMessage(quest, 178, 0x20);
-		player:SendGameMessage(quest, 179, 0x20);
-		player:SendGameMessage(quest, 180, 0x20);
-		player:SendGameMessage(quest, 181, 0x20);
-		player:SendGameMessage(quest, 182, 0x20);
-		player:SendGameMessage(quest, 183, 0x20);
-		quest:StartSequence(SEQ_070);
+		-- A save from between the two (the old order played the
+		-- Thancred part on its own): the camp leader's scene alone
+		-- (man0u200, in place), then home.
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent200");
+		quest:StartSequence(SEQ_075);
 		player:EndEvent();
 		quest:UpdateENPCs();
 		GetWorldManager():DoZoneChange(player, 175, nil, 0, 15, -75.242, 195.009, 74.572, -0.046);
@@ -857,6 +881,30 @@ function seq065_onTalk(player, quest, npc, classId)
 	end
 
 	player:EndEvent();
+end
+
+-- The escort payment at the Concern stage (man0u205, says 254-256; an
+-- in-place cutscene), once: FLAG_ESCORT_PAID also covers a save paid
+-- under the old order. Then Momodi's cave-in call. nextSeq (old SEQ_070
+-- saves) is started last: starting it before the scene lost the payment
+-- on the first talk in the client.
+function payEscort(player, quest, nextSeq)
+	local data = quest:GetData();
+	if (data:GetFlag(FLAG_ESCORT_PAID)) then
+		player:EndEvent();
+		if (nextSeq ~= nil) then
+			quest:StartSequence(nextSeq);
+		end
+		return;
+	end
+	callClientFunction(player, "delegateEvent", player, quest, "processEvent205");
+	data:SetFlag(FLAG_ESCORT_PAID);
+	player:AddGil(3000);
+	player:EndEvent();
+	quest:NewNpcLsMsg(1);
+	if (nextSeq ~= nil) then
+		quest:StartSequence(nextSeq);
+	end
 end
 
 function seq090_onTalk(player, quest, npc, classId)
@@ -908,12 +956,19 @@ function onPush(player, quest, npc)
 		end
 	elseif (sequence == SEQ_090) then
 		if (classId == WARD_DOOR) then
-			-- man0u220: the Warburton-death echo (retail CS17). Ends
-			-- fadeInAfterWarp — resolved by the same-PA reload below
-			-- (retail stays instanced through the echo; design-doc
-			-- checkpoint 1). Momodi's glow fires at SEQ_095's report.
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent220");
-			quest:StartSequence(SEQ_095);
+			-- A save from the old order reached the door without
+			-- Faustigeant's scene: play it first (man0u220).
+			if (not data:GetFlag(FLAG_FAUSTIGEANT_MET)) then
+				callClientFunction(player, "delegateEvent", player, quest, "processEvent220");
+				data:SetFlag(FLAG_FAUSTIGEANT_MET);
+			end
+			-- man0u230: the sickroom — Ascilia, Corguevais and
+			-- Warburton (says 201-217; in place), then Momodi's call
+			-- (journal step 105). Into the ward, whose door is the
+			-- way back out.
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent230");
+			quest:NewNpcLsMsg(1);
+			quest:StartSequence(SEQ_100);
 			player:EndEvent();
 			quest:UpdateENPCs();
 			GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -211.0, 229.5, 299.0, 1.6);
@@ -1019,18 +1074,12 @@ function onEmote(player, quest, npc, eventName)
 				callClientFunction(player, "delegateEvent", player, quest, "processEvent055_" .. ((performed % 3) + 1));
 			end
 		end
-		-- Both becalmed → the Popokkuli & Seserukka ending (texts
-		-- 109, 107-113 — no client event exists for the scene;
-		-- server-side says, the man0l1 seq007_endSequence recipe),
-		-- then the reload into instance #2.
+		-- Both becalmed → the end of the brawl: Popokkuli & Seserukka
+		-- arrive (man0u160, says 105-113; it continues man0u150's
+		-- staging). Ends after-warp — the reload into instance #2
+		-- resolves it.
 		if (data:GetFlag(FLAG_CALM_MADDENED) and data:GetCounter(CNTR_MANIC_CALM) >= #MANIC_SEQUENCE) then
-			player:SendGameMessage(quest, 109, 0x20);
-			player:SendGameMessage(quest, 107, 0x20);
-			player:SendGameMessage(quest, 108, 0x20);
-			player:SendGameMessage(quest, 110, 0x20);
-			player:SendGameMessage(quest, 111, 0x20);
-			player:SendGameMessage(quest, 112, 0x20);
-			player:SendGameMessage(quest, 113, 0x20);
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent060");
 			quest:StartSequence(SEQ_058);
 			player:EndEvent();
 			quest:UpdateENPCs();
@@ -1183,10 +1232,10 @@ function startMan0u1Escort(player, quest)
 	player:KickEvent(director, "noticeEvent", true);
 	player:SetLoginDirector(director);
 
-	-- man0u170: the gate-side duty-start cutscene IN PLACE (arms the
-	-- after-warp veil; the director's questBaseRewardSeting dismisses
-	-- it post-warp).
-	callClientFunction(player, "delegateEvent", player, quest, "processEvent070");
+	-- man0u175: F'lhaminn at the Gate of Nald, the duty-start cutscene
+	-- (staged in the city, says 144-146) IN PLACE (arms the after-warp
+	-- veil; the director's questBaseRewardSeting dismisses it post-warp).
+	callClientFunction(player, "delegateEvent", player, quest, "processEvent075");
 
 	player:EndEvent();
 
@@ -1199,18 +1248,42 @@ end
 function getJournalInformation(player, quest)
 	local sequence = quest:getSequence();
 	local data = quest:GetData();
-	-- Journal qtdata args (pmeteor stub shape): the Velodyna Cosmos
-	-- shows while the flower is still in hand (sold at the GSM leg),
-	-- the Coliseum Pass from its grant until the fight is done.
-	local velodyna = 0;
-	local pass = 0;
-	if (sequence <= SEQ_015 and data:GetCounter(CNTR_SEQ15_GSM) == 0) then
-		velodyna = ITEM_VELODYNA_COSMOS;
+	-- Quest Items (#995): the client lists the Velodyna Cosmos while
+	-- slot 2 is under 5 and the Coliseum Pass (from step 15) while
+	-- slot 3 is under 5. Slot 3 is the Coliseum leg counter itself
+	-- (5 = leg complete); slot 2 is 5 once the flower is sold. Sending
+	-- the item ids (>= 5) hid both while they were held.
+	local flower = 0;
+	local coliseum = 5;
+	if (sequence <= SEQ_015) then
+		if (data:GetCounter(CNTR_SEQ15_GSM) >= 1) then
+			flower = 5;
+		end
+		coliseum = data:GetCounter(CNTR_SEQ15_GLD);
+	else
+		flower = 5;
 	end
-	if (sequence >= SEQ_012 and sequence <= SEQ_015 and data:GetCounter(CNTR_SEQ15_GLD) < 4) then
-		pass = ITEM_COLISEUM_PASS;
+	return 0, flower, coliseum, 0, 0;
+end
+
+-- The client's journal step inside a sequence (#995): the camp before
+-- and after Thancred, the payment before and after. SEQ_070 and SEQ_095
+-- are only old saves' (no step starts them now), so they aren't in the
+-- map: back in Ul'dah before the payment, and in the ward before the
+-- sickroom.
+function getJournalStep(player, quest)
+	local sequence = quest:getSequence();
+	local data = quest:GetData();
+	if (sequence == SEQ_070) then
+		return 80;
+	elseif (sequence == SEQ_095) then
+		return 100;
+	elseif (sequence == SEQ_065) then
+		return data:GetFlag(FLAG_CAMP_ECHO_SEEN) and 75 or 70;
+	elseif (sequence == SEQ_075) then
+		return data:GetFlag(FLAG_ESCORT_PAID) and 85 or 80;
 	end
-	return 0, velodyna, pass;
+	return nil;
 end
 
 function getJournalMapMarkerList(player, quest)
@@ -1218,7 +1291,7 @@ function getJournalMapMarkerList(player, quest)
 	local data = quest:GetData();
     local possibleMarkers = {};
 
-    if (sequence == SEQ_000 or sequence == SEQ_010 or sequence == SEQ_012 or sequence == SEQ_070 or sequence == SEQ_105) then
+    if (sequence == SEQ_000 or sequence == SEQ_010 or sequence == SEQ_012 or sequence == SEQ_105) then
         table.insert(possibleMarkers, MRKR_MOMODI);
     elseif (sequence == SEQ_005) then
         table.insert(possibleMarkers, MRKR_CAMP_BLACK_BRUSH);
@@ -1240,11 +1313,13 @@ function getJournalMapMarkerList(player, quest)
 		if (not data:GetFlag(FLAG_CALM_MADDENED)) then
 			table.insert(possibleMarkers, MRKR_MADDENED_MINER);
 		end
+	elseif (sequence == SEQ_058) then
+		table.insert(possibleMarkers, MRKR_FLHAMINN_TEACH);
 	elseif (sequence == SEQ_060) then
 		table.insert(possibleMarkers, MRKR_GATE_OF_NALD);
 	elseif (sequence == SEQ_065) then
 		table.insert(possibleMarkers, MRKR_CAMP_LEADER);
-	elseif (sequence == SEQ_075) then
+	elseif (sequence == SEQ_070 or sequence == SEQ_075) then
 		table.insert(possibleMarkers, MRKR_CONCERN_STAGE);
 	elseif (sequence == SEQ_080 or sequence == SEQ_085) then
 		table.insert(possibleMarkers, MRKR_PHRONTISTERY);
