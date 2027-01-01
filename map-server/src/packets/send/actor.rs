@@ -547,6 +547,33 @@ pub fn build_set_actor_quest_graphic(actor_id: u32, icon_code: u8) -> SubPacket 
     SubPacket::new(OP_ACTOR_SPECIAL_GRAPHIC, actor_id, data)
 }
 
+/// What an NPC that is no quest's ENPC for the player spawns with: talk,
+/// emote and notice on (Meteor's `GetSetEventStatusPackets(true, true,
+/// true)` at spawn), and every push condition at its actor-class default.
+/// A talk to an NPC with no script of its own is answered with an EndEvent
+/// by the dispatcher, so an NPC with nothing to say doesn't hang the client.
+pub const NPC_SPAWN_TALK_ENABLED: bool = true;
+pub const NPC_SPAWN_EMOTE_ENABLED: bool = true;
+pub const NPC_SPAWN_NOTICE_ENABLED: bool = true;
+
+/// The event statuses an NPC spawns with when it is no quest's ENPC for the
+/// player. A quest clear sends these, so an NPC a quest lets go of is left
+/// exactly as a fresh spawn would be: its default line, shop or guild menu
+/// still answers (#1027).
+pub fn build_actor_default_event_status_packets(
+    actor_id: u32,
+    conditions: &crate::actor::event_conditions::EventConditionList,
+) -> Vec<SubPacket> {
+    build_actor_event_status_packets(
+        actor_id,
+        conditions,
+        NPC_SPAWN_TALK_ENABLED,
+        NPC_SPAWN_EMOTE_ENABLED,
+        None,
+        NPC_SPAWN_NOTICE_ENABLED,
+    )
+}
+
 /// `Actor.GetSetEventStatusPackets(talk, emote, push, notice)` —
 /// fan out one [`build_set_event_status`] subpacket per entry in the
 /// NPC's event-condition list, enabling/disabling each per the flags.

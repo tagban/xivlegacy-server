@@ -4347,6 +4347,23 @@ pub async fn apply_complete_quest(
     finish_complete_quest(&handle, player_id, quest_id, registry, db, world).await;
 }
 
+/// Every ENPC quest `quest_id` has registered for the player, both halves
+/// of its state merged (a turn-in or drop can land mid sequence-swap);
+/// `current` wins on a shared class id. Empty when it isn't in the journal.
+fn quest_enpcs(c: &crate::actor::Character, quest_id: u32) -> Vec<QuestEnpc> {
+    c.quest_journal
+        .get(quest_id)
+        .map(|q| {
+            let mut merged: std::collections::HashMap<u32, QuestEnpc> =
+                std::collections::HashMap::new();
+            for e in q.state.old.values().chain(q.state.current.values()) {
+                merged.insert(e.actor_class_id, *e);
+            }
+            merged.into_values().collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Completion core shared by BOTH `CompleteQuest` drain paths — the
 /// processor's login-scoped arm (`PacketProcessor::apply_complete_quest`)
 /// and the runtime arm above — so the two can't drift. Mirrors pmeteor
@@ -4375,18 +4392,7 @@ pub(crate) async fn finish_complete_quest(
     let (removed_slot, enpcs) = {
         let mut c = handle.character.write().await;
         let slot = c.quest_journal.slot_of(quest_id);
-        let enpcs: Vec<QuestEnpc> = c
-            .quest_journal
-            .get(quest_id)
-            .map(|q| {
-                let mut merged: std::collections::HashMap<u32, QuestEnpc> =
-                    std::collections::HashMap::new();
-                for e in q.state.old.values().chain(q.state.current.values()) {
-                    merged.insert(e.actor_class_id, *e);
-                }
-                merged.into_values().collect()
-            })
-            .unwrap_or_default();
+        let enpcs = quest_enpcs(&c, quest_id);
         c.quest_journal.complete(quest_id);
         c.quest_offers_stale = true;
         (slot.map(|s| s as i32), enpcs)
@@ -4520,7 +4526,7 @@ pub async fn apply_abandon_quest(
         )
         .await;
     }
-    remove_quest_from_journal(&handle, player_id, quest_id, db, world).await;
+    remove_quest_from_journal(&handle, player_id, quest_id, registry, db, world).await;
 }
 
 /// Drop core shared by BOTH `AbandonQuest` drain paths, run after
@@ -4531,16 +4537,18 @@ pub(crate) async fn remove_quest_from_journal(
     handle: &ActorHandle,
     player_id: u32,
     quest_id: u32,
+    registry: &ActorRegistry,
     db: &Database,
     world: &WorldManager,
 ) {
-    let slot = {
+    let (slot, enpcs) = {
         let mut c = handle.character.write().await;
         let slot = c.quest_journal.slot_of(quest_id);
+        let enpcs = quest_enpcs(&c, quest_id);
         if c.quest_journal.remove(quest_id).is_some() {
             c.quest_offers_stale = true;
         }
-        slot
+        (slot, enpcs)
     };
     let Some(slot) = slot else {
         tracing::debug!(
@@ -4560,6 +4568,13 @@ pub(crate) async fn remove_quest_from_journal(
     }
     tracing::info!(player = player_id, quest = quest_id, "AbandonQuest applied");
     send_journal_slot(handle, world, slot as u32, 0, 25236, quest_id).await;
+    // The quest's NPCs go back to what a fresh spawn gives them, as on a
+    // completion: its markers come down and their own lines answer again
+    // (#1027). A giver that offers the quest again is re-marked by the
+    // offer refresh this drop set stale.
+    for enpc in enpcs {
+        broadcast_quest_enpc_clear(player_id, enpc, registry, world).await;
+    }
 }
 
 pub async fn apply_quest_start_sequence(
@@ -8597,16 +8612,14 @@ async fn broadcast_quest_enpc_clear(
         return;
     }
 
-    let subpackets = crate::packets::send::build_actor_event_status_packets(
+    // Back to exactly what a fresh spawn gives the NPC: talk, emote and
+    // notice on, each push circle at its class default. A forced-off talk
+    // silenced the NPC's own line, shop or guild menu until a zone change
+    // (#1027); a forced-off push shut the player in the Waking Sands (#781).
+    // Quest-only triggers default to off, so they still switch off.
+    let subpackets = crate::packets::send::actor::build_actor_default_event_status_packets(
         npc_actor_id,
         &conditions,
-        false,
-        false,
-        // Back to each circle's class default, not forced off: quest-only
-        // triggers default to off anyway, but the Waking Sands doors are on
-        // by default and a forced off shut the player in (#781).
-        None,
-        false,
     );
     for mut sub in subpackets {
         // Same target_id requirement as `broadcast_quest_enpc_update`.
@@ -11864,5 +11877,220 @@ mod equipped_message_tests {
             equipped_by_message(&[gla, mrd, lnc], "sold"),
             "That item is equipped by your Gladiator, Marauder and Lancer and can't be sold."
         );
+    }
+}
+
+/// #1027: an NPC a quest lets go of (completion, drop, or a step that no
+/// longer uses it) goes back to exactly what a fresh spawn gives it, so its
+/// own line, shop or guild menu still answers.
+#[cfg(test)]
+mod enpc_clear_talk_tests {
+    use super::*;
+    use crate::actor::Character;
+    use crate::actor::event_conditions::parse_event_conditions;
+    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::data::ClientHandle;
+    use common::db::ConnCallExt;
+
+    const PLAYER_ID: u32 = 71;
+    const SESSION_ID: u32 = 52;
+    const QUEST_ID: u32 = 110_726;
+    const NPC_ACTOR_ID: u32 = 0x4688_004B;
+
+    /// Peneli Zuneli's conditions (PopulaceStandard with a DftWil line).
+    const DEFAULT_LINE: &str = r#"{"talkEventConditions":[{"unknown1":4,"unknown2":0,"conditionName":"talkDefault"}],"noticeEventConditions":[{"unknown1":0,"unknown2":1,"conditionName":"noticeEvent"}]}"#;
+    /// A Grand Company officer (rank-up, seals): talk, notice and an emote.
+    const OFFICER: &str = r#"{"talkEventConditions":[{"unknown1":4,"unknown2":0,"conditionName":"talkDefault"}],"noticeEventConditions":[{"unknown1":0,"unknown2":1,"conditionName":"noticeEvent"}],"emoteEventConditions":[{"unknown1":4,"unknown2":0,"emoteId":146,"conditionName":"emoteDefault1"}]}"#;
+
+    /// `(ty, enabled, condition)` of every 0x0136 SetEventStatus the NPC
+    /// got, in order.
+    fn statuses(packets: &[Vec<u8>]) -> Vec<(u8, bool, String)> {
+        packets
+            .iter()
+            .filter(|p| {
+                p.len() >= 0x45
+                    && p[4..8] == NPC_ACTOR_ID.to_le_bytes()
+                    && u16::from_le_bytes([p[0x12], p[0x13]])
+                        == crate::packets::opcodes::OP_SET_EVENT_STATUS
+            })
+            .map(|p| {
+                let name = p[0x25..0x45].split(|b| *b == 0).next().unwrap_or(&[]);
+                (
+                    p[0x24],
+                    u32::from_le_bytes([p[0x20], p[0x21], p[0x22], p[0x23]]) != 0,
+                    String::from_utf8_lossy(name).into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// What a fresh spawn of the NPC sends when it is no quest's ENPC.
+    fn spawn_statuses(npc: &Character) -> Vec<(u8, bool, String)> {
+        let bundle = crate::world_manager::build_retainer_spawn_bundle(npc, "wil0Town01a");
+        let bytes: Vec<Vec<u8>> = bundle.iter().map(|s| s.to_bytes()).collect();
+        statuses(&bytes)
+    }
+
+    fn npc(conditions: &str) -> Character {
+        let mut npc = Character::new(NPC_ACTOR_ID);
+        npc.chara.actor_class_id = 1_001_421;
+        npc.base.actor_id = NPC_ACTOR_ID;
+        npc.base.event_conditions = parse_event_conditions(conditions).unwrap();
+        npc
+    }
+
+    struct Rig {
+        registry: ActorRegistry,
+        world: WorldManager,
+        db: Database,
+        rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+        handle: ActorHandle,
+    }
+
+    async fn rig(conditions: &str) -> Rig {
+        let db = Database::open(super::tests::tempdb()).await.unwrap();
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (71, 0, 0, 0, 'Talker')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let registry = ActorRegistry::new();
+        let mut character = Character::new(PLAYER_ID);
+        let mut quest = Quest::new(quest_actor_id(QUEST_ID), "Etc3u1".to_string());
+        // The quest's turn-in marker is on the NPC, talk on.
+        let _ = quest
+            .state
+            .add_enpc(QuestEnpc::new(1_001_421, 4, true, true, false, false));
+        quest.clear_dirty();
+        character.quest_journal.add(quest);
+        let handle = ActorHandle::new(PLAYER_ID, ActorKindTag::Player, 100, SESSION_ID, character);
+        registry.insert(handle.clone()).await;
+        registry
+            .insert(ActorHandle::new(
+                NPC_ACTOR_ID,
+                ActorKindTag::Npc,
+                100,
+                0,
+                npc(conditions),
+            ))
+            .await;
+        let world = WorldManager::new();
+        let (tx, rx) = tokio::sync::mpsc::channel::<Vec<u8>>(256);
+        world
+            .register_client(SESSION_ID, ClientHandle::new(SESSION_ID, tx))
+            .await;
+        Rig {
+            registry,
+            world,
+            db,
+            rx,
+            handle,
+        }
+    }
+
+    fn drain(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<Vec<u8>> {
+        let mut v = Vec::new();
+        while let Ok(p) = rx.try_recv() {
+            v.push(p);
+        }
+        v
+    }
+
+    fn assert_spawn_state(got: Vec<(u8, bool, String)>, conditions: &str) {
+        let want = spawn_statuses(&npc(conditions));
+        assert!(!want.is_empty());
+        assert!(
+            want.iter().filter(|s| s.0 == 1).all(|s| s.1),
+            "a spawn gives talk on: {want:?}"
+        );
+        assert_eq!(
+            got, want,
+            "the clear must leave the NPC as a fresh spawn does"
+        );
+    }
+
+    #[tokio::test]
+    async fn completion_leaves_the_giver_talkable() {
+        let mut r = rig(DEFAULT_LINE).await;
+        apply_complete_quest(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
+        assert!(
+            r.handle
+                .character
+                .read()
+                .await
+                .quest_journal
+                .is_completed(QUEST_ID)
+        );
+        assert_spawn_state(statuses(&drain(&mut r.rx)), DEFAULT_LINE);
+    }
+
+    #[tokio::test]
+    async fn a_drop_leaves_the_giver_talkable() {
+        let mut r = rig(DEFAULT_LINE).await;
+        apply_abandon_quest(
+            PLAYER_ID,
+            QUEST_ID,
+            true,
+            &r.registry,
+            &r.db,
+            &r.world,
+            None,
+        )
+        .await;
+        assert!(!r.handle.character.read().await.quest_journal.has(QUEST_ID));
+        assert_spawn_state(statuses(&drain(&mut r.rx)), DEFAULT_LINE);
+    }
+
+    #[tokio::test]
+    async fn a_step_that_drops_the_npc_leaves_it_talkable() {
+        let mut r = rig(OFFICER).await;
+        // The next step no longer sets the NPC: it moves to `old` and is
+        // drained as stale.
+        {
+            let mut c = r.handle.character.write().await;
+            c.quest_journal
+                .get_mut(QUEST_ID)
+                .unwrap()
+                .state
+                .begin_sequence_swap();
+        }
+        apply_quest_update_enpcs(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
+        assert!(r.handle.character.read().await.quest_journal.has(QUEST_ID));
+        assert_spawn_state(statuses(&drain(&mut r.rx)), OFFICER);
+    }
+
+    /// One NPC of each kind: a default line, a shop (same conditions as
+    /// PopulaceShopSalesman / PopulaceGuildShop rows), an officer with an
+    /// emote, and an NPC with no conditions at all, which gets nothing.
+    #[test]
+    fn the_clear_set_matches_the_spawn_set_for_every_kind() {
+        const SHOP: &str = DEFAULT_LINE;
+        for conditions in [DEFAULT_LINE, SHOP, OFFICER] {
+            let n = npc(conditions);
+            let clear: Vec<Vec<u8>> =
+                crate::packets::send::actor::build_actor_default_event_status_packets(
+                    NPC_ACTOR_ID,
+                    &n.base.event_conditions,
+                )
+                .iter()
+                .map(|s| s.to_bytes())
+                .collect();
+            assert_spawn_state(statuses(&clear), conditions);
+        }
+        let nothing = npc("{}");
+        assert!(
+            crate::packets::send::actor::build_actor_default_event_status_packets(
+                NPC_ACTOR_ID,
+                &nothing.base.event_conditions,
+            )
+            .is_empty()
+        );
+        assert!(spawn_statuses(&nothing).is_empty());
     }
 }
