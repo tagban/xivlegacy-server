@@ -12,9 +12,11 @@ Prereq: Com0g4 complete (a Twin Adder recruit).
 
 The Order of the Twin Adder holds a ceremony at Mih Khetto's Amphitheatre,
 where Elder Seedseer Kan-E-Senna will speak. Fulke gives a recruit an
-invitation and sends them to it. After the address, Thancred, who advised
-the Elder Seedseer to reform the Order, gives you an Earthbreaker and asks
-you to meet him at the Rootslake, east of Camp Tranquil. There Urianger
+invitation and sends them to it. After the address, Papalymo, who helped
+reform the Order, gives you an Earthbreaker and asks you to meet him at the
+Rootslake, east of Camp Tranquil (#995: the journal names Papalymo for both
+talks, and the Scion who met you after Urianger's familiar is Papalymo in
+Com0g1; the script had Thancred). There Urianger
 reads the sixth verse of the Divine Chronicles and sends you to hear the
 other two nations' leaders.
 
@@ -26,13 +28,13 @@ ends on a warp, so the player is set down on the amphitheatre's benches.
 
 -- Sequence Numbers
 SEQ_000	= 0;	-- Attend the ceremony at Mih Khetto's Amphitheatre.
-SEQ_010	= 10;	-- Speak with Thancred at the amphitheatre.
-SEQ_020	= 20;	-- Meet Thancred at the Rootslake.
+SEQ_010	= 10;	-- Speak with Papalymo at the amphitheatre.
+SEQ_020	= 20;	-- Meet Papalymo at the Rootslake.
 SEQ_030	= 30;	-- Speak with Urianger at the Rootslake.
 
 -- Quest Actors
 FULKE					= 1500200;
-THANCRED				= 1000185;
+PAPALYMO				= 1000010;
 URIANGER				= 1500204;
 STALWART_WAILER			= 1000851;	-- "I will fight for Gridania"
 SERPENT_CAPTAIN			= 1001896;	-- "all looked to be in high spirits"
@@ -80,18 +82,18 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(AMPHITHEATRE, QFLAG_PUSH, false, true);
 		quest:SetENpc(FULKE);
 	elseif (sequence == SEQ_010) then
-		quest:SetENpc(THANCRED, QFLAG_TALK);
+		quest:SetENpc(PAPALYMO, QFLAG_TALK);
 		for classId in pairs(CROWD) do
 			quest:SetENpc(classId);
 		end
 	elseif (sequence == SEQ_020) then
-		quest:SetENpc(THANCRED, QFLAG_TALK);
+		quest:SetENpc(PAPALYMO, QFLAG_TALK);
 		for classId in pairs(CROWD) do
 			quest:SetENpc(classId);
 		end
 	elseif (sequence == SEQ_030) then
 		quest:SetENpc(URIANGER, QFLAG_REWARD);
-		quest:SetENpc(THANCRED);
+		quest:SetENpc(PAPALYMO);
 	end
 end
 
@@ -108,7 +110,7 @@ function onTalk(player, quest, npc)
 		end
 	elseif (sequence == SEQ_000 and classId == FULKE) then
 		callClientFunction(player, "delegateEvent", player, quest, "followEvent005");
-	elseif (sequence == SEQ_010 and classId == THANCRED and zone == GRIDANIA) then
+	elseif (sequence == SEQ_010 and classId == PAPALYMO and zone == GRIDANIA) then
 		-- the Elder Seedseer's words, the Earthbreaker, and the Rootslake
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
 		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(EARTHBREAKER, 1, 1);
@@ -117,12 +119,12 @@ function onTalk(player, quest, npc)
 		quest:StartSequence(SEQ_020);
 	elseif ((sequence == SEQ_010 or sequence == SEQ_020) and CROWD[classId] ~= nil) then
 		callClientFunction(player, "delegateEvent", player, quest, CROWD[classId]);
-	elseif (sequence == SEQ_020 and classId == THANCRED and zone == SOUTH_SHROUD) then
+	elseif (sequence == SEQ_020 and classId == PAPALYMO and zone == SOUTH_SHROUD) then
 		-- the monster you felled, the prophecies, and the misinformation
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020", 0);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020", 1);
 		quest:StartSequence(SEQ_030);
-	elseif (sequence == SEQ_030 and classId == THANCRED and zone == SOUTH_SHROUD) then
+	elseif (sequence == SEQ_030 and classId == PAPALYMO and zone == SOUTH_SHROUD) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent020", 2);
 	elseif (sequence == SEQ_030 and classId == URIANGER) then
 		-- the sixth verse, the men of stone, and the road to the other nations

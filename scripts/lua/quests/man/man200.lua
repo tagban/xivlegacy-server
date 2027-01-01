@@ -51,6 +51,7 @@ EVENT_DOOR_OFFICE_W		= 1090161;
 EVENT_DOOR_OFFICE_E		= 1090162;
 
 MOMODI					= 1000841;
+WAKING_SANDS_ZONE		= 181;		-- a Momodi stands here too (spawn 27524); the reward is the Quicksand one's
 
 -- Quest Markers
 MRKR_STEP1				= 11001301;
@@ -64,6 +65,7 @@ MRKR_STEP6				= 11001306;
 FLAG_VISITED			= 0;
 FLAG_TALKED_TATARU		= 1;
 FLAG_DUTY_COMPLETE		= 2;
+FLAG_COMPANION_NAMED	= 3;	-- #995: named at Tataru; Momodi has the last scene
 
 -- Other
 MIN_TATARU_WAIT_TIME 	= 20;
@@ -116,11 +118,18 @@ function onStateChange(player, quest, sequence)
 			quest:NewNpcLsMsg(6);
 		end
 	elseif (sequence == SEQ_027) then
-		-- Tataru introduces your Path companion, then you name them and
-		-- she gives the reward. No companion actor is placed: the client's
-		-- own scenes draw the companion from the saved choice.
-		if (quest:GetData():GetFlag(FLAG_DUTY_COMPLETE)) then
-			quest:SetENpc(TATARU, QFLAG_REWARD);
+		-- Tataru introduces your Path companion and you name them there
+		-- (pEN + pE055, staged in the Waking Sands); she then sends you to
+		-- the Quicksand (pE050_2), where Momodi has the closing scene
+		-- (pE060, staged in the Quicksand) and the reward (#995). No
+		-- companion actor is placed: the client's own scenes draw the
+		-- companion from the saved choice.
+		local data = quest:GetData();
+		if (data:GetFlag(FLAG_COMPANION_NAMED)) then
+			quest:SetENpc(TATARU);
+			if (player:GetZoneID() ~= WAKING_SANDS_ZONE) then
+				quest:SetENpc(MOMODI, QFLAG_REWARD);
+			end
 		else
 			quest:SetENpc(TATARU, QFLAG_TALK);
 		end
@@ -198,11 +207,20 @@ function onTalk(player, quest, npc)
 		end
 	elseif (sequence == SEQ_027) then
 		if (classId == TATARU) then
-			if (not quest:GetData():GetFlag(FLAG_DUTY_COMPLETE)) then
+			local data = quest:GetData();
+			if (not data:GetFlag(FLAG_DUTY_COMPLETE)) then
 				meetPathCompanion(player, quest);
-			else
+			elseif (not data:GetFlag(FLAG_COMPANION_NAMED)) then
 				namePathCompanion(player, quest);
+			else
+				-- "Ask Momodi at the Quicksand for a table."
+				callClientFunction(player, "delegateEvent", player, quest, "pE050_2", player:GetSNpcNickname(), player:GetSNpcSkin(), player:GetSNpcPersonality(), player:GetSNpcCoordinate(), player:GetInitialTown());
+				player:EndEvent();
 			end
+			return;
+		elseif (classId == MOMODI and quest:GetData():GetFlag(FLAG_COMPANION_NAMED)
+				and player:GetZoneID() ~= WAKING_SANDS_ZONE) then
+			finishAtQuicksand(player, quest);
 			return;
 		end
 	end
@@ -362,10 +380,15 @@ function onNpcLS(player, quest, from, msgStep)
 	player:EndEvent();
 end
 
+-- Slot 1 picks step 27's Current text: 0 = back to Tataru at the Waking
+-- Sands, 1 = the companion (named in slot 6) asks to go on at the
+-- Quicksand. It turns 1 once the companion is named (#995), not at the
+-- duty's end, so the text never points past Tataru's naming scene.
 function getJournalInformation(player, quest)
-	if (quest:GetData():GetFlag(FLAG_DUTY_COMPLETE)) then
+	if (quest:GetData():GetFlag(FLAG_COMPANION_NAMED)) then
 		return 1, 0, 0, 0, 0, player:GetSNpcNickname();
 	end
+	return 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
@@ -421,8 +444,9 @@ function askPathCompanionName(player, quest)
 	return nil;
 end
 
--- Name the companion (pEN), hear them answer (pE055), the closing scene
--- with their new name (pE060), and the reward.
+-- Name the companion (pEN) and hear them answer (pE055) at Tataru; she
+-- then sends you to the Quicksand (pE050_2). A save from before #995 with
+-- the duty done and no name lands here too.
 function namePathCompanion(player, quest)
 	local name = askPathCompanionName(player, quest);
 	if (name ~= nil) then
@@ -431,6 +455,16 @@ function namePathCompanion(player, quest)
 		name = player:GetSNpcNickname();
 	end
 	callClientFunction(player, "delegateEvent", player, quest, "pE055", name, player:GetSNpcSkin(), player:GetSNpcPersonality(), player:GetSNpcCoordinate(), player:GetInitialTown());
+	callClientFunction(player, "delegateEvent", player, quest, "pE050_2", name, player:GetSNpcSkin(), player:GetSNpcPersonality(), player:GetSNpcCoordinate(), player:GetInitialTown());
+	quest:GetData():SetFlag(FLAG_COMPANION_NAMED);
+	player:EndEvent();
+	quest:UpdateENPCs();
+end
+
+-- Momodi at the Quicksand: the closing scene with the companion's name
+-- (pE060) and the reward.
+function finishAtQuicksand(player, quest)
+	local name = player:GetSNpcNickname();
 	callClientFunction(player, "delegateEvent", player, quest, "pE060", name, player:GetSNpcSkin(), player:GetSNpcPersonality(), player:GetSNpcCoordinate(), player:GetInitialTown());
 	-- Completion reward from the client's quest reward sheet: 50 EXP + 45,000 gil.
 	callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 2);

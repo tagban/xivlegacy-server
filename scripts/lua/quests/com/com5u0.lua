@@ -32,7 +32,8 @@ huts).
 SEQ_000	= 0;	-- Obtain leave at the Wailing Barracks.
 SEQ_005	= 5;	-- Speak with Bloisirant at the Maws' entrance.
 SEQ_010	= 10;	-- Search the Thousand Maws of Toto-Rak.
-SEQ_015	= 15;	-- Report to Aubrey.
+SEQ_015	= 15;	-- Tell Bloisirant at the entrance what you found (#995).
+SEQ_020	= 20;	-- Report to Aubrey.
 
 -- Quest Actors
 AUBREY					= 1500198;
@@ -58,7 +59,8 @@ TIME_LIMIT				= 60;		-- minutes, as Bloisirant tells it
 OTHER_IMPERIAL_DEVICES	= {111410, 111610};
 
 -- Quest flags
-FLAG_HEARD_BLOISIRANT	= 0;		-- his after-word, once
+FLAG_HEARD_BLOISIRANT	= 0;		-- old saves (before #995): heard him at SEQ_015,
+									-- which then counts as SEQ_020
 
 -- Rewards (the client's reward sheet row: EXP tier 8 in slot 1, seals in slot 5)
 REWARD_SEALS			= 1000;
@@ -91,14 +93,20 @@ function onStateChange(player, quest, sequence)
 		quest:SetENpc(PUKNI_PAKK);
 		quest:SetENpc(TRANSMITTER, QFLAG_TALK);
 		quest:SetENpc(NUALA);
-	elseif (sequence == SEQ_015) then
-		quest:SetENpc(AUBREY, QFLAG_REWARD);
-		local heard = quest:GetData():GetFlag(FLAG_HEARD_BLOISIRANT);
-		quest:SetENpc(BLOISIRANT, heard and QFLAG_NONE or QFLAG_TALK);
+	elseif (sequence == SEQ_015 or sequence == SEQ_020) then
+		-- Bloisirant hears what you found (the client's step 3), then
+		-- Aubrey (step 4). Before #995 Aubrey could reward without him.
+		local reported = sequence == SEQ_020 or heardBloisirant(quest);
+		quest:SetENpc(AUBREY, reported and QFLAG_REWARD or QFLAG_NONE);
+		quest:SetENpc(BLOISIRANT, reported and QFLAG_NONE or QFLAG_TALK);
 		quest:SetENpc(KUPCHA_KUPA);
 		quest:SetENpc(PUKNI_PAKK);
 		quest:SetENpc(TRANSMITTER, QFLAG_TALK);
 	end
+end
+
+function heardBloisirant(quest)
+	return quest:GetData():GetFlag(FLAG_HEARD_BLOISIRANT);
 end
 
 -- Only Disciples of War or Magic at the entry level go in.
@@ -146,7 +154,7 @@ function onTalk(player, quest, npc)
 		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(SHATTERED_GAUNTLET, 1, 1);
 		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(COOLING_PLATE, 1, 1);
 		quest:StartSequence(SEQ_015);
-	elseif (sequence == SEQ_015 and classId == KUPCHA_KUPA) then
+	elseif ((sequence == SEQ_015 or sequence == SEQ_020) and classId == KUPCHA_KUPA) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_015_1");
 	elseif (classId == PUKNI_PAKK) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_015_2");
@@ -155,15 +163,13 @@ function onTalk(player, quest, npc)
 		player:EndEvent();
 		leaveDungeon(player);
 		return;
-	elseif (sequence == SEQ_015 and classId == BLOISIRANT) then
-		if (not quest:GetData():GetFlag(FLAG_HEARD_BLOISIRANT)) then
-			-- Garleans in the Maws, and silence among the Gridanians
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent_020", ALLIANCE);
-			quest:GetData():SetFlag(FLAG_HEARD_BLOISIRANT);
-		else
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent_020_1");
-		end
-	elseif (sequence == SEQ_015 and classId == AUBREY) then
+	elseif (sequence == SEQ_015 and classId == BLOISIRANT and not heardBloisirant(quest)) then
+		-- Garleans in the Maws, and silence among the Gridanians
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent_020", ALLIANCE);
+		quest:StartSequence(SEQ_020);
+	elseif ((sequence == SEQ_015 or sequence == SEQ_020) and classId == BLOISIRANT) then
+		callClientFunction(player, "delegateEvent", player, quest, "processEvent_020_1");
+	elseif (classId == AUBREY and (sequence == SEQ_020 or (sequence == SEQ_015 and heardBloisirant(quest)))) then
 		-- the bracer kept for the fallen, the piece for the Ironworks
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent_025", ALLIANCE);
 		callClientFunction(player, "delegateEvent", player, quest, "sqrwa", QuestExp(quest:GetQuestId()), 1, 1, 5);
@@ -189,4 +195,13 @@ function getJournalInformation(player, quest)
 end
 
 function getJournalMapMarkerList(player, quest)
+end
+
+-- An old save at SEQ_015 that already heard Bloisirant is on the client's
+-- step 4 (report to Aubrey), like SEQ_020.
+function getJournalStep(player, quest)
+	if (quest:getSequence() == SEQ_015 and heardBloisirant(quest)) then
+		return 4;
+	end
+	return nil;
 end

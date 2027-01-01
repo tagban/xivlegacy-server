@@ -27,8 +27,9 @@ Enie and the moogle at the field.
 
 -- Sequence Numbers
 SEQ_000	= 0;	-- Slay the monsters south and east of Humblehearth.
-SEQ_005	= 5;	-- Speak with Enie at the field.
-SEQ_010	= 10;	-- Speak with the moogle.
+SEQ_005	= 5;	-- Learn what the moogle wants (#995: its talk is the step;
+				-- Enie's line there is an aside).
+SEQ_010	= 10;	-- Old saves only (heard Enie first): speak with the moogle.
 SEQ_015	= 15;	-- Relay the moogle's message to Enie.
 
 -- Quest Actors
@@ -60,9 +61,9 @@ function onStateChange(player, quest, sequence)
 		return;
 	end
 
-	quest:SetENpc(ENIE, (sequence == SEQ_005 or sequence == SEQ_015) and QFLAG_TALK or QFLAG_NONE);
-	if (sequence >= SEQ_010) then
-		quest:SetENpc(MOOGLE, sequence == SEQ_010 and QFLAG_TALK or QFLAG_NONE);
+	quest:SetENpc(ENIE, sequence == SEQ_015 and QFLAG_TALK or QFLAG_NONE);
+	if (sequence >= SEQ_005) then
+		quest:SetENpc(MOOGLE, (sequence == SEQ_005 or sequence == SEQ_010) and QFLAG_TALK or QFLAG_NONE);
 	end
 end
 
@@ -77,10 +78,10 @@ function onTalk(player, quest, npc)
 		if (accepted == 1) then
 			player:AcceptQuest(quest, true);
 		end
-	elseif (classId == ENIE and atField and sequence == SEQ_005) then
-		-- the herbs eaten, the field thick with weeds
+	elseif (classId == ENIE and atField and (sequence == SEQ_005 or sequence == SEQ_010)) then
+		-- the herbs eaten, the field thick with weeds: an aside (one line,
+		-- no talk turn), not the step
 		callClientFunction(player, "delegateEvent", player, quest, "processEventEnie");
-		quest:StartSequence(SEQ_010);
 	elseif (classId == ENIE and atField and sequence == SEQ_015) then
 		-- the fertilizer, and the moogle's secret
 		callClientFunction(player, "delegateEvent", player, quest, "processEventClear");
@@ -92,7 +93,7 @@ function onTalk(player, quest, npc)
 		return;
 	elseif (classId == ENIE and not atField) then
 		callClientFunction(player, "delegateEvent", player, quest, "processEventStartAfter");
-	elseif (classId == MOOGLE and sequence == SEQ_010) then
+	elseif (classId == MOOGLE and (sequence == SEQ_005 or sequence == SEQ_010)) then
 		-- a message for Aldous's pupil
 		callClientFunction(player, "delegateEvent", player, quest, "processEventMog");
 		quest:StartSequence(SEQ_015);
