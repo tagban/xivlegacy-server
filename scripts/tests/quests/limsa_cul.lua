@@ -23,6 +23,7 @@ local BETHEL     = 1091126
 local OUTSIDE    = 1091127
 
 local PIE_CRUST  = 11000069
+local PATE       = 11000070
 local MEATBALL   = 11000071
 
 describe("Showdown (Cul200)", function()
@@ -73,10 +74,52 @@ describe("Showdown (Cul200)", function()
         w:expectMarkers(11044003)
         w:talk(PRUDENTIA):expectDelegate("processEvent015_4"):ack()
         w:talk(PULMIA):expectDelegate("processEvent015_5"):ack():expectNoRemoveItem()
+        w:give(PATE, 1)
+        w:talk(PULMIA):expectDelegate("processEvent020"):ack()
+            :expectRemoveItem(PATE, 1)
+            :expectStartSequence(20)
+    end)
+
+    -- Before #1004 Pulmia asked for the pie crust: a save holding one still
+    -- finishes with it.
+    it("SEQ_015 (Pulmia), a save from before #1004: she takes the crust", function()
+        local w = walkthrough.start("Cul200", 15)
+        w:setFlag(0)
         w:give(PIE_CRUST, 1)
         w:talk(PULMIA):expectDelegate("processEvent020"):ack()
             :expectRemoveItem(PIE_CRUST, 1)
             :expectStartSequence(20)
+    end)
+
+    -- #1004: her recipe shows at 5, her dish is listed at exactly 10 (in
+    -- the bag), the contest's result at 15; the other chef's slot is 0.
+    it("journal slots: Prudentia's in slot 1", function()
+        local w = walkthrough.start("Cul200", 10)
+        w:expectJournalInfo(0, 0, 0, 0, 0)
+        w = walkthrough.start("Cul200", 15)
+        w:expectJournalInfo(5, 0, 0, 0, 0)
+        w:give(PIE_CRUST, 1)
+        w:expectJournalInfo(10, 0, 0, 0, 0)
+        w = walkthrough.start("Cul200", 20)
+        w:expectJournalInfo(15, 0, 0, 0, 0)
+    end)
+
+    it("journal slots: Pulmia's in slot 2", function()
+        local w = walkthrough.start("Cul200", 15)
+        w:setFlag(0)
+        w:expectJournalInfo(0, 5, 0, 0, 0)
+        w:give(PATE, 1)
+        w:expectJournalInfo(0, 10, 0, 0, 0)
+        w = walkthrough.start("Cul200", 20)
+        w:setFlag(0)
+        w:expectJournalInfo(0, 15, 0, 0, 0)
+    end)
+
+    it("journal slots: a save helping Pulmia with the old crust keeps 5", function()
+        local w = walkthrough.start("Cul200", 15)
+        w:setFlag(0)
+        w:give(PIE_CRUST, 1)
+        w:expectJournalInfo(0, 5, 0, 0, 0)
     end)
 
     it("SEQ_020: Prudentia behind the restaurant, and payment", function()

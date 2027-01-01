@@ -27,7 +27,9 @@ local WORKSHOP_DOOR = 1091104
 local POWLE_BOX     = 1091105
 local MIRROR        = 1091107
 
-local ATRIUM_ARROW    = 11000067
+local ATRIUM_ARROW    = 11000067 -- given before #1004
+local VIBRANT_ARROWS  = 11000026
+local SPLINTERED_BOW  = 11000061
 local BLOOMING_BRANCH = 11000062
 local SUPPLE_BRANCH   = 11000063
 local STURDY_BRANCH   = 11000064
@@ -53,18 +55,29 @@ describe("The Mouths of Babes (Wdk200)", function()
         w:talk(DECIMA):expectDelegate("processEvent005_3"):ack()
         w:talk(HABREHAM):expectDelegate("processEvent005_7"):ack()
         w:push(ORCHARD):expectDelegate("processEvent010"):ack()
-            :expectAddItem(ATRIUM_ARROW, 1)
+            :expectAddItem(VIBRANT_ARROWS, 1)
             :expectStartSequence(10)
     end)
 
-    it("SEQ_010: Wybir takes the arrows", function()
+    it("SEQ_010: Wybir takes the arrows and hands you his cracked bow", function()
         local w = walkthrough.start("Wdk200", 10)
-        w:give(ATRIUM_ARROW, 1)
+        w:give(VIBRANT_ARROWS, 1)
 
         w:stateChange(10):expectEnpc(WYBIR, QFLAG_TALK)
         w:talk(NICOLIAUX):expectDelegate("processEvent010_3"):ack()
         w:talk(WYBIR):expectDelegate("processEvent020"):ack()
+            :expectRemoveItem(VIBRANT_ARROWS, 1)
+            :expectAddItem(SPLINTERED_BOW, 1)
+            :expectStartSequence(20)
+    end)
+
+    it("SEQ_010, a save from before #1004: Wybir takes the old arrow", function()
+        local w = walkthrough.start("Wdk200", 10)
+        w:give(ATRIUM_ARROW, 1)
+
+        w:talk(WYBIR):expectDelegate("processEvent020"):ack()
             :expectRemoveItem(ATRIUM_ARROW, 1)
+            :expectAddItem(SPLINTERED_BOW, 1)
             :expectStartSequence(20)
     end)
 
@@ -104,9 +117,11 @@ describe("The Mouths of Babes (Wdk200)", function()
     it("SEQ_020: the supple bow will do", function()
         local w = walkthrough.start("Wdk200", 20)
         w:give(SUPPLE_BOW, 1)
+        w:give(SPLINTERED_BOW, 1)
 
         w:talk(WYBIR):expectDelegate("processEvent025"):ack()
             :expectRemoveItem(SUPPLE_BOW, 1)
+            :expectRemoveItem(SPLINTERED_BOW, 1)
             :expectStartSequence(25)
     end)
 

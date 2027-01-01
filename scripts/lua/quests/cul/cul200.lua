@@ -23,10 +23,15 @@ it).
 
 The dish is a crafted good (a quest recipe in questrecipes/cul.lua, from the
 five ingredients on her recipe): the chef checks the bag for it and has a
-hurry-up line for when it isn't there yet. The journal names only
-Prudentia's piping hot pie crust, so Pulmia takes the same dish.
+hurry-up line for when it isn't there yet. Prudentia wants the piping hot
+pie crust, Pulmia the aromatic pate (her journal text and quest items name
+it, #1004; before that she took the crust, which she still takes from a
+save that already made one).
 
-Journal: steps 39-42 of the Limsa Lominsa quest journal sheet.
+Journal: rows 40, 41, 42, 44, 138 and 139 of the Limsa Lominsa quest
+journal sheet. Her recipe (42 Prudentia, 138 Pulmia) shows while her slot
+in getJournalInformation is 5 or more; exactly 10 also lists her dish in
+Quest Items, and 15 adds the contest's result (44, 139).
 
 ]]
 
@@ -57,7 +62,8 @@ ENPC_SHOPKEEP	= 1000257;
 ENPC_ALLEY		= 1091124; -- push circle in the alley behind the Bismarck
 
 -- Items
-ITEM_PIE_CRUST	= 11000069; -- Piping Hot Pie Crust
+ITEM_PIE_CRUST	= 11000069; -- Piping Hot Pie Crust (Prudentia's)
+ITEM_PATE		= 11000070; -- Aromatic Pate (Pulmia's)
 
 -- Quest Markers (each names its scene in the client's marker index)
 MRKR_CHEFS		= 11044001;
@@ -180,15 +186,18 @@ function onTalk(player, quest, npc, eventName)
 			quest:StartSequence(SEQ_015);
 		end
 	elseif (seq == SEQ_015 and isChef) then
-		local chosen = ENPC_PRUDENTIA;
-		if (helpingPulmia(quest)) then
-			chosen = ENPC_PULMIA;
-		end
+		local chosen, dish = ENPC_PRUDENTIA, ITEM_PIE_CRUST;
 		local bag = player:GetItemPackage(INVENTORY_NORMAL);
-		if (npcClassId == chosen and bag:HasItem(ITEM_PIE_CRUST, 1)) then
+		if (helpingPulmia(quest)) then
+			chosen, dish = ENPC_PULMIA, ITEM_PATE;
+			if (not bag:HasItem(ITEM_PATE, 1) and bag:HasItem(ITEM_PIE_CRUST, 1)) then
+				dish = ITEM_PIE_CRUST; -- a crust made for her before #1004
+			end
+		end
+		if (npcClassId == chosen and bag:HasItem(dish, 1)) then
 			-- cul20020: the contest decided. It ends on an after-warp fade.
 			delegate(player, quest, "processEvent020");
-			bag:RemoveItem(ITEM_PIE_CRUST, 1);
+			bag:RemoveItem(dish, 1);
 			quest:StartSequence(SEQ_020);
 			player:EndEvent();
 			warpTo(player, LIMSA_ZONE, KITCHEN);
@@ -231,6 +240,27 @@ function onPush(player, quest, npc, eventName)
 		return;
 	end
 	player:EndEvent();
+end
+
+-- Quest Items and the recipe text (#1004): slot 1 is Prudentia's, slot 2
+-- Pulmia's, 0 in the other. 5 shows her recipe; 10 (the dish in the bag)
+-- also lists it in Quest Items, which checks for exactly 10; 15 after the
+-- contest shows its result. A save helping Pulmia that holds the old
+-- crust keeps 5, since 10 would list the pate. Read each time the journal
+-- opens, so a dish crafted with the journal open shows on the next open.
+function getJournalInformation(player, quest)
+	local seq = quest:GetSequence();
+	local value = 0;
+	if (seq == SEQ_015) then
+		local dish = helpingPulmia(quest) and ITEM_PATE or ITEM_PIE_CRUST;
+		value = player:GetItemPackage(INVENTORY_NORMAL):HasItem(dish, 1) and 10 or 5;
+	elseif (seq == SEQ_020) then
+		value = 15;
+	end
+	if (helpingPulmia(quest)) then
+		return 0, value, 0, 0, 0;
+	end
+	return value, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
