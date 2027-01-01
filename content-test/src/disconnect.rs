@@ -338,7 +338,14 @@ pub fn blocks_ci(problem: &str) -> bool {
     problem.starts_with("STUCK")
         || problem.starts_with("PAID TWICE")
         || problem.starts_with("KEPT PAYOUT")
+        || problem.starts_with("KEPT STORY ITEMS")
 }
+
+/// Story items a drop may leave in the bag on purpose (#980), as
+/// (quest script, catalog id, why). Every other story item a quest gives
+/// goes back when the quest is dropped (`returnQuestItems` in quest.lua),
+/// or `--abandon-gate` fails.
+pub const KEPT_ON_DROP: &[(&str, u32, &str)] = &[];
 
 /// What a script author should do about a problem that fails the gate.
 pub fn advice(problem: &str) -> &'static str {
@@ -350,6 +357,12 @@ pub fn advice(problem: &str) -> &'static str {
         "a disconnect during this step's scenes keeps the reward while the \
          step can be done again: give EXP, gil and items after the last scene, \
          in the same batch as StartSequence or CompleteQuest"
+    } else if problem.starts_with("KEPT STORY ITEMS") {
+        "a drop leaves this quest's story items in the bag: list them (id and \
+         the most the quest gives) under the quest in QUEST_STORY_ITEMS in \
+         scripts/lua/quest.lua and call returnQuestItems(player, quest) from \
+         onFinish when it isn't completed; an item kept on purpose goes in \
+         KEPT_ON_DROP with the reason"
     } else if problem.starts_with("KEPT PAYOUT") {
         "dropping the quest here keeps a payout a retake pays again: pay EXP, \
          gil and seals together with the completion, and give sellable or \
@@ -984,7 +997,8 @@ pub fn abandon(
     let mut findings = Vec::new();
     let mut reported: HashSet<String> = HashSet::new();
     // Story items any drop keeps, reported once for the quest.
-    let mut story_kept: std::collections::BTreeSet<u32> = Default::default();
+    // Story items any drop keeps (most kept of each), reported once for the quest.
+    let mut story_kept: std::collections::BTreeMap<u32, i32> = Default::default();
     let mut capped = false;
     while let Some((state, paid, path)) = queue.pop_front() {
         if seen.len() >= MAX_DROP_STATES {
@@ -1029,7 +1043,10 @@ pub fn abandon(
             if !payout_items.is_empty() {
                 what.push(format!("sellable or tradeable items {payout_items:?}"));
             }
-            story_kept.extend(story_items.iter().map(|(id, _)| *id));
+            for (id, q) in &story_items {
+                let most = story_kept.entry(*id).or_insert(0);
+                *most = (*most).max(*q);
+            }
             if !what.is_empty() {
                 let problems = vec![format!("KEPT PAYOUT: {}", what.join(", "))];
                 let key = problems.join("; ");
@@ -1094,6 +1111,16 @@ pub fn abandon(
             )],
         });
     }
+    let stem = name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&name)
+        .to_ascii_lowercase();
+    story_kept.retain(|id, _| {
+        !KEPT_ON_DROP
+            .iter()
+            .any(|(q, i, _)| q.eq_ignore_ascii_case(&stem) && i == id)
+    });
     if !story_kept.is_empty() {
         findings.push(Finding {
             quest: name,

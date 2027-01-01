@@ -23020,3 +23020,51 @@ async fn gcl103_aleport_scene_fades_in_where_you_stand() {
         "processEvent005_NQ must get `true` (fade in where you stand), got {scene:?}"
     );
 }
+
+/// `TakeBackItem` takes no more than asked in all, the key-item bag
+/// first, and no more than the player holds (#980).
+#[tokio::test]
+async fn take_back_item_counts_both_bags_and_never_overtakes() {
+    use crate::actor::Character;
+    use crate::inventory::{PKG_KEYITEMS, PKG_NORMAL};
+    use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
+    use crate::runtime::quest_apply::{apply_add_item, apply_take_back_item};
+    use common::db::ConnCallExt;
+    use std::sync::Arc;
+
+    const STORY: u32 = 11_000_123;
+    const OTHER: u32 = 11_000_124;
+    let registry = Arc::new(ActorRegistry::new());
+    let db = crate::database::Database::open(tempdb()).await.unwrap();
+    db.conn_for_test()
+        .call_db(|c| {
+            c.execute(
+                r"INSERT INTO characters (id, userId, slot, serverId, name)
+                  VALUES (42, 0, 0, 0, 'Quest Dropper')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    registry
+        .insert(ActorHandle::new(
+            42,
+            ActorKindTag::Player,
+            230,
+            42,
+            Character::new(42),
+        ))
+        .await;
+    apply_add_item(42, PKG_KEYITEMS, STORY, 1, &registry, None, &db).await;
+    apply_add_item(42, PKG_NORMAL, STORY, 2, &registry, None, &db).await;
+    apply_add_item(42, PKG_NORMAL, OTHER, 1, &registry, None, &db).await;
+
+    apply_take_back_item(42, STORY, 2, &registry, None, &db).await;
+    assert_eq!(db.item_count(42, PKG_KEYITEMS, STORY).await.unwrap(), 0);
+    assert_eq!(db.item_count(42, PKG_NORMAL, STORY).await.unwrap(), 1);
+
+    // Asked for more than held: takes what there is.
+    apply_take_back_item(42, OTHER, 5, &registry, None, &db).await;
+    assert_eq!(db.item_count(42, PKG_NORMAL, OTHER).await.unwrap(), 0);
+}
