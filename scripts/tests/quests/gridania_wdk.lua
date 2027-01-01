@@ -11,6 +11,9 @@ local NELLAURE      = 1000821
 local CAPLAN        = 1000822
 local ULMHYLT       = 1000823
 local NICOLIAUX     = 1000409
+local POWLE         = 1000238
+local SANSA         = 1000239
+local AUNILLIE      = 1000410
 local ELYN          = 1000411
 local RYD           = 1000412
 local NONOLATO      = 1000463
@@ -310,7 +313,7 @@ describe("Spanning the Spectrum (Wdk306)", function()
         local w = walkthrough.start("Wdk306", 10)
 
         w:give(FETISH, 1)
-        w:talk(NICOLIAUX):expectDelegate("processEventS002_2"):ack()
+        w:talk(NICOLIAUX):expectDelegate("processEventS002_4"):ack()
             :expectDelegate("processEvent020"):ack()
             :expectRemoveItem(FETISH, 1)
             :expectStartSequence(20)
@@ -337,13 +340,51 @@ describe("Spanning the Spectrum (Wdk306)", function()
         w:talk(MIRROR):expectDelegate("processEvent040"):ack():expectStartSequence(45)
     end)
 
-    it("SEQ_045-055: rain, drawings, and Marcelloix's thanks", function()
+    -- #1007: the children and Marcelloix stand where the Mirror cuts place
+    -- them; who says which line is a guess.
+    it("SEQ_045: a line from each child; the sixth leads into the rain", function()
         local w = walkthrough.start("Wdk306", 45)
+        w:stateChange(45)
+            :expectEnpc(SANSA, QFLAG_TALK):expectEnpc(RYD, QFLAG_TALK)
+        w:talk(SANSA):expectDelegate("processEvent040_2"):ack():expectFlagSet(0)
+        w:talk(SANSA):expectDelegate("processEvent040_2"):ack()
+        w:talk(POWLE):expectDelegate("processEvent040_3"):ack()
+        w:talk(NICOLIAUX):expectDelegate("processEvent040_4"):ack()
+        w:talk(AUNILLIE):expectDelegate("processEvent040_5"):ack()
+        w:talk(ELYN):expectDelegate("processEvent040_6"):ack()
+        w:talk(RYD):expectDelegate("processEvent040_7"):ack()
+            :expectDelegate("processEvent050"):ack()
+            :expectStartSequence(50)
+    end)
 
-        w:talk(MIRROR):expectDelegate("processEvent050"):ack():expectStartSequence(50)
-        w:talk(MIRROR):expectDelegate("processEvent055"):answer(3):expectStartSequence(55)
-        w:stateChange(55):expectEnpc(MIRROR, QFLAG_REWARD)
-        w:talk(MIRROR):expectDelegate("processEvent060"):ack()
+    -- A disconnect during wdk30650 keeps the step: the quest is at 050
+    -- while the scene's client call is still open, with Ryd's icon.
+    it("SEQ_045: the last child's line takes the step before the rain", function()
+        local w = walkthrough.start("Wdk306", 45)
+        for flag = 0, 4 do
+            w:setFlag(flag)
+        end
+        w:talk(RYD):expectDelegate("processEvent040_7"):ack()
+            :expectDelegate("processEvent050")
+            :expectSequence(50)
+        w:stateChange(50):expectEnpc(RYD, QFLAG_TALK)
+    end)
+
+    it("SEQ_050: drawings, Marcelloix dozing, and Ryd's request", function()
+        local w = walkthrough.start("Wdk306", 50)
+        w:stateChange(50):expectEnpc(RYD, QFLAG_TALK):expectEnpc(SANSA, QFLAG_NONE)
+            :expectEnpc(MARCELLOIX, QFLAG_NONE)
+        w:talk(MARCELLOIX):expectDelegate("processEvent050_2"):ack()
+        w:talk(SANSA):expectDelegate("processEvent050_3"):ack()
+        w:talk(ELYN):expectDelegate("processEvent050_7"):ack()
+        w:talk(RYD):expectDelegate("processEvent055"):answer(3):expectStartSequence(55)
+    end)
+
+    it("SEQ_055: rouse Marcelloix for his thanks", function()
+        local w = walkthrough.start("Wdk306", 55)
+        w:stateChange(55):expectEnpc(MARCELLOIX, QFLAG_REWARD)
+        w:talk(RYD):expectDelegate("processEvent055_2"):ack()
+        w:talk(MARCELLOIX):expectDelegate("processEvent060"):ack()
             :expectGil(36000)
             :expectExp(3600)
             :expectCompleted(110302)
@@ -353,13 +394,13 @@ describe("Spanning the Spectrum (Wdk306)", function()
         for _, row in ipairs({
             { 0, 11030201 },
             { 10, 11030202 },
-            { 20, nil },
-            { 23, nil },
-            { 30, 11030203 },
-            { 40, 11030204 },
-            { 45, 11030205 },
-            { 50, nil },
-            { 55, 11030206 },
+            { 20, 11030203 },
+            { 23, 11030204 },
+            { 30, 11030206 },
+            { 40, 11030207 },
+            { 45, 11030207 },
+            { 50, 11030207 },
+            { 55, 11030208 },
         }) do
             local w = walkthrough.start("Wdk306", row[1])
             w:stateChange(row[1])
