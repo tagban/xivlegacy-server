@@ -155,6 +155,17 @@ describe("Ul'dah - Court in the Sands (Man0u1)", function()
             :ack():expectStartSequence(58)
     end)
 
+    -- A disconnect during man0u160 keeps the step: the quest is at 058
+    -- while the scene's client call is still open, with F'lhaminn's icon.
+    it("SEQ_057: the brawl's end takes the step before its scene", function()
+        local w = walkthrough.start("Man0u1", 57)
+        -- Maddened becalmed, Soothe (flag 4) and Furious (5) done: Laugh is last.
+        w:setFlag(FLAG_CALM_MADDENED):setFlag(4):setFlag(5):setCounter(CNTR_MANIC_CALM, 2)
+        w:emote(MANIC_MINER, "emoteDefault3"):expectDelegate("processEvent060")
+            :expectSequence(58)
+        w:stateChange(58):expectEnpc(FLHAMINN_SCENE, QFLAG_TALK)
+    end)
+
     -- A character saved under the old fixed order (Soothe first) has the
     -- count but no flags: Soothe stays done, Furious and Laugh are left.
     it("SEQ_057: a character from the old fixed order keeps their progress", function()

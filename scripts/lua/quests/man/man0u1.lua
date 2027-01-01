@@ -886,8 +886,7 @@ end
 -- The escort payment at the Concern stage (man0u205, says 254-256; an
 -- in-place cutscene), once: FLAG_ESCORT_PAID also covers a save paid
 -- under the old order. Then Momodi's cave-in call. nextSeq (old SEQ_070
--- saves) is started last: starting it before the scene lost the payment
--- on the first talk in the client.
+-- saves) is started last.
 function payEscort(player, quest, nextSeq)
 	local data = quest:GetData();
 	if (data:GetFlag(FLAG_ESCORT_PAID)) then
@@ -1077,10 +1076,11 @@ function onEmote(player, quest, npc, eventName)
 		-- Both becalmed → the end of the brawl: Popokkuli & Seserukka
 		-- arrive (man0u160, says 105-113; it continues man0u150's
 		-- staging). Ends after-warp — the reload into instance #2
-		-- resolves it.
+		-- resolves it. The step lands before the scene, so a disconnect
+		-- during it loses only the scene (#969).
 		if (data:GetFlag(FLAG_CALM_MADDENED) and data:GetCounter(CNTR_MANIC_CALM) >= #MANIC_SEQUENCE) then
-			callClientFunction(player, "delegateEvent", player, quest, "processEvent060");
 			quest:StartSequence(SEQ_058);
+			callClientFunction(player, "delegateEvent", player, quest, "processEvent060");
 			player:EndEvent();
 			quest:UpdateENPCs();
 			GetWorldManager():DoZoneChange(player, 209, "PrivateAreaMasterPast", 5, 15, -97.0, 195.6, 308.0, -0.5);
