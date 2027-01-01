@@ -69,6 +69,7 @@ mod trade;
 mod trade_swap;
 // The Lua content runtime is the one surface the in-process test harnesses
 // (e.g. the `content-test` quest-walkthrough exe) link against.
+pub mod journal_steps;
 pub mod lua;
 mod npc;
 mod packets;

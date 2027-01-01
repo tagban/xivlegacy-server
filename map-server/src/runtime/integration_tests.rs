@@ -23518,9 +23518,10 @@ async fn zone_in_sends_no_goobbue_flag_without_one() {
 /// quest's sequence, and one EndEvent (#992). The on-disk
 /// `RequestQuestJournalCommand.lua` used to run after the native reply and
 /// send a second `qtdata` with `GetPhase()` (0); the client kept that one,
-/// so every journal showed the quest's first step.
+/// so every journal showed the quest's first step. The step sent is the
+/// client's for that sequence (#995): Man2u0's sequence 10 is its step 15.
 #[tokio::test]
-async fn journal_request_sends_one_qtdata_with_the_sequence() {
+async fn journal_request_sends_one_qtdata_with_the_client_step() {
     use crate::actor::quest::{Quest, quest_actor_id};
     use crate::data::Session as MapSession;
     use common::luaparam::LuaParam;
@@ -23625,10 +23626,10 @@ async fn journal_request_sends_one_qtdata_with_the_sequence() {
     assert!(
         matches!(
             data[0].as_slice(),
-            [LuaParam::String(a), LuaParam::String(b), LuaParam::Int32(110_012), LuaParam::Int32(10), ..]
+            [LuaParam::String(a), LuaParam::String(b), LuaParam::Int32(110_012), LuaParam::Int32(15), ..]
                 if a == "requestedData" && b == "qtdata"
         ),
-        "the reply carries the quest's sequence: {:?}",
+        "the reply carries the client's step for the quest's sequence: {:?}",
         data[0]
     );
     assert_eq!(count_end_events(&subs), 1, "one EndEvent");
