@@ -5,7 +5,7 @@ require ("quests/gcl/gcl302")
 -- Saving the Stead Instead's fight at the old kobold den north and east of
 -- Bloodshore (content SimpleContentGcl30201). The entry kick raises the
 -- loading veil even in place, so it is lifted and the kick closed. Once the
--- kobolds fall you are set down among the Executioners, to report to Hyllfyr.
+-- kobolds fall you are set down among the Executioners, to report to Hasthwab (#1001).
 
 function init()
 	return "/Director/Quest/SimpleQuestBattle/QuestDirectorGcl30201";

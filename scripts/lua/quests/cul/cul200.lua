@@ -28,7 +28,10 @@ pie crust, Pulmia the aromatic pate (her journal text and quest items name
 it, #1004; before that she took the crust, which she still takes from a
 save that already made one).
 
-Journal: steps 39-42 of the Limsa Lominsa quest journal sheet.
+Journal: rows 40, 41, 42, 44, 138 and 139 of the Limsa Lominsa quest
+journal sheet. Her recipe (42 Prudentia, 138 Pulmia) shows while her slot
+in getJournalInformation is 5 or more; exactly 10 also lists her dish in
+Quest Items, and 15 adds the contest's result (44, 139).
 
 ]]
 
@@ -237,6 +240,27 @@ function onPush(player, quest, npc, eventName)
 		return;
 	end
 	player:EndEvent();
+end
+
+-- Quest Items and the recipe text (#1004): slot 1 is Prudentia's, slot 2
+-- Pulmia's, 0 in the other. 5 shows her recipe; 10 (the dish in the bag)
+-- also lists it in Quest Items, which checks for exactly 10; 15 after the
+-- contest shows its result. A save helping Pulmia that holds the old
+-- crust keeps 5, since 10 would list the pate. Read each time the journal
+-- opens, so a dish crafted with the journal open shows on the next open.
+function getJournalInformation(player, quest)
+	local seq = quest:GetSequence();
+	local value = 0;
+	if (seq == SEQ_015) then
+		local dish = helpingPulmia(quest) and ITEM_PATE or ITEM_PIE_CRUST;
+		value = player:GetItemPackage(INVENTORY_NORMAL):HasItem(dish, 1) and 10 or 5;
+	elseif (seq == SEQ_020) then
+		value = 15;
+	end
+	if (helpingPulmia(quest)) then
+		return 0, value, 0, 0, 0;
+	end
+	return value, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
