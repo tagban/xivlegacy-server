@@ -113,9 +113,10 @@ function onTalk(player, quest, npc)
 	elseif (sequence == SEQ_010 and classId == PAPALYMO and zone == GRIDANIA) then
 		-- the Elder Seedseer's words, the Earthbreaker, and the Rootslake
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent010");
-		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(EARTHBREAKER, 1, 1);
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent011");
 		callClientFunction(player, "delegateEvent", player, quest, "processEvent012");
+		-- after the last scene, with the step: a disconnect mid-scene gives nothing
+		player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(EARTHBREAKER, 1, 1);
 		quest:StartSequence(SEQ_020);
 	elseif ((sequence == SEQ_010 or sequence == SEQ_020) and CROWD[classId] ~= nil) then
 		callClientFunction(player, "delegateEvent", player, quest, CROWD[classId]);

@@ -319,6 +319,28 @@ impl Walkthrough {
         Ok(())
     }
 
+    /// Make every `math.random` roll its lowest value (0 with no bound, else
+    /// the lower bound), so a branch behind a lucky roll (a rare drop) is
+    /// always taken and a search is the same from run to run.
+    pub(crate) fn lucky_rolls(&mut self) {
+        if let Ok((lua, _)) = self.engine.load_script(&self.script_path) {
+            let _ = lua
+                .load(
+                    "math.random = function(m, n) \
+                     if m == nil then return 0 end \
+                     if n == nil then return 1 end \
+                     return m end",
+                )
+                .exec();
+        }
+    }
+
+    /// Put the player in another zone (for a talk that checks
+    /// `player:GetZoneID()`).
+    pub(crate) fn set_zone(&mut self, zone_id: u32) {
+        self.zone_id = zone_id;
+    }
+
     /// The quest this walkthrough plays.
     pub fn quest_id(&self) -> u32 {
         self.quest_id
@@ -397,7 +419,13 @@ impl Walkthrough {
         PlayerSnapshot {
             actor_id: PLAYER_ID,
             zone_id: self.zone_id,
-            active_quests: vec![self.quest_id],
+            // A quest on offer isn't in the journal yet, so
+            // `player:HasQuest(quest)` is false there, as on the server.
+            active_quests: if self.sequence == SEQ_ACCEPT {
+                Vec::new()
+            } else {
+                vec![self.quest_id]
+            },
             active_quest_states: vec![self.quest_state()],
             inventory: self.inventory.clone(),
             inventory_slots: self.bag_slots(),
