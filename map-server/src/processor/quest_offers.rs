@@ -477,6 +477,7 @@ impl PacketProcessor {
                 .collect();
             c.quest_offers = offers.clone();
             c.quest_offers_level = Some(c.chara.level);
+            c.quest_offers_stale = false;
             let shown = offers
                 .iter()
                 .map(|(class, (_, enpc))| (*enpc, c.offer_shows_at(*class)))
@@ -508,16 +509,26 @@ impl PacketProcessor {
     }
 
     /// Rebuild the offers if the player's level moved since they were
-    /// built. Level-ups happen on paths that can't reach the processor (a
-    /// kill's EXP in the battle runtime, `!giveexp`), so the processor
-    /// checks on the player's next position update instead.
-    pub(super) async fn refresh_quest_offers_if_level_changed(&self, handle: &ActorHandle) {
+    /// built, or the journal changed on a runtime drain. Both happen on
+    /// paths that can't reach the processor (a kill's EXP in the battle
+    /// runtime, `!giveexp`, a command script's drop), so the processor
+    /// checks after the player's next position update or event packet.
+    pub(super) async fn refresh_quest_offers_if_stale(&self, handle: &ActorHandle) {
         let stale = {
             let c = handle.character.read().await;
             offers_stale(c.quest_offers_level, c.chara.level)
+                || (c.quest_offers_stale && c.quest_offers_level.is_some())
         };
         if stale {
             self.refresh_quest_offers(handle).await;
+        }
+    }
+
+    /// After an event packet: a script drained on the runtime path (the
+    /// journal's Abandon, a talk's accept) may have changed the journal.
+    pub(super) async fn refresh_quest_offers_after_event(&self, session_id: u32) {
+        if let Some(handle) = self.registry.by_session(session_id).await {
+            self.refresh_quest_offers_if_stale(&handle).await;
         }
     }
 

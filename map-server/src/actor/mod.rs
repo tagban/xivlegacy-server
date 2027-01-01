@@ -621,6 +621,10 @@ pub struct Character {
     /// a quest reward, a GM grant) leaves it behind, and the next position
     /// update rebuilds the offers so a level-gated quest shows up.
     pub quest_offers_level: Option<i16>,
+    /// The journal changed on a path that can't reach the processor (a
+    /// runtime drain's accept, completion or drop); the processor rebuilds
+    /// the offers after the packet that drained it.
+    pub quest_offers_stale: bool,
     /// The quests in `quest_offers` that are story quests
     /// (`quest::is_story_quest`), for `offer_shows_at`.
     pub quest_offers_story: std::collections::HashSet<u32>,
@@ -731,6 +735,7 @@ impl Character {
             quest_journal: crate::actor::quest::QuestJournal::default(),
             quest_offers: Default::default(),
             quest_offers_level: None,
+            quest_offers_stale: false,
             quest_offers_story: Default::default(),
             quest_offers_refused: Default::default(),
             quest_offer_last_shown: Default::default(),
