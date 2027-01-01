@@ -3043,13 +3043,30 @@ impl Database {
         Ok(rows)
     }
 
+    /// Keep a chocobo rental's end (unix seconds, 0 = none) across logins
+    /// (#987). A player renting a bird may have no row yet.
+    pub async fn save_rental_end(&self, chara_id: u32, expire: u32) -> Result<()> {
+        self.conn
+            .call_db(move |c| {
+                c.execute(
+                    r"INSERT INTO characters_chocobo (characterId, rentalExpireTime)
+                      VALUES (:cid, :e)
+                      ON DUPLICATE KEY UPDATE rentalExpireTime = VALUES(rentalExpireTime)",
+                    named_params! { ":cid": chara_id, ":e": expire as i64 },
+                )?;
+                Ok(())
+            })
+            .await
+    }
+
     async fn load_chocobo(&self, chara_id: u32) -> Result<ChocoboData> {
         let v = self
             .conn
             .call_db(move |c| {
                 let v = c
                     .query_row(
-                        r"SELECT hasChocobo, hasGoobbue, chocoboAppearance, chocoboName
+                        r"SELECT hasChocobo, hasGoobbue, chocoboAppearance, chocoboName,
+                                 rentalExpireTime
                           FROM characters_chocobo WHERE characterId = :cid",
                         named_params! { ":cid": chara_id },
                         |r| {
@@ -3058,6 +3075,10 @@ impl Database {
                                 has_goobbue: r.get::<_, i64>(1).unwrap_or(0) != 0,
                                 chocobo_appearance: r.get::<_, u8>(2).unwrap_or_default(),
                                 chocobo_name: r.get::<_, String>(3).unwrap_or_default(),
+                                rental_expire_time: r
+                                    .get::<_, i64>(4)
+                                    .map(|v| v.clamp(0, u32::MAX as i64) as u32)
+                                    .unwrap_or(0),
                             })
                         },
                     )

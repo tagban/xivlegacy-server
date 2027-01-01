@@ -1157,7 +1157,7 @@ pub async fn apply_runtime_lua_command(
             true
         }
         LC::SetMountState { player_id, state } => {
-            apply_set_mount_state(player_id, state, registry, world).await;
+            apply_set_mount_state(player_id, state, registry, world, db).await;
             true
         }
         LC::SendMountAppearance { player_id } => {
@@ -7701,6 +7701,15 @@ pub(crate) fn actor_param(actor_id: u32) -> i64 {
     ACTOR_PARAM_TAG - actor_id as i64
 }
 
+/// The rental's end in the DB, so it outlives a relog (#987). Written where
+/// the in-memory copy is set or cleared; a failed write only costs the
+/// remount after a relog.
+pub(crate) async fn save_rental_end(db: &Database, player_id: u32, expire: u32) {
+    if let Err(e) = db.save_rental_end(player_id, expire).await {
+        tracing::warn!(player = player_id, expire, err = %e, "rental end: DB save failed");
+    }
+}
+
 /// Ends a ride without the dismount: no line, no state change (the caller
 /// owns the state, e.g. a death). Mount state 0, any rental cleared, walking
 /// speed and the player's own music back. (#981: a rider killed on a rental
@@ -7710,15 +7719,21 @@ pub(crate) async fn end_ride_quietly(
     player_id: u32,
     registry: &ActorRegistry,
     world: &WorldManager,
+    db: Option<&Database>,
 ) {
     let Some(handle) = registry.get(player_id).await else {
         return;
     };
-    {
+    let had_rental = {
         let mut c = handle.character.write().await;
         c.chara.mount_state = 0;
+        let had = c.chara.rental_expire_time != 0;
         c.chara.rental_expire_time = 0;
         c.chara.rental_min_left = 0;
+        had
+    };
+    if had_rental && let Some(db) = db {
+        save_rental_end(db, player_id, 0).await;
     }
     apply_change_speed(player_id, 0.0, 2.0, 5.0, 5.0, registry, world).await;
     apply_reset_music(player_id, registry, world).await;
@@ -7732,17 +7747,23 @@ pub(crate) async fn apply_set_mount_state(
     state: u8,
     registry: &ActorRegistry,
     world: &WorldManager,
+    db: &Database,
 ) {
     let Some(handle) = registry.get(player_id).await else {
         return;
     };
-    {
+    let ended_rental = {
         let mut c = handle.character.write().await;
         c.chara.mount_state = state;
+        let ended = state == 0 && c.chara.rental_expire_time != 0;
         if state == 0 {
             c.chara.rental_expire_time = 0;
             c.chara.rental_min_left = 0;
         }
+        ended
+    };
+    if ended_rental {
+        save_rental_end(db, player_id, 0).await;
     }
     // A full mount appearance broadcast so nearby players see the mount
     // swap at once, as Meteor's `Player.SetMountState` does.

@@ -483,6 +483,17 @@ impl PacketProcessor {
         // `apply_send_mount_appearance`, …) can mutate via the
         // registry without routing through Player helpers.
         character.chara.has_chocobo = loaded.chocobo.has_chocobo;
+        // A rental outlives the relog (#987): the zone-in puts the player
+        // back on the bird while time is left and the zone allows riding.
+        {
+            let now = common::utils::unix_timestamp() as u32;
+            let expire = loaded.chocobo.rental_expire_time;
+            if expire > now {
+                character.chara.rental_expire_time = expire;
+                character.chara.rental_min_left =
+                    crate::runtime::ticker::rental_minutes_left(expire, now);
+            }
+        }
         character.chara.has_goobbue = loaded.chocobo.has_goobbue;
         character.chara.chocobo_appearance = loaded.chocobo.chocobo_appearance;
         character.chara.chocobo_name = loaded.chocobo.chocobo_name.clone();
@@ -5174,6 +5185,7 @@ impl PacketProcessor {
             c.chara.rental_expire_time = expire;
             c.chara.rental_min_left = minutes;
         }
+        crate::runtime::quest_apply::save_rental_end(&self.db, player_id, expire).await;
         tracing::info!(
             player = player_id,
             minutes,
@@ -5187,6 +5199,7 @@ impl PacketProcessor {
             state,
             &self.registry,
             &self.world,
+            &self.db,
         )
         .await;
     }

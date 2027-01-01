@@ -587,23 +587,33 @@ impl GameTicker {
     /// plus the rental's own line.
     async fn end_rental_if_expired(&self, handle: &ActorHandle) {
         let now = common::utils::unix_timestamp() as u32;
-        {
+        let over_on_foot = {
             let mut c = handle.character.write().await;
             let expire = c.chara.rental_expire_time;
             if expire == 0 {
                 return;
             }
             if expire > now {
+                // Also a rental kept on foot in a town or duty after a
+                // relog (#987): the next zone-in that allows riding
+                // remounts it, so it waits here.
                 c.chara.rental_min_left = rental_minutes_left(expire, now);
                 return;
             }
-            // Off the bird some other way (a death, a world-end wipe):
-            // the rental is over, with nothing left to dismount.
+            // Off the bird some other way (a death, a world-end wipe, a
+            // relog into a town): the rental is over, with nothing left to
+            // dismount.
             if c.base.current_main_state != crate::actor::MAIN_STATE_MOUNTED {
                 c.chara.rental_expire_time = 0;
                 c.chara.rental_min_left = 0;
-                return;
+                true
+            } else {
+                false
             }
+        };
+        if over_on_foot {
+            crate::runtime::quest_apply::save_rental_end(&self.db, handle.actor_id, 0).await;
+            return;
         }
         // The event the client is playing, not `event_session`: a script's
         // `player:EndEvent()` never clears that one (see the dispatcher).
@@ -635,6 +645,7 @@ impl GameTicker {
             c.chara.rental_expire_time = 0;
             snapshot
         };
+        crate::runtime::quest_apply::save_rental_end(&self.db, handle.actor_id, 0).await;
         let Some(lua) = self.lua.as_ref() else {
             return;
         };
@@ -1945,7 +1956,7 @@ fn _zone_is_actor_arena(z: &Zone) -> &dyn ActorArena {
 }
 
 /// Whole minutes left on a rental, for the client's counter.
-fn rental_minutes_left(expire: u32, now: u32) -> u8 {
+pub(crate) fn rental_minutes_left(expire: u32, now: u32) -> u8 {
     (expire.saturating_sub(now) / 60).min(u8::MAX as u32) as u8
 }
 
