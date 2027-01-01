@@ -37,9 +37,10 @@ What this server does, and what it leaves out:
   AIRSHIP_FARE below is this server's choice, not a known 1.0 figure.
 * Arriving does not attune the city's aetheryte: attunement comes from
   touching the crystal, and each landing is a short walk from it.
-* The quest-reward passes (Airship Pass GRD-LMS 11000208, ULD-LMS 11000209)
-  are not honored: eventIn names one fare for every destination, and no
-  script puts a pass in a player's key items yet.
+* The quest passes (Airship Pass GRD-LMS 11000208, ULD-LMS 11000209) are
+  Etc3g3's and Etc3u3's: given at their start and taken by the pilot on
+  that quest's flight. eventIn names one fare for every destination, so a
+  held pass buys nothing here.
 
 Limsa's landing (atop the Mizzenmast) has no zone on this server, so Faezbroes
 and Wineburg stand at the foot of Zanthael's lift in zone 133, where Com0l6

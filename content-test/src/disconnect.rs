@@ -1558,6 +1558,48 @@ mod drop_gate_tests {
         );
     }
 
+    /// Etc3g3 and Etc3u3 (#1030): the pilot takes the airship pass and the
+    /// player flies; a save from before the pass was a real item, at
+    /// SEQ_000 without it, flies all the same.
+    #[test]
+    fn the_airship_pass_is_taken_and_an_old_save_still_flies() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/lua");
+        for (rel, id, pass, pilot) in [
+            ("etc/etc3g3.lua", 110_737, 11_000_208, 1_500_055),
+            ("etc/etc3u3.lua", 110_728, 11_000_209, 1_500_208),
+        ] {
+            let (ex, _, _, _) = load(&root, rel, id, 15).unwrap();
+            for held in [true, false] {
+                let state = Outcome {
+                    completed: Vec::new(),
+                    added: Vec::new(),
+                    inventory: if held { vec![(pass, 1)] } else { Vec::new() },
+                    exp: 0,
+                    gil: 0,
+                    seals: 0,
+                    sequence: 0,
+                    flags: 0,
+                    counters: [0; 4],
+                };
+                let step = ex
+                    .step(&state, "onTalk", pilot)
+                    .unwrap_or_else(|| panic!("{rel}: the pilot's talk didn't play"));
+                assert_eq!(
+                    step.outcome.sequence, 1,
+                    "{rel} (pass held: {held}): no flight"
+                );
+                assert!(
+                    !step
+                        .outcome
+                        .inventory
+                        .iter()
+                        .any(|&(i, q)| i == pass && q > 0),
+                    "{rel}: the pass is still held after the flight"
+                );
+            }
+        }
+    }
+
     #[test]
     fn loot_on_every_kill_is_no_payout() {
         let found = problems("kill_loot");

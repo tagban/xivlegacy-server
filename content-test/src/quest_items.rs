@@ -58,14 +58,6 @@ pub const KNOWN: &[(u32, &str)] = &[
         "Cul306: slot 4 lists the devilshroom at 0-9 before it is given, and the text reads 10 or more as the meatball ready; the fixed \"x 2\" beside it is the client's own text",
     ),
     (
-        110737,
-        "Etc3g3: slot 1 lists the airship pass at SEQ_000, which onStart announces but never gives (reached since #1030, when the offer behind HasQuest began to play)",
-    ),
-    (
-        110728,
-        "Etc3u3: slot 1 lists the airship pass at SEQ_000, which onStart announces but never gives (reached since #1030, when the offer behind HasQuest began to play)",
-    ),
-    (
         110101,
         "Exc300: the client's five finds don't match the script's log, bill and parchment flags",
     ),
