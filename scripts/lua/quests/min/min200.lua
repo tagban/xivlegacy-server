@@ -236,6 +236,14 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slots 1-3 the sheep's eye, the petrified
+-- wood and the ewer fragment, each while in the bag (handed in one by one).
+function getJournalInformation(player, quest)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	local function held(item) return bag:HasItem(item, 1) and 1 or 0; end
+	return held(ITEM_SHEEPS_EYE), held(ITEM_PETRIFIED_WOOD), held(ITEM_EWER_FRAGMENT), 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:GetSequence()];
 end

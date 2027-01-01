@@ -340,6 +340,13 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 2 is 10 while the fetish is in the
+-- bag (the client lists it for exactly 10). Slot 1 (11000066) has no item
+-- in this script.
+function getJournalInformation(player, quest)
+	return 0, player:GetItemPackage(INVENTORY_NORMAL):HasItem(ITEM_FAIRWEATHER_FETISH, 1) and 10 or 0, 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:GetSequence()];
 end

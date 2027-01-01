@@ -269,8 +269,11 @@ function buryCrystal(player, quest, flag)
 	end
 end
 
+-- The journal's Quest Items (#995): slot 1 the unaspected crystals while held
+-- (given at SEQ_010). The nickname stays the sixth value.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0, player:GetSNpcNickname();
+	local crystals = player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(UNASPECTED_CRYSTAL) and 1 or 0;
+	return crystals, 0, 0, 0, 0, player:GetSNpcNickname();
 end
 
 function getJournalMapMarkerList(player, quest)

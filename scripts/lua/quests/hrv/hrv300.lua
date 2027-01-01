@@ -243,6 +243,14 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slot 1 the pine branch, slot 2 the foul
+-- nut, each while in the bag.
+function getJournalInformation(player, quest)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	local function held(item) return bag:HasItem(item, 1) and 1 or 0; end
+	return held(ITEM_PINE_BRANCH), held(ITEM_FOUL_NUT), 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	local seq = quest:getSequence();
 	if (seq == SEQ_000) then

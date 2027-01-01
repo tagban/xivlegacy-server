@@ -223,6 +223,14 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): at SEQ_008 slot 2 is 1 once Miounne has
+-- told you about Penelope (the client lists 11000038 then; the script has no
+-- such item).
+function getJournalInformation(player, quest)
+	local told = quest:GetSequence() == SEQ_008 and quest:GetData():GetFlag(FLAG_MIOUNNE_TOLD);
+	return 0, told and 1 or 0, 0, 0, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	local seq = quest:GetSequence();
 	if (seq == SEQ_008) then

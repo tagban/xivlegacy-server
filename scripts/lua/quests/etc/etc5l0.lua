@@ -88,11 +88,11 @@ function onTalk(player, quest, npc)
 	quest:UpdateENPCs();
 end
 
+-- The journal's Quest Items (#995): slot 1 lists the inkwell at SEQ_001. The
+-- script has no such item, so it goes by the step (it sent the item id,
+-- and nothing at SEQ_000).
 function getJournalInformation(player, quest)
-    local sequence = quest:getSequence();    
-    if (sequence == SEQ_001) then
-        return ITEM_INKWELL;
-    end
+	return (quest:GetSequence() == SEQ_001) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)

@@ -264,6 +264,27 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995), at SEQ_050 (client step 20): slot 1 the
+-- spice and slot 3 the meat while in the bag. Slot 2 is 1 once a fellow chef
+-- has given an ingredient: the step's text turns to the recipe then. Slot 4
+-- is 10 while the meatball is in the bag (the text then says it is ready;
+-- below 10 it lists the devilshroom).
+function getJournalInformation(player, quest)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	local function held(item) return bag:HasItem(item, 1) and 1 or 0; end
+	if (quest:GetSequence() ~= SEQ_050) then
+		return 0, 0, 0, 0, 0;
+	end
+	local data = quest:GetData();
+	local told = 0;
+	for _, give in pairs(GIVES) do
+		if (data:GetFlag(give.flag)) then
+			told = 1;
+		end
+	end
+	return held(ITEM_SWEET_SPICE), told, held(ITEM_QUEER_MEAT), held(ITEM_MEATBALL) * 10, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	local seq = quest:getSequence();
 	if (seq == SEQ_000) then

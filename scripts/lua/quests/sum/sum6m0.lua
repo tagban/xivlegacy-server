@@ -163,8 +163,12 @@ function onKillBNpc(player, quest, bnpc)
 	quest:UpdateENPCs();
 end
 
+-- The journal's Quest Items (#995): slots 1-5 the five keystones
+-- (11000211-11000215, in GUARDIANS), each while held.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	local keyItems = player:GetItemPackage(INVENTORY_KEYITEMS);
+	local function held(item) return keyItems:HasItem(item) and 1 or 0; end
+	return held(11000211), held(11000212), held(11000213), held(11000214), held(11000215);
 end
 
 function getJournalMapMarkerList(player, quest)

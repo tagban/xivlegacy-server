@@ -234,6 +234,14 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slots 2-4 the ore, the glass shards and the
+-- silverwater, each while in the bag.
+function getJournalInformation(player, quest)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	local function held(item) return bag:HasItem(item, 1) and 1 or 0; end
+	return 0, held(ITEM_PURE_METAL_ORE), held(ITEM_GLASS_SHARDS), held(ITEM_SILVERWATER), 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:GetSequence()];
 end

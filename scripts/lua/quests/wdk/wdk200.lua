@@ -286,6 +286,23 @@ function onPush(player, quest, npc, eventName)
 	player:EndEvent();
 end
 
+-- The journal's Quest Items (#995): slots 1-3 the sturdy, supple and blooming
+-- branches while in the bag; slot 4 the bow made from one (1 sturdy,
+-- 2 supple, 3 blooming, 0 none).
+function getJournalInformation(player, quest)
+	local bag = player:GetItemPackage(INVENTORY_NORMAL);
+	local function held(item) return bag:HasItem(item, 1) and 1 or 0; end
+	local bow = 0;
+	if (held(ITEM_STURDY_BOW) == 1) then
+		bow = 1;
+	elseif (held(ITEM_SUPPLE_BOW) == 1) then
+		bow = 2;
+	elseif (held(ITEM_BLOOMING_BOW) == 1) then
+		bow = 3;
+	end
+	return held(ITEM_STURDY_BRANCH), held(ITEM_SUPPLE_BRANCH), held(ITEM_BLOOMING_BRANCH), bow, 0;
+end
+
 function getJournalMapMarkerList(player, quest)
 	return MARKERS[quest:GetSequence()];
 end
