@@ -886,6 +886,43 @@ impl Walkthrough {
         }
     }
 
+    /// The quest's Quest Items values at the tracked state (#995): what its
+    /// `getJournalInformation` returns, as numbers.
+    pub(crate) fn journal_info(&self) -> Result<Vec<i64>, String> {
+        let params = self
+            .engine
+            .call_quest_getter(
+                &self.script_path,
+                "getJournalInformation",
+                self.snapshot(),
+                self.handle(),
+            )
+            .map_err(|e| format!("getJournalInformation errored: {e}"))?;
+        params
+            .iter()
+            .map(|p| match p {
+                LuaParam::Int32(i) => Ok(i64::from(*i)),
+                LuaParam::UInt32(u) => Ok(i64::from(*u)),
+                other => Err(format!(
+                    "getJournalInformation returned {other:?} at sequence {}: numbers only",
+                    self.sequence
+                )),
+            })
+            .collect()
+    }
+
+    fn expect_journal_info(&self, expected: &[i64]) -> Result<(), String> {
+        let got = self.journal_info()?;
+        if got == expected {
+            Ok(())
+        } else {
+            Err(format!(
+                "expected Quest Items values {expected:?} at sequence {}, got {got:?}",
+                self.sequence
+            ))
+        }
+    }
+
     /// The normal bag as slots: filler first, then one stack per tracked item.
     fn bag_slots(&self) -> Vec<map_server::lua::userdata::SlotItem> {
         let filler = (0..self.filler_slots).map(|_| (FILLER_ITEM, 1));
@@ -1373,6 +1410,16 @@ impl UserData for Walkthrough {
             |_, (this, expected): (AnyUserData, mlua::Variadic<i64>)| {
                 this.borrow::<Walkthrough>()?
                     .expect_markers(&expected)
+                    .map_err(lua_err)?;
+                Ok(this)
+            },
+        );
+        // The five Quest Items values getJournalInformation sends (#995).
+        methods.add_function(
+            "expectJournalInfo",
+            |_, (this, expected): (AnyUserData, mlua::Variadic<i64>)| {
+                this.borrow::<Walkthrough>()?
+                    .expect_journal_info(&expected)
                     .map_err(lua_err)?;
                 Ok(this)
             },

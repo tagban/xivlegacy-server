@@ -286,8 +286,10 @@ function abandonGc701Content(player, quest)
 		player.positionX, player.positionY, player.positionZ, player.rotation);
 end
 
+-- Quest Items (#995): slot 1 is the War Merit earned in the duty, shown
+-- as the company's merit item while it is above 0.
 function getJournalInformation(player, quest)
-	return 0, 0, 0, 0, 0;
+	return quest:GetData():GetCounter(CNTR_MERIT), 0, 0, 0, 0;
 end
 
 -- The journal's step (#995), the same in all three companies: 0 the

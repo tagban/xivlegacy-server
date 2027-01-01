@@ -31,3 +31,15 @@ for _, n in ipairs(NATIONS) do
         end)
     end)
 end
+
+-- Quest Items (#995): the War Merit counter in slot 1, in every company.
+for _, n in ipairs(NATIONS) do
+    describe(n.code .. " Quest Items", function()
+        it("slot 1 is the War Merit earned", function()
+            local w = walkthrough.start(n.code, 0)
+            w:expectJournalInfo(0, 0, 0, 0, 0)
+            w:setCounter(0, 350)
+            w:expectJournalInfo(350, 0, 0, 0, 0)
+        end)
+    end)
+end
