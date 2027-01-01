@@ -10777,6 +10777,9 @@ impl PacketProcessor {
             let c = handle.character.read().await;
             build_player_snapshot_from_character(&c)
         };
+        // The bag, as quest hooks see it: a getter may read what the player
+        // carries (`getJournalStep` in Bsm200/Fsh200, #995).
+        let snapshot = self.with_item_totals(snapshot).await;
         let engine_clone = engine.clone();
         let result = tokio::task::spawn_blocking(move || {
             engine_clone.call_quest_getter(&script_path, getter_name, snapshot, quest_handle)
