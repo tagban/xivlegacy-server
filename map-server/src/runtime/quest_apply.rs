@@ -7664,10 +7664,8 @@ pub(crate) async fn broadcast_quest_enpc_update(
     enpc: QuestEnpc,
     registry: &ActorRegistry,
     world: &WorldManager,
-) {
-    let Some(player_handle) = registry.get(player_id).await else {
-        return;
-    };
+) -> Option<u32> {
+    let player_handle = registry.get(player_id).await?;
     // Several quests can set one NPC: the client gets them merged (#716),
     // or the story offer that goes ahead of them (#725).
     let enpc = player_handle
@@ -7678,7 +7676,7 @@ pub(crate) async fn broadcast_quest_enpc_update(
         .unwrap_or(enpc);
     let session_id = player_handle.session_id;
     if session_id == 0 {
-        return;
+        return None;
     }
     // Between a deferred zone change and its zone-in bundle the client
     // has none of the destination's actors; the bundle sends this state
@@ -7689,11 +7687,9 @@ pub(crate) async fn broadcast_quest_enpc_update(
             class_id = enpc.actor_class_id,
             "quest ENPC broadcast held — zone-in bundle pending",
         );
-        return;
+        return None;
     }
-    let Some(client) = world.client(session_id).await else {
-        return;
-    };
+    let client = world.client(session_id).await?;
     // Resolve the player's CURRENT zone + private-area routing from the
     // session — the ActorHandle's zone_id is frozen at registration
     // (`reassign_zone` has no production callers), so after the man0g0
@@ -7725,7 +7721,7 @@ pub(crate) async fn broadcast_quest_enpc_update(
             class_id = enpc.actor_class_id,
             "quest ENPC broadcast skipped — no live NPC",
         );
-        return;
+        return None;
     };
     let (npc_actor_id, conditions, npc_xz) = {
         let c = npc_handle.character.read().await;
@@ -7750,9 +7746,19 @@ pub(crate) async fn broadcast_quest_enpc_update(
             npc_actor = format!("0x{:08X}", npc_actor_id),
             "quest ENPC broadcast held — actor not spawned on the client",
         );
-        return;
+        return None;
     }
 
+    tracing::info!(
+        player = player_id,
+        npc_class = enpc.actor_class_id,
+        npc_actor = format!("0x{:08X}", npc_actor_id),
+        quest_flag = enpc.quest_flag_type,
+        talk = enpc.is_talk_enabled,
+        push = enpc.is_push_enabled,
+        emote = enpc.is_emote_enabled,
+        "broadcast_quest_enpc_update",
+    );
     let subpackets = crate::packets::send::build_actor_event_status_packets(
         npc_actor_id,
         &conditions,
@@ -7776,6 +7782,7 @@ pub(crate) async fn broadcast_quest_enpc_update(
         crate::packets::send::build_set_actor_quest_graphic(npc_actor_id, enpc.quest_flag_type);
     graphic.set_target_id(player_id);
     client.send_bytes(graphic.to_bytes()).await;
+    Some(npc_actor_id)
 }
 
 /// Same-zone teleport for the quest-drain pipeline. Mirrors
@@ -8583,7 +8590,7 @@ async fn broadcast_quest_enpc_graphic(
     client.send_bytes(graphic.to_bytes()).await;
 }
 
-async fn broadcast_quest_enpc_clear(
+pub(crate) async fn broadcast_quest_enpc_clear(
     player_id: u32,
     enpc: QuestEnpc,
     registry: &ActorRegistry,
@@ -8593,16 +8600,17 @@ async fn broadcast_quest_enpc_clear(
         return;
     };
     // Another active quest still sets this NPC: show its state, not a
-    // blank one (#716).
+    // blank one (#716). The merged state goes to the copy the player is
+    // sent; any other copy on the client that is now hidden is cleared.
     let still_set = player_handle
         .character
         .read()
         .await
         .npc_marker(enpc.actor_class_id);
-    if let Some(merged) = still_set {
-        broadcast_quest_enpc_update(player_id, merged, registry, world).await;
-        return;
-    }
+    let shown = match still_set {
+        Some(merged) => broadcast_quest_enpc_update(player_id, merged, registry, world).await,
+        None => None,
+    };
     let session_id = player_handle.session_id;
     if session_id == 0 {
         return;
@@ -8613,68 +8621,112 @@ async fn broadcast_quest_enpc_clear(
     let Some(client) = world.client(session_id).await else {
         return;
     };
-    // Session-resolved zone + area (see broadcast_quest_enpc_update).
-    let (zone_id, requester_area) = match world.session(session_id).await {
-        Some(s) if s.current_zone_id != 0 => (
-            s.current_zone_id,
-            s.current_private_area_name
-                .clone()
-                .map(|n| (n, s.current_private_area_level)),
-        ),
-        _ => (player_handle.zone_id, None),
+    // Session-resolved zone + area (see broadcast_quest_enpc_update), and
+    // the actors this client has.
+    let Some(session) = world.session(session_id).await else {
+        return;
     };
-    let Some(npc_handle) = find_npc_by_class_id(
+    let zone_id = match session.current_zone_id {
+        0 => player_handle.zone_id,
+        z => z,
+    };
+    let requester_area = session
+        .current_private_area_name
+        .clone()
+        .filter(|_| session.current_zone_id != 0)
+        .map(|n| (n, session.current_private_area_level));
+    // The clear goes by what the client has, not by the quest view: the
+    // step or quest that named this NPC is already gone from the journal,
+    // so its quest cast counts as hidden, yet the actor stays on the
+    // client until the player walks off (#1042). A copy the client
+    // doesn't have needs nothing: it streams in at its class defaults,
+    // which is what this clear sets (#768, launcher #71).
+    let view = match still_set {
+        Some(_) => quest_view(&player_handle).await,
+        None => None,
+    };
+    for npc_handle in class_copies(
         registry,
         world,
         zone_id,
         enpc.actor_class_id,
         requester_area.as_ref(),
-        Some(player_xz(&player_handle).await),
-        quest_view(&player_handle).await.as_ref(),
     )
     .await
-    else {
-        return;
-    };
-    let (npc_actor_id, conditions, npc_xz) = {
-        let c = npc_handle.character.read().await;
-        (
-            c.base.actor_id,
-            c.base.event_conditions.clone(),
-            (c.base.position_x, c.base.position_z),
-        )
-    };
-    // Not on the client yet: it streams in at its class defaults, which is
-    // what this clear sets (#768, launcher #71).
-    if world
-        .enpc_update_must_wait(
-            session_id,
-            npc_actor_id,
-            player_xz(&player_handle).await,
-            npc_xz,
-        )
-        .await
     {
-        return;
+        let npc_actor_id = npc_handle.actor_id;
+        if !session.actor_instance_list.contains(&npc_actor_id) || shown == Some(npc_actor_id) {
+            continue;
+        }
+        // Still set by another quest: only hidden copies are cleared; a
+        // copy the player is sent keeps what it shows.
+        if still_set.is_some()
+            && !view
+                .as_ref()
+                .is_some_and(|v| crate::quest_cast::hidden(npc_actor_id, v))
+        {
+            continue;
+        }
+        let conditions = npc_handle
+            .character
+            .read()
+            .await
+            .base
+            .event_conditions
+            .clone();
+        // Back to exactly what a fresh spawn gives the NPC: talk, emote and
+        // notice on, each push circle at its class default. A forced-off
+        // talk silenced the NPC's own line, shop or guild menu until a zone
+        // change (#1027); a forced-off push shut the player in the Waking
+        // Sands (#781). Quest-only triggers default to off, so they still
+        // switch off.
+        let subpackets = crate::packets::send::actor::build_actor_default_event_status_packets(
+            npc_actor_id,
+            &conditions,
+        );
+        for mut sub in subpackets {
+            // Same target_id requirement as `broadcast_quest_enpc_update`.
+            sub.set_target_id(player_id);
+            client.send_bytes(sub.to_bytes()).await;
+        }
+        let mut graphic = crate::packets::send::build_set_actor_quest_graphic(npc_actor_id, 0);
+        graphic.set_target_id(player_id);
+        client.send_bytes(graphic.to_bytes()).await;
     }
+}
 
-    // Back to exactly what a fresh spawn gives the NPC: talk, emote and
-    // notice on, each push circle at its class default. A forced-off talk
-    // silenced the NPC's own line, shop or guild menu until a zone change
-    // (#1027); a forced-off push shut the player in the Waking Sands (#781).
-    // Quest-only triggers default to off, so they still switch off.
-    let subpackets = crate::packets::send::actor::build_actor_default_event_status_packets(
-        npc_actor_id,
-        &conditions,
-    );
-    for mut sub in subpackets {
-        // Same target_id requirement as `broadcast_quest_enpc_update`.
-        sub.set_target_id(player_id);
-        client.send_bytes(sub.to_bytes()).await;
+/// Every live NPC of `class_id` in the zone and its seamless partners that
+/// a player in `requester_area` (or the zone root) could have: the root
+/// copies and those in the same private area.
+async fn class_copies(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    zone_id: u32,
+    class_id: u32,
+    requester_area: Option<&(String, u32)>,
+) -> Vec<ActorHandle> {
+    let mut zones = vec![zone_id];
+    if let Some(z) = world.zone(zone_id).await {
+        let region_id = z.read().await.core.region_id as u32;
+        zones.extend(world.seamless_partner_zones(region_id, zone_id).await);
     }
-    let mut graphic = crate::packets::send::build_set_actor_quest_graphic(npc_actor_id, 0);
-    graphic.set_target_id(player_id);
-    client.send_bytes(graphic.to_bytes()).await;
+    let mut out = Vec::new();
+    for zid in zones {
+        for h in registry.actors_in_zone(zid).await {
+            if h.character.read().await.chara.actor_class_id != class_id {
+                continue;
+            }
+            let same_place = match (&h.private_area, requester_area) {
+                (None, _) => true,
+                (Some(npc_area), Some(req)) => npc_area.as_ref() == req,
+                (Some(_), None) => false,
+            };
+            if same_place {
+                out.push(h);
+            }
+        }
+    }
+    out
 }
 
 /// Resolve a quest ENPC by actor class id within a zone, preferring the
@@ -11443,6 +11495,11 @@ mod complete_quest_turn_in_tests {
         world
             .register_client(SESSION_ID, ClientHandle::new(SESSION_ID, tx))
             .await;
+        // The client has the NPC (the clear goes only to actors it has).
+        let mut session = crate::data::Session::new(SESSION_ID);
+        session.current_zone_id = 100;
+        session.actor_instance_list.insert(NPC_ACTOR_ID);
+        world.upsert_session(session).await;
 
         apply_complete_quest(PLAYER_ID, QUEST_ID, &registry, &db, &world, None).await;
 
@@ -12095,6 +12152,11 @@ mod enpc_clear_talk_tests {
         world
             .register_client(SESSION_ID, ClientHandle::new(SESSION_ID, tx))
             .await;
+        // The client has the NPC (zone-in bundle or stream).
+        let mut session = crate::data::Session::new(SESSION_ID);
+        session.current_zone_id = 100;
+        session.actor_instance_list.insert(NPC_ACTOR_ID);
+        world.upsert_session(session).await;
         Rig {
             registry,
             world,
@@ -12173,6 +12235,157 @@ mod enpc_clear_talk_tests {
         apply_quest_update_enpcs(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
         assert!(r.handle.character.read().await.quest_journal.has(QUEST_ID));
         assert_spawn_state(statuses(&drain(&mut r.rx)), OFFICER);
+    }
+
+    /// `(actor, icon)` of every 0x00E3 quest graphic sent.
+    fn graphics(packets: &[Vec<u8>]) -> Vec<(u32, i32)> {
+        packets
+            .iter()
+            .filter(|p| {
+                p.len() >= 0x24
+                    && u16::from_le_bytes([p[0x12], p[0x13]])
+                        == crate::packets::opcodes::OP_ACTOR_SPECIAL_GRAPHIC
+            })
+            .map(|p| {
+                (
+                    u32::from_le_bytes([p[4], p[5], p[6], p[7]]),
+                    i32::from_le_bytes([p[0x20], p[0x21], p[0x22], p[0x23]]),
+                )
+            })
+            .collect()
+    }
+
+    /// Make the rig's NPC quest cast that only this quest's step opens
+    /// (`server_spawn_location_quests` gate 'step'). `tag` keeps the tag
+    /// alive for the test and forgets it after.
+    struct Tag(Vec<u32>);
+    impl Drop for Tag {
+        fn drop(&mut self) {
+            for id in &self.0 {
+                crate::quest_cast::tag_actor(*id, 1_001_421, &[]);
+            }
+        }
+    }
+    fn tag(ids: &[u32]) -> Tag {
+        for id in ids {
+            crate::quest_cast::tag_actor(
+                *id,
+                1_001_421,
+                &crate::quest_cast::parse_gates(&format!("{QUEST_ID}:step")),
+            );
+        }
+        Tag(ids.to_vec())
+    }
+
+    async fn drop_from_step(r: &Rig) {
+        let mut c = r.handle.character.write().await;
+        c.quest_journal
+            .get_mut(QUEST_ID)
+            .unwrap()
+            .state
+            .begin_sequence_swap();
+    }
+
+    /// #1042: the step that named a quest-only NPC is over, so the quest
+    /// view no longer opens him, but he is still on the client beside the
+    /// player. He gets the clear: no marker, spawn event status.
+    #[tokio::test]
+    async fn a_step_that_drops_quest_cast_clears_it_on_the_client() {
+        let mut r = rig(OFFICER).await;
+        let _t = tag(&[NPC_ACTOR_ID]);
+        drop_from_step(&r).await;
+        apply_quest_update_enpcs(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
+        let got = drain(&mut r.rx);
+        assert_eq!(graphics(&got), vec![(NPC_ACTOR_ID, 0)]);
+        assert_spawn_state(statuses(&got), OFFICER);
+    }
+
+    /// #1042: the same when the quest is completed (the journal slot is
+    /// emptied before the clear).
+    #[tokio::test]
+    async fn completing_the_quest_clears_its_quest_cast_on_the_client() {
+        let mut r = rig(DEFAULT_LINE).await;
+        let _t = tag(&[NPC_ACTOR_ID]);
+        apply_complete_quest(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
+        let got = drain(&mut r.rx);
+        assert_eq!(graphics(&got), vec![(NPC_ACTOR_ID, 0)]);
+        assert_spawn_state(statuses(&got), DEFAULT_LINE);
+    }
+
+    /// #1042: the clear goes by what the client has. A nearer hidden copy
+    /// the client was never sent gets nothing (launcher #71); the copy it
+    /// has is cleared.
+    #[tokio::test]
+    async fn a_hidden_copy_the_client_never_had_gets_no_clear() {
+        const NEVER_SENT: u32 = 0x4688_004C;
+        let mut r = rig(DEFAULT_LINE).await;
+        let mut far = npc(DEFAULT_LINE);
+        far.base.actor_id = NEVER_SENT;
+        // the listed copy stands 5 away, this one on top of the player
+        r.registry
+            .get(NPC_ACTOR_ID)
+            .await
+            .unwrap()
+            .character
+            .write()
+            .await
+            .base
+            .position_x = 5.0;
+        r.registry
+            .insert(ActorHandle::new(NEVER_SENT, ActorKindTag::Npc, 100, 0, far))
+            .await;
+        let _t = tag(&[NPC_ACTOR_ID, NEVER_SENT]);
+        drop_from_step(&r).await;
+        apply_quest_update_enpcs(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
+        let got = drain(&mut r.rx);
+        assert_eq!(graphics(&got), vec![(NPC_ACTOR_ID, 0)]);
+        assert!(
+            !got.iter()
+                .any(|p| p.len() >= 8 && p[4..8] == NEVER_SENT.to_le_bytes()),
+            "nothing for an actor the client doesn't have"
+        );
+    }
+
+    /// #1042: another quest still sets the class. Its state goes to the
+    /// copy that quest opens, and a copy on the client that is now hidden
+    /// is cleared.
+    #[tokio::test]
+    async fn a_still_set_class_clears_the_hidden_copy_on_the_client() {
+        const OTHER_QUEST: u32 = 110_727;
+        const OTHERS_COPY: u32 = 0x4688_004D;
+        let mut r = rig(DEFAULT_LINE).await;
+        r.registry
+            .insert(ActorHandle::new(OTHERS_COPY, ActorKindTag::Npc, 100, 0, {
+                let mut n = npc(DEFAULT_LINE);
+                n.base.actor_id = OTHERS_COPY;
+                n.base.position_x = 8.0;
+                n
+            }))
+            .await;
+        {
+            let mut c = r.handle.character.write().await;
+            let mut q = Quest::new(quest_actor_id(OTHER_QUEST), "Etc3u2".to_string());
+            let _ = q
+                .state
+                .add_enpc(QuestEnpc::new(1_001_421, 2, true, false, false, false));
+            q.clear_dirty();
+            c.quest_journal.add(q);
+        }
+        let mut s = r.world.session(SESSION_ID).await.unwrap();
+        s.actor_instance_list.insert(OTHERS_COPY);
+        r.world.upsert_session(s).await;
+        let _t = tag(&[NPC_ACTOR_ID]);
+        crate::quest_cast::tag_actor(
+            OTHERS_COPY,
+            1_001_421,
+            &crate::quest_cast::parse_gates(&format!("{OTHER_QUEST}:step")),
+        );
+        let _t2 = Tag(vec![OTHERS_COPY]);
+        drop_from_step(&r).await;
+        apply_quest_update_enpcs(PLAYER_ID, QUEST_ID, &r.registry, &r.db, &r.world, None).await;
+        let got = graphics(&drain(&mut r.rx));
+        assert!(got.contains(&(OTHERS_COPY, 2)), "{got:?}");
+        assert!(got.contains(&(NPC_ACTOR_ID, 0)), "{got:?}");
     }
 
     /// One NPC of each kind: a default line, a shop (same conditions as

@@ -7343,222 +7343,31 @@ impl PacketProcessor {
         player_id: u32,
         enpc: crate::actor::quest::QuestEnpc,
     ) {
-        let Some(player_handle) = self.registry.get(player_id).await else {
-            return;
-        };
-        // Several quests can set one NPC: the client gets them merged (#716),
-        // or the story offer that goes ahead of them (#725).
-        let enpc = player_handle
-            .character
-            .read()
-            .await
-            .npc_marker(enpc.actor_class_id)
-            .unwrap_or(enpc);
-        let session_id = player_handle.session_id;
-        if session_id == 0 {
-            return;
-        }
-        // Held while a deferred zone-in bundle is parked; the bundle
-        // carries the quest NPC state (#348).
-        if self.world.zone_in_deferred(session_id).await {
-            return;
-        }
-        let Some(client) = self.world.client(session_id).await else {
-            return;
-        };
-
-        // Session-resolved zone — the ActorHandle's zone_id is frozen at
-        // registration (`reassign_zone` has no production callers), so a
-        // post-warp UpdateENPCs (the SEQ_010 Tkebbe talk flow in zone
-        // 155) would otherwise search the login zone and skip every
-        // broadcast. (Garlemald-Server #28, req 4.)
-        let (zone_id, requester_area) = match self.world.session(session_id).await {
-            Some(s) if s.current_zone_id != 0 => (
-                s.current_zone_id,
-                s.current_private_area_name
-                    .clone()
-                    .map(|n| (n, s.current_private_area_level)),
-            ),
-            _ => (player_handle.zone_id, None),
-        };
-        let Some(npc_handle) = self
-            .find_npc_by_class_id(
-                zone_id,
-                enpc.actor_class_id,
-                requester_area.as_ref(),
-                Some(crate::runtime::quest_apply::player_xz(&player_handle).await),
-                crate::runtime::quest_apply::quest_view(&player_handle)
-                    .await
-                    .as_ref(),
-            )
-            .await
-        else {
-            tracing::debug!(
-                player = player_id,
-                class_id = enpc.actor_class_id,
-                "quest ENPC broadcast skipped — no live NPC with that class id in zone",
-            );
-            return;
-        };
-
-        let (npc_actor_id, conditions, npc_xz) = {
-            let c = npc_handle.character.read().await;
-            (
-                c.base.actor_id,
-                c.base.event_conditions.clone(),
-                (c.base.position_x, c.base.position_z),
-            )
-        };
-        // Not on the client yet: the stream sends it with this state. The
-        // 1.23b client crashes on 0x0136/0x00E3 for an actor it doesn't
-        // have (launcher #71).
-        if self
-            .world
-            .enpc_update_must_wait(
-                session_id,
-                npc_actor_id,
-                crate::runtime::quest_apply::player_xz(&player_handle).await,
-                npc_xz,
-            )
-            .await
-        {
-            tracing::debug!(
-                player = player_id,
-                npc_actor = format!("0x{:08X}", npc_actor_id),
-                "quest ENPC broadcast held — actor not spawned on the client",
-            );
-            return;
-        }
-
-        tracing::info!(
-            player = player_id,
-            npc_class = enpc.actor_class_id,
-            npc_actor = format!("0x{:08X}", npc_actor_id),
-            quest_flag = enpc.quest_flag_type,
-            talk = enpc.is_talk_enabled,
-            push = enpc.is_push_enabled,
-            emote = enpc.is_emote_enabled,
-            "broadcast_quest_enpc_update",
-        );
-
-        let subpackets = crate::packets::send::build_actor_event_status_packets(
-            npc_actor_id,
-            &conditions,
-            enpc.is_talk_enabled,
-            enpc.is_emote_enabled,
-            Some(enpc.is_push_enabled),
-            /* notice_enabled */ true,
-        );
-        for mut sub in subpackets {
-            // 1.x client silently drops event-related subpackets whose
-            // SubPacketHeader.target_id != receiving actor's session id
-            // (same gotcha that `dispatch_event_event` for RunEventFunction
-            // documents). Without setting it the SetEventStatus + quest-
-            // graphic broadcasts evaporate on the wire — visible symptom:
-            // after `man0g0::seq000_onTalk` swaps Yda → off / Papalymo → on,
-            // Papalymo's talk-arrow icon never appears and the player gets
-            // stuck with no clickable next NPC.
-            sub.set_target_id(player_id);
-            client.send_bytes(sub.to_bytes()).await;
-        }
-        let mut graphic =
-            crate::packets::send::build_set_actor_quest_graphic(npc_actor_id, enpc.quest_flag_type);
-        graphic.set_target_id(player_id);
-        client.send_bytes(graphic.to_bytes()).await;
+        crate::runtime::quest_apply::broadcast_quest_enpc_update(
+            player_id,
+            enpc,
+            &self.registry,
+            &self.world,
+        )
+        .await;
     }
 
-    /// Clear-broadcast counterpart of [`broadcast_quest_enpc_update`].
-    /// Emits every event-condition with `enabled=false` and the
-    /// quest-graphic icon set to 0 so the client drops the marker.
+    /// Clear-broadcast counterpart of [`broadcast_quest_enpc_update`]:
+    /// every copy of the class on the player's client goes back to its
+    /// class defaults with no quest marker (see
+    /// `quest_apply::broadcast_quest_enpc_clear`).
     async fn broadcast_quest_enpc_clear(
         &self,
         player_id: u32,
         enpc: crate::actor::quest::QuestEnpc,
     ) {
-        let Some(player_handle) = self.registry.get(player_id).await else {
-            return;
-        };
-        // Another active quest still sets this NPC: show its state, not a
-        // blank one (#716).
-        let still_set = player_handle
-            .character
-            .read()
-            .await
-            .npc_marker(enpc.actor_class_id);
-        if let Some(merged) = still_set {
-            self.broadcast_quest_enpc_update(player_id, merged).await;
-            return;
-        }
-        let session_id = player_handle.session_id;
-        if session_id == 0 {
-            return;
-        }
-        if self.world.zone_in_deferred(session_id).await {
-            return; // the pending zone-in bundle carries it (#348)
-        }
-        let Some(client) = self.world.client(session_id).await else {
-            return;
-        };
-        // Session-resolved zone + area (see broadcast_quest_enpc_update).
-        let (zone_id, requester_area) = match self.world.session(session_id).await {
-            Some(s) if s.current_zone_id != 0 => (
-                s.current_zone_id,
-                s.current_private_area_name
-                    .clone()
-                    .map(|n| (n, s.current_private_area_level)),
-            ),
-            _ => (player_handle.zone_id, None),
-        };
-        let Some(npc_handle) = self
-            .find_npc_by_class_id(
-                zone_id,
-                enpc.actor_class_id,
-                requester_area.as_ref(),
-                Some(crate::runtime::quest_apply::player_xz(&player_handle).await),
-                crate::runtime::quest_apply::quest_view(&player_handle)
-                    .await
-                    .as_ref(),
-            )
-            .await
-        else {
-            return;
-        };
-        let (npc_actor_id, conditions, npc_xz) = {
-            let c = npc_handle.character.read().await;
-            (
-                c.base.actor_id,
-                c.base.event_conditions.clone(),
-                (c.base.position_x, c.base.position_z),
-            )
-        };
-        // Not on the client yet: it streams in at its class defaults,
-        // which is what this clear sets (#768, launcher #71).
-        if self
-            .world
-            .enpc_update_must_wait(
-                session_id,
-                npc_actor_id,
-                crate::runtime::quest_apply::player_xz(&player_handle).await,
-                npc_xz,
-            )
-            .await
-        {
-            return;
-        }
-
-        // Back to exactly what a fresh spawn gives the NPC (#781, #1027).
-        let subpackets = crate::packets::send::actor::build_actor_default_event_status_packets(
-            npc_actor_id,
-            &conditions,
-        );
-        for mut sub in subpackets {
-            // Same target_id requirement as `broadcast_quest_enpc_update`.
-            sub.set_target_id(player_id);
-            client.send_bytes(sub.to_bytes()).await;
-        }
-        let mut graphic = crate::packets::send::build_set_actor_quest_graphic(npc_actor_id, 0);
-        graphic.set_target_id(player_id);
-        client.send_bytes(graphic.to_bytes()).await;
+        crate::runtime::quest_apply::broadcast_quest_enpc_clear(
+            player_id,
+            enpc,
+            &self.registry,
+            &self.world,
+        )
+        .await;
     }
 
     /// Linear scan of the zone's actor roster for an NPC whose
