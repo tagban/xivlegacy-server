@@ -8571,6 +8571,8 @@ impl PacketProcessor {
             return Ok(());
         };
         let actor_id = handle.actor_id;
+        // The client opened this event: one EndEvent ends it (#1029).
+        crate::event::dispatcher::note_event_open(actor_id, pkt.owner_actor_id, &pkt.event_name);
 
         // Inside an instance entered in place (spawnType 0x16) the player
         // still stands among the open world's push triggers, the one that

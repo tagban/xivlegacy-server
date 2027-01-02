@@ -41,6 +41,65 @@ use crate::world_manager::WorldManager;
 
 use super::outbox::EventEvent;
 
+/// #1029: per player, the event the client opened last and whether the
+/// server has ended it. One talk to a plain townsperson sent four 0x0131
+/// EndEvents: the inert release, then each active quest's generic
+/// `player:EndEvent()` tail from the onTalk fan-out. The client has one
+/// event at a time; an EndEvent for an event that is already ended is
+/// dropped here. An event function run on it again (a quest's line after
+/// the release) re-arms it, so that scene's own EndEvent still goes out.
+struct OpenEvent {
+    owner: u32,
+    name: String,
+    ended: bool,
+}
+
+static OPEN_EVENT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<u32, OpenEvent>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The client opened (or the server kicked, or ran a function on) `name`
+/// owned by `owner` for `player`: it is open until one EndEvent ends it.
+pub(crate) fn note_event_open(player: u32, owner: u32, name: &str) {
+    if let Ok(mut m) = OPEN_EVENT.lock() {
+        m.insert(
+            player,
+            OpenEvent {
+                owner,
+                name: name.to_string(),
+                ended: false,
+            },
+        );
+    }
+}
+
+/// May an EndEvent for `owner`/`name` go to `player`? False only when that
+/// same event was already ended since it was opened; true otherwise (and it
+/// counts as the end). An EndEvent for another event than the open one is
+/// let through as before.
+pub(crate) fn claim_end_event(player: u32, owner: u32, name: &str) -> bool {
+    let Ok(mut m) = OPEN_EVENT.lock() else {
+        return true;
+    };
+    match m.get_mut(&player) {
+        Some(e) if e.owner == owner && e.name == name => {
+            if e.ended {
+                tracing::debug!(
+                    player,
+                    owner,
+                    event = name,
+                    "EndEvent dropped: this event was already ended (#1029)",
+                );
+                false
+            } else {
+                e.ended = true;
+                true
+            }
+        }
+        _ => true,
+    }
+}
+
 /// Per player: the owner whose `RunEventFunction` the client is still
 /// playing (set on TX RunEventFunction, cleared on TX EndEvent). The
 /// player's `EventSession` can't answer this: Lua's `player:EndEvent()`
@@ -172,6 +231,7 @@ pub async fn dispatch_event_event(
             if let Ok(mut m) = AWAITING_CLIENT.lock() {
                 m.insert(*player_actor_id, *owner_actor_id);
             }
+            note_event_open(*player_actor_id, *owner_actor_id, event_name);
             let mut sub = tx::build_run_event_function(
                 *trigger_actor_id,
                 *owner_actor_id,
@@ -202,6 +262,9 @@ pub async fn dispatch_event_event(
             // The client has one event at a time; EndEvent closes it.
             if let Ok(mut m) = AWAITING_CLIENT.lock() {
                 m.remove(player_actor_id);
+            }
+            if !claim_end_event(*player_actor_id, *owner_actor_id, event_name) {
+                return;
             }
             let mut sub =
                 tx::build_end_event(*player_actor_id, *owner_actor_id, event_name, *event_type);
@@ -429,6 +492,7 @@ async fn dispatch_npc_event_started(
         );
         if let Some(player_handle) = registry.get(player_actor_id).await
             && player_handle.session_id != 0
+            && claim_end_event(player_actor_id, owner_actor_id, event_name)
             && let Some(client) = world.client(player_handle.session_id).await
         {
             let mut sub = crate::packets::send::events::build_end_event(
@@ -991,6 +1055,7 @@ async fn release_unclaimed_owner_with_end_event(
         return;
     }
     if player_handle.session_id != 0
+        && claim_end_event(player_actor_id, owner_actor_id, event_name)
         && let Some(client) = world.client(player_handle.session_id).await
     {
         tracing::debug!(
