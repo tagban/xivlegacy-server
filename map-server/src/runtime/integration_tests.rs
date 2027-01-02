@@ -23776,3 +23776,418 @@ async fn journal_request_sends_one_qtdata_with_the_client_step() {
     );
     assert_eq!(count_end_events(&subs), 1, "one EndEvent");
 }
+
+/// #1029: one event start gets exactly one 0x0131 EndEvent back, whichever
+/// way the event ends. Drives `handle_event_start` as the client would, with
+/// `script_root` as the scripts and the NPC at `class_path`.
+async fn end_events_for_one_start(
+    script_root: &std::path::Path,
+    class_path: &str,
+    actor_class_id: u32,
+    event_name: &str,
+    event_type: u8,
+    npc_present: bool,
+) -> usize {
+    // Each run its own player: the open-event guard is per player and the
+    // tests run side by side.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x0310_0000);
+    let pid = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let lua = Arc::new(crate::lua::LuaEngine::new(script_root));
+    {
+        let mut quests = std::collections::HashMap::new();
+        for (id, name) in [
+            (110_012u32, "Man2u0"),
+            (110_380, "Tan200"),
+            (110_442, "Cul306"),
+        ] {
+            quests.insert(
+                id,
+                crate::gamedata::QuestMeta {
+                    id,
+                    quest_name: name.to_string(),
+                    class_name: name.to_string(),
+                    prerequisite: 0,
+                    min_level: 1,
+                },
+            );
+        }
+        lua.catalogs().install_quests(quests);
+    }
+    let mut zone = Zone::new(
+        100,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    for (id, kind, x) in [
+        (pid, ActorKind::Player, 0.0f32),
+        (0x4688_00B8, ActorKind::Npc, 1.0),
+    ] {
+        zone.core.add_actor(
+            StoredActor {
+                actor_id: id,
+                kind,
+                position: Vector3::new(x, 0.0, 0.0),
+                grid: (0, 0),
+                is_alive: true,
+            },
+            &mut ob,
+        );
+    }
+    world.register_zone(zone).await;
+    // The three quests char 1 had open when #1029 was seen; none of them
+    // registers the NPC, so each one's onTalk runs for the talk.
+    let mut player = Character::new(pid);
+    for (id, name, seq) in [
+        (110_012, "Man2u0", 15),
+        (110_380, "Tan200", 20),
+        (110_442, "Cul306", 50),
+    ] {
+        let mut quest = crate::actor::quest::Quest::new(
+            crate::actor::quest::quest_actor_id(id),
+            name.to_string(),
+        );
+        quest.start_sequence(seq);
+        quest.clear_dirty();
+        player.quest_journal.add(quest);
+    }
+    registry
+        .insert(ActorHandle::new(pid, ActorKindTag::Player, 100, 42, player))
+        .await;
+    let mut npc = Character::new(0x4688_00B8);
+    let class_name = class_path
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    npc.base.class_path = class_path.into();
+    npc.base.class_name = class_name;
+    npc.base.actor_name = "plain_one".into();
+    npc.base.position_x = 1.0;
+    npc.chara.actor_class_id = actor_class_id;
+    if npc_present {
+        registry
+            .insert(ActorHandle::new(
+                0x4688_00B8,
+                ActorKindTag::Npc,
+                100,
+                0,
+                npc,
+            ))
+            .await;
+    }
+    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(512);
+    world.register_client(42, ClientHandle::new(42, tx)).await;
+    world
+        .upsert_session(crate::data::Session {
+            id: 42,
+            current_zone_id: 100,
+            ..crate::data::Session::default()
+        })
+        .await;
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: Some(lua.clone()),
+        cmd: None,
+    };
+    let mut body = event_start_body(pid, 0x4688_00B8, event_name, &[]);
+    body[16] = event_type;
+    processor.handle_event_start(42, &body).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    count_end_events(&parse_all_subpackets(&mut rx))
+}
+
+fn repo_scripts() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .join("scripts/lua")
+}
+
+#[tokio::test]
+async fn talk_to_an_npc_with_no_line_sends_one_end_event() {
+    // Chuchumu (1000905): a plain townsperson with no line. The inert
+    // release and three quests' onTalk tails each ended the talk.
+    let n = end_events_for_one_start(
+        &repo_scripts(),
+        "/Chara/Npc/Populace/PopulaceStandard",
+        1_000_905,
+        "talkDefault",
+        1,
+        true,
+    )
+    .await;
+    assert_eq!(n, 1, "one talk, one EndEvent");
+}
+
+/// A script root with the NPC's base script `populace` and one open quest
+/// (Man2u0) whose onTalk ends the event whatever NPC it is.
+fn endevent_root(tag: &str, populace: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "endevent-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("base/Chara/Npc/Populace")).unwrap();
+    std::fs::create_dir_all(root.join("quests/man")).unwrap();
+    std::fs::write(
+        root.join("base/Chara/Npc/Populace/PopulaceStandard.lua"),
+        populace,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("quests/man/man2u0.lua"),
+        "function onTalk(player, quest, npc)\n    player:EndEvent();\nend\n",
+    )
+    .unwrap();
+    root
+}
+
+#[tokio::test]
+async fn an_npc_script_that_ends_its_own_talk_sends_one_end_event() {
+    let root = endevent_root(
+        "self",
+        "function onEventStarted(player, npc, eventType, eventName)\n    player:EndEvent();\nend\n",
+    );
+    let n = end_events_for_one_start(
+        &root,
+        "/Chara/Npc/Populace/PopulaceStandard",
+        1_000_905,
+        "talkDefault",
+        1,
+        true,
+    )
+    .await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(n, 1, "the script's EndEvent, not the quest's too");
+}
+
+#[tokio::test]
+async fn an_npc_script_error_sends_one_end_event() {
+    let root = endevent_root(
+        "error",
+        "function onEventStarted(player, npc, eventType, eventName)\n    local x = nil + 1\nend\n",
+    );
+    let n = end_events_for_one_start(
+        &root,
+        "/Chara/Npc/Populace/PopulaceStandard",
+        1_000_905,
+        "talkDefault",
+        1,
+        true,
+    )
+    .await;
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(n, 1, "a script error ends the talk once");
+}
+
+#[tokio::test]
+async fn a_talk_to_an_owner_that_is_not_there_sends_one_end_event() {
+    // Refused before any script runs: the owner actor isn't registered.
+    let n = end_events_for_one_start(
+        &repo_scripts(),
+        "/Chara/Npc/Populace/PopulaceStandard",
+        1_000_905,
+        "talkDefault",
+        1,
+        false,
+    )
+    .await;
+    assert_eq!(n, 1, "a refused talk is released once");
+}
+
+#[tokio::test]
+async fn a_push_or_notice_with_no_script_sends_one_end_event() {
+    let root = endevent_root("noscript", "");
+    for (name, ty) in [("pushDefault", 2u8), ("noticeEvent", 5)] {
+        let n = end_events_for_one_start(
+            &root,
+            "/Chara/Npc/Object/NoSuchObject",
+            1_090_999,
+            name,
+            ty,
+            true,
+        )
+        .await;
+        assert_eq!(n, 1, "{name}: one EndEvent");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+use crate::event::{EventEvent as GuardEvent, dispatch_event_event as guard_dispatch};
+
+/// A player in zone 100 with a client on session `session`, for the #1029
+/// guard tests that drive the dispatcher and the processor directly.
+async fn guard_rig(
+    pid: u32,
+    session: u32,
+) -> (
+    crate::processor::PacketProcessor,
+    mpsc::Receiver<Vec<u8>>,
+    Arc<ActorRegistry>,
+    Arc<WorldManager>,
+    Arc<crate::database::Database>,
+) {
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let mut zone = Zone::new(
+        100,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    zone.core.add_actor(
+        StoredActor {
+            actor_id: pid,
+            kind: ActorKind::Player,
+            position: Vector3::new(0.0, 0.0, 0.0),
+            grid: (0, 0),
+            is_alive: true,
+        },
+        &mut ob,
+    );
+    world.register_zone(zone).await;
+    registry
+        .insert(ActorHandle::new(
+            pid,
+            ActorKindTag::Player,
+            100,
+            session,
+            Character::new(pid),
+        ))
+        .await;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(512);
+    world
+        .register_client(session, ClientHandle::new(session, tx))
+        .await;
+    world
+        .upsert_session(crate::data::Session {
+            id: session,
+            current_zone_id: 100,
+            ..crate::data::Session::default()
+        })
+        .await;
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: None,
+        cmd: None,
+    };
+    (processor, rx, registry, world, db)
+}
+
+fn run_fn(pid: u32, owner: u32) -> GuardEvent {
+    GuardEvent::RunEventFunction {
+        player_actor_id: pid,
+        trigger_actor_id: pid,
+        owner_actor_id: owner,
+        event_name: "talkDefault".into(),
+        event_type: 1,
+        function_name: "delegateEvent".into(),
+        lua_params: vec![],
+    }
+}
+
+fn end_ev(pid: u32, owner: u32) -> GuardEvent {
+    GuardEvent::EndEvent {
+        player_actor_id: pid,
+        owner_actor_id: owner,
+        event_name: "talkDefault".into(),
+        event_type: 1,
+    }
+}
+
+/// #1029 safety: a scene goes out, another quest's tail EndEvent goes out
+/// while it plays, the client answers (EventUpdate) — the scene's own
+/// EndEvent must still be sent, or the client is left in the event.
+#[tokio::test]
+async fn an_end_event_after_the_client_answers_is_sent() {
+    let (pid, owner) = (0x0311_0001, 0x4688_00B9);
+    let (processor, mut rx, registry, world, db) = guard_rig(pid, 43).await;
+    for e in [run_fn(pid, owner), end_ev(pid, owner)] {
+        guard_dispatch(&e, &registry, &world, &db, None).await;
+    }
+    // The client's answer: trigger, server codes, two unknowns, event type.
+    let mut body = Vec::new();
+    for v in [pid, 0u32, 0, 0] {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    body.push(1);
+    body.push(0x0F); // end of the (empty) param list
+    processor.handle_event_update(43, &body).await.unwrap();
+    guard_dispatch(&end_ev(pid, owner), &registry, &world, &db, None).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        count_end_events(&parse_all_subpackets(&mut rx)),
+        2,
+        "the stray tail and the scene's own EndEvent"
+    );
+}
+
+/// #1029 safety: a KickEvent on an event that was ended opens it again, so
+/// the kicked event's own EndEvent goes out.
+#[tokio::test]
+async fn an_end_event_after_a_kick_is_sent() {
+    let (pid, owner) = (0x0311_0002, 0x4688_00BA);
+    let (_processor, mut rx, registry, world, db) = guard_rig(pid, 44).await;
+    let kick = GuardEvent::KickEvent {
+        player_actor_id: pid,
+        target_actor_id: pid,
+        owner_actor_id: owner,
+        event_name: "talkDefault".into(),
+        event_type: 1,
+        lua_params: vec![],
+    };
+    for e in [
+        run_fn(pid, owner),
+        end_ev(pid, owner),
+        kick,
+        end_ev(pid, owner),
+    ] {
+        guard_dispatch(&e, &registry, &world, &db, None).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        count_end_events(&parse_all_subpackets(&mut rx)),
+        2,
+        "the first end and the kicked event's end"
+    );
+}

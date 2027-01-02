@@ -8571,6 +8571,8 @@ impl PacketProcessor {
             return Ok(());
         };
         let actor_id = handle.actor_id;
+        // The client opened this event: one EndEvent ends it (#1029).
+        crate::event::dispatcher::note_event_open(actor_id, pkt.owner_actor_id, &pkt.event_name);
 
         // Inside an instance entered in place (spawnType 0x16) the player
         // still stands among the open world's push triggers, the one that
@@ -11142,7 +11144,7 @@ impl PacketProcessor {
         })
     }
 
-    async fn handle_event_update(&self, session_id: u32, data: &[u8]) -> Result<()> {
+    pub(crate) async fn handle_event_update(&self, session_id: u32, data: &[u8]) -> Result<()> {
         let pkt = match EventUpdatePacket::parse(data) {
             Ok(p) => p,
             Err(e) => {
@@ -11154,6 +11156,9 @@ impl PacketProcessor {
             return Ok(());
         };
         let actor_id = handle.actor_id;
+        // The client is still inside its event: its EndEvent must not be
+        // dropped as a repeat (#1029).
+        crate::event::dispatcher::note_event_answered(actor_id);
 
         // Resume a parked director coroutine waiting on the cinematic's
         // `_WAIT_EVENT` yield (a `callClientFunction(...)` in the director's
