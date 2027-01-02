@@ -36,6 +36,14 @@ const MSG_UNABLE: u32 = 25111;
 /// "You are unable to remove the item from your bazaar. You cannot hold
 /// any more items."
 const MSG_CANT_TAKE_DOWN: u32 = 25112;
+/// The filler of a wanted listing: their bag has no room for the reward.
+const MSG_FILL_BAG_FULL: u32 = 25108;
+/// The filler of a wanted listing: the gil reward would pass their cap.
+const MSG_FILL_GIL_CAP: u32 = 25104;
+/// The filler of a wanted listing: they already hold the Unique reward.
+const MSG_FILL_UNIQUE: u32 = 25103;
+/// A wanted listing that offers the same kind of item it seeks.
+const MSG_SAME_ITEM: u32 = 25113;
 /// Not enough gil (Meteor's BazaarTradeCommand).
 const MSG_NOT_ENOUGH_GIL: u32 = 40252;
 const LOG_SYSTEM: u8 = 0x20;
@@ -47,7 +55,6 @@ pub const NOT_YET: &str = "The bazaar isn't available yet.";
 const TAKE_DOWN_GIL_CAP: &str =
     "You can't take this listing down: its gil would put you over the gil limit.";
 /// A fill that would put the filler past the gil cap.
-const FILL_GIL_CAP: &str = "You can't fill this listing: its gil would put you over the gil limit.";
 /// A fill with another item, quality or count than sought.
 const NOT_WANTED: &str =
     "That isn't what this listing seeks. The item, its quality and the count must all match.";
@@ -61,9 +68,10 @@ const UNIQUE_WANTED: &str = "A unique item can't be sought in a bazaar.";
 static SELLERS: Mutex<Option<HashSet<u32>>> = Mutex::new(None);
 
 /// Per viewer: the seller whose bazaar they were last sent, and each
-/// listing's (kind, price) as sent. A buy is checked against what the
-/// buyer was shown: the client's buy names the price but not the kind.
-type Seen = HashMap<u32, (u32, HashMap<u64, (u8, u32)>)>;
+/// row's (kind, price, wanted listing id) as sent. A buy is checked
+/// against what the buyer was shown: the client's buy names the price but
+/// not the kind. A fill names the wanted listing the filler was shown.
+type Seen = HashMap<u32, (u32, HashMap<u64, (u8, u32, u64)>)>;
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
 pub fn set_selling(player: u32, on: bool) {
@@ -91,7 +99,12 @@ fn remember_seen(viewer: u32, seller: u32, rows: &[InventoryItem]) {
         (
             seller,
             rows.iter()
-                .map(|r| (r.unique_id, (r.tag.bazaar_mode, r.tag.bazaar_price)))
+                .map(|r| {
+                    (
+                        r.unique_id,
+                        (r.tag.bazaar_mode, r.tag.bazaar_price, r.tag.bazaar_listing),
+                    )
+                })
                 .collect(),
         ),
     );
@@ -100,6 +113,18 @@ fn remember_seen(viewer: u32, seller: u32, rows: &[InventoryItem]) {
 /// The (kind, price) `viewer` was last shown for `server_item_id` in
 /// `seller`'s bazaar.
 fn seen(viewer: u32, seller: u32, server_item_id: u64) -> Option<(u8, u32)> {
+    seen_row(viewer, seller, server_item_id).map(|(m, p, _)| (m, p))
+}
+
+/// The wanted listing `viewer` was last shown at row `server_item_id` of
+/// `asker`'s bazaar.
+fn seen_listing(viewer: u32, asker: u32, server_item_id: u64) -> Option<u64> {
+    seen_row(viewer, asker, server_item_id)
+        .map(|(_, _, l)| l)
+        .filter(|&l| l != 0)
+}
+
+fn seen_row(viewer: u32, seller: u32, server_item_id: u64) -> Option<(u8, u32, u64)> {
     let g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     let (s, rows) = g.as_ref()?.get(&viewer)?;
     if *s != seller {
@@ -459,11 +484,29 @@ fn refusal_line(why: &BazaarRefusal, verb: &str) -> Line {
             crate::runtime::quest_apply::equipped_by_message(classes, verb),
         ),
         BazaarRefusal::TakeDownGilCap => Line::Say(TAKE_DOWN_GIL_CAP.into()),
-        BazaarRefusal::FillerGilCap => Line::Say(FILL_GIL_CAP.into()),
+        BazaarRefusal::SameItem => Line::Text(MSG_SAME_ITEM),
         BazaarRefusal::NotWanted => Line::Say(NOT_WANTED.into()),
         BazaarRefusal::AskerBagFull => Line::Say(ASKER_BAG_FULL.into()),
         BazaarRefusal::UniqueWanted => Line::Say(UNIQUE_WANTED.into()),
         _ => Line::Text(MSG_UNABLE),
+    }
+}
+
+/// A refusal as the filler of a wanted listing hears it: the client has
+/// its own texts for the filler's full bag, gil cap and Unique reward.
+fn fill_refusal_line(why: &BazaarRefusal) -> Line {
+    match why {
+        BazaarRefusal::BagFull => Line::Text(MSG_FILL_BAG_FULL),
+        BazaarRefusal::FillerGilCap => Line::Text(MSG_FILL_GIL_CAP),
+        BazaarRefusal::Unique => Line::Text(MSG_FILL_UNIQUE),
+        other => refusal_line(other, "given"),
+    }
+}
+
+async fn tell_line(registry: &ActorRegistry, world: &WorldManager, to: u32, line: Line) {
+    match line {
+        Line::Text(t) => tell(registry, world, to, t).await,
+        Line::Say(s) => say(registry, world, to, &s).await,
     }
 }
 
@@ -528,6 +571,42 @@ pub struct FillArgs {
 }
 
 /// Fill another player's wanted listing from the bag.
+#[derive(Debug, PartialEq, Eq)]
+enum FillParse {
+    Missing,
+    /// The filler was never sent this listing (by this asker).
+    NeverShown(u32),
+}
+
+/// The fill `player`'s client asked for, naming the listing they were
+/// shown at that row.
+fn fill_request(player: u32, a: &FillArgs) -> Result<(u32, FillRequest), FillParse> {
+    let parsed = (|| {
+        if a.give_package? != i64::from(PKG_NORMAL) {
+            return None;
+        }
+        Some((
+            u32::try_from(a.asker?).ok()?,
+            u64::try_from(a.reward_sid?).ok()?,
+            u16::try_from(a.reward_slot?).ok()?,
+            u16::try_from(a.give_slot?).ok()?,
+            i32::try_from(a.quantity?).ok()?,
+        ))
+    })();
+    let (asker, reward_sid, reward_slot, give_slot, quantity) = parsed.ok_or(FillParse::Missing)?;
+    let listing = seen_listing(player, asker, reward_sid).ok_or(FillParse::NeverShown(asker))?;
+    Ok((
+        asker,
+        FillRequest {
+            listing,
+            reward_sid,
+            reward_slot,
+            give_slot,
+            quantity,
+        },
+    ))
+}
+
 pub async fn fill(
     registry: &ActorRegistry,
     world: &WorldManager,
@@ -539,24 +618,19 @@ pub async fn fill(
         say(registry, world, player, NOT_YET).await;
         return;
     }
-    let parsed = (|| {
-        if a.give_package? != i64::from(PKG_NORMAL) {
-            return None;
+    let (asker, req) = match fill_request(player, &a) {
+        Ok(v) => v,
+        Err(FillParse::Missing) => {
+            tracing::info!(player, ?a, "bazaar: fill with missing values");
+            tell(registry, world, player, MSG_UNABLE).await;
+            return;
         }
-        Some((
-            u32::try_from(a.asker?).ok()?,
-            FillRequest {
-                reward_sid: u64::try_from(a.reward_sid?).ok()?,
-                reward_slot: u16::try_from(a.reward_slot?).ok()?,
-                give_slot: u16::try_from(a.give_slot?).ok()?,
-                quantity: i32::try_from(a.quantity?).ok()?,
-            },
-        ))
-    })();
-    let Some((asker, req)) = parsed else {
-        tracing::info!(player, ?a, "bazaar: fill with missing values");
-        tell(registry, world, player, MSG_UNABLE).await;
-        return;
+        Err(FillParse::NeverShown(asker)) => {
+            tracing::info!(player, asker, ?a, "bazaar: fill of a listing never shown");
+            refuse(registry, world, player, &BazaarRefusal::Gone, "given").await;
+            show(registry, world, db, player, asker).await;
+            return;
+        }
     };
     if let Err(why) = reachable(registry, world, player, asker).await {
         tracing::info!(
@@ -589,7 +663,7 @@ pub async fn fill(
         }
         Ok(Err(why)) => {
             tracing::info!(filler = player, asker, ?req, ?why, "bazaar: fill refused");
-            refuse(registry, world, player, &why, "given").await;
+            tell_line(registry, world, player, fill_refusal_line(&why)).await;
             show(registry, world, db, player, asker).await;
         }
         Err(e) => {
@@ -1038,7 +1112,6 @@ mod tests {
     fn wanted_refusals_say_why() {
         for (why, text) in [
             (BazaarRefusal::TakeDownGilCap, TAKE_DOWN_GIL_CAP),
-            (BazaarRefusal::FillerGilCap, FILL_GIL_CAP),
             (BazaarRefusal::NotWanted, NOT_WANTED),
             (BazaarRefusal::AskerBagFull, ASKER_BAG_FULL),
             (BazaarRefusal::UniqueWanted, UNIQUE_WANTED),
@@ -1056,6 +1129,88 @@ mod tests {
             refusal_line(&BazaarRefusal::NotEnoughGil, "x"),
             Line::Text(MSG_NOT_ENOUGH_GIL)
         ));
+        assert!(matches!(
+            refusal_line(&BazaarRefusal::SameItem, "x"),
+            Line::Text(MSG_SAME_ITEM)
+        ));
+        // the filler hears the client's own fill texts
+        for (why, id) in [
+            (BazaarRefusal::BagFull, MSG_FILL_BAG_FULL),
+            (BazaarRefusal::FillerGilCap, MSG_FILL_GIL_CAP),
+            (BazaarRefusal::Unique, MSG_FILL_UNIQUE),
+        ] {
+            assert!(
+                matches!(fill_refusal_line(&why), Line::Text(t) if t == id),
+                "{why:?}"
+            );
+        }
+        // a take-down keeps its own bag-full text
+        assert!(matches!(
+            refusal_line(&BazaarRefusal::BagFull, "x"),
+            Line::Text(MSG_CANT_TAKE_DOWN)
+        ));
+        assert!(matches!(
+            fill_refusal_line(&BazaarRefusal::AskerBagFull),
+            Line::Say(s) if s == ASKER_BAG_FULL
+        ));
+    }
+
+    fn fill_args(asker: u32, reward_sid: u64) -> FillArgs {
+        FillArgs {
+            asker: Some(i64::from(asker)),
+            reward_sid: Some(reward_sid as i64),
+            reward_slot: Some(0),
+            give_package: Some(0),
+            give_slot: Some(3),
+            quantity: Some(2),
+        }
+    }
+
+    /// A fill names the listing its filler was last sent at that row; a
+    /// filler who was never sent the bazaar has none to name.
+    #[test]
+    fn a_fill_names_the_listing_the_filler_was_shown() {
+        let w = crate::bazaar_wanted::Wanted {
+            id: 41,
+            item_id: 7,
+            quality: 1,
+            quantity: 2,
+            reward_gil: 50,
+            reward_row: None,
+        };
+        let rows = crate::bazaar_wanted::layout(&[], std::slice::from_ref(&w));
+        let sid = w.reward_wire_id();
+        assert_eq!(
+            fill_request(9_101, &fill_args(3, sid)),
+            Err(FillParse::NeverShown(3)),
+            "never sent"
+        );
+        remember_seen(9_101, 3, &rows);
+        let (asker, req) = fill_request(9_101, &fill_args(3, sid)).unwrap();
+        assert_eq!((asker, req.listing, req.reward_sid), (3, 41, sid));
+        // another viewer, or another asker than the one sent
+        assert_eq!(
+            fill_request(9_102, &fill_args(3, sid)),
+            Err(FillParse::NeverShown(3))
+        );
+        assert_eq!(
+            fill_request(9_101, &fill_args(4, sid)),
+            Err(FillParse::NeverShown(4))
+        );
+        // a sale row carries no listing
+        let mut sale = rows[0].clone();
+        sale.unique_id = 486;
+        sale.tag.bazaar_listing = 0;
+        remember_seen(9_101, 3, &[sale]);
+        assert_eq!(
+            fill_request(9_101, &fill_args(3, 486)),
+            Err(FillParse::NeverShown(3))
+        );
+        let missing = FillArgs {
+            quantity: None,
+            ..fill_args(3, sid)
+        };
+        assert_eq!(fill_request(9_101, &missing), Err(FillParse::Missing));
     }
 
     #[test]

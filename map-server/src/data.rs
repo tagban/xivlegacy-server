@@ -500,6 +500,10 @@ pub struct ItemTag {
     /// The wanted item of a wanted listing, sent as Meteor's `SetSeeking`
     /// (tag 0xCA, attached). A wire-only row: it has no item row anywhere.
     pub bazaar_wanted: bool,
+    /// Both rows of a wanted listing: the listing's id, so a fill names
+    /// the very listing the filler was shown (a row id can be listed
+    /// again with another count). Server-side only, never sent.
+    pub bazaar_listing: u64,
 }
 
 /// Mainhand/offhand weapon stats ported from `gamedata_items_weapon`.

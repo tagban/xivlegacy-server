@@ -809,6 +809,7 @@ mod tests {
                 bazaar_price: 0,
                 bazaar_attached: 0,
                 bazaar_wanted: false,
+                bazaar_listing: 0,
             },
             ..InventoryItem::default()
         };

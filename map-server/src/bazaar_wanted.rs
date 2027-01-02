@@ -171,6 +171,7 @@ pub fn layout(real: &[InventoryItem], wanted: &[Wanted]) -> Vec<InventoryItem> {
         if w.reward_row.is_some() {
             if let Some(r) = out.iter_mut().find(|r| r.unique_id == p.reward_sid) {
                 r.tag.bazaar_attached = attached(p.wanted_slot);
+                r.tag.bazaar_listing = w.id;
             }
         } else {
             let mut r = wire_row(
@@ -182,6 +183,7 @@ pub fn layout(real: &[InventoryItem], wanted: &[Wanted]) -> Vec<InventoryItem> {
             );
             r.tag.bazaar_mode = MODE_WANTED;
             r.tag.bazaar_attached = attached(p.wanted_slot);
+            r.tag.bazaar_listing = w.id;
             out.push(r);
         }
         let mut s = wire_row(
@@ -192,6 +194,7 @@ pub fn layout(real: &[InventoryItem], wanted: &[Wanted]) -> Vec<InventoryItem> {
             p.wanted_slot,
         );
         s.tag.bazaar_wanted = true;
+        s.tag.bazaar_listing = w.id;
         out.push(s);
     }
     out.sort_by_key(|r| r.slot);
@@ -311,6 +314,9 @@ pub fn plan_seek(
             }
             if row.item_id == GIL_ITEM_ID {
                 return Err(BazaarRefusal::BadRequest);
+            }
+            if row.item_id == item_id {
+                return Err(BazaarRefusal::SameItem);
             }
             if reward_cat.exclusive {
                 return Err(BazaarRefusal::Untradable);
@@ -433,6 +439,10 @@ pub fn plan_unseek(
 /// count the window showed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FillRequest {
+    /// The listing the filler was shown (`ItemTag::bazaar_listing` as
+    /// sent): a listing never changes once made, so this pins the
+    /// reward and the count they saw.
+    pub listing: u64,
     pub reward_sid: u64,
     pub reward_slot: u16,
     pub give_slot: u16,
@@ -482,7 +492,7 @@ pub fn plan_fill(
         return Err(BazaarRefusal::OwnBazaar);
     }
     let (w, _) = find_listing(asker, req.reward_sid, req.reward_slot).ok_or(BazaarRefusal::Gone)?;
-    if req.quantity != w.quantity {
+    if w.id != req.listing || req.quantity != w.quantity {
         return Err(BazaarRefusal::Gone);
     }
     let give = filler
@@ -877,6 +887,28 @@ mod tests {
         );
     }
 
+    /// 1.0's rule: the offered and sought items can't be the same kind of
+    /// item, whatever their quality.
+    #[test]
+    fn a_seek_cant_offer_the_item_it_seeks() {
+        let mut p = asker();
+        p.bag.push(row(12, FLAX, 3, 2, 2));
+        let req = SeekRequest {
+            wanted_sid: 10,
+            wanted_slot: 0,
+            quantity: 2,
+            reward: SeekReward::Item {
+                sid: 12,
+                slot: 2,
+                quantity: 1,
+            },
+        };
+        assert_eq!(
+            plan_seek(&p, &req, cat(99), cat(99), &[], CAP),
+            Err(BazaarRefusal::SameItem)
+        );
+    }
+
     #[test]
     fn a_seek_is_refused_for_a_full_bazaar_counting_wire_rows() {
         let mut p = asker();
@@ -1014,6 +1046,7 @@ mod tests {
         let pl = placements(&a.bazaar, &a.wanted)[0].1;
         let f = filler();
         let req = FillRequest {
+            listing: 1,
             reward_sid: pl.reward_sid,
             reward_slot: pl.reward_slot,
             give_slot: 1,
@@ -1107,6 +1140,22 @@ mod tests {
             ),
             Err(BazaarRefusal::NotWanted)
         );
+        // another listing than shown, in the same rows
+        let relisted = FillRequest { listing: 2, ..req };
+        assert_eq!(
+            plan_fill(
+                &f,
+                &a,
+                &relisted,
+                cat(99),
+                cat(1),
+                &[],
+                &HashSet::new(),
+                CAP,
+                200
+            ),
+            Err(BazaarRefusal::Gone)
+        );
         // another count than shown
         let stale = FillRequest { quantity: 2, ..req };
         assert_eq!(
@@ -1165,6 +1214,7 @@ mod tests {
         }];
         let pl = placements(&a.bazaar, &a.wanted)[0].1;
         let req = FillRequest {
+            listing: 1,
             reward_sid: pl.reward_sid,
             reward_slot: pl.reward_slot,
             give_slot: 0,
@@ -1203,6 +1253,7 @@ mod tests {
         let pl = placements(&a.bazaar, &a.wanted)[0].1;
         assert_eq!((pl.reward_sid, pl.reward_slot), (21, 1));
         let req = FillRequest {
+            listing: 1,
             reward_sid: 21,
             reward_slot: 1,
             give_slot: 0,

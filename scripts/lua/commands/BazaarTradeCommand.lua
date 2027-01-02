@@ -15,8 +15,10 @@ type9ItemIds: {item1 = server item id}.
 Filling a wanted listing (stage 2): seekItemOrCost is the reference of the
 item given, from the bag; seekAmount the count the window showed;
 rewardItem the listing's reward row; type9ItemIds.item1 its server item id.
-The server checks the listing against what this buyer was shown, under lock
-(runtime/bazaar_apply.rs).
+A buy is checked against the kind and price this buyer was shown. A fill
+names the wanted listing this filler was last sent at that row, and under
+lock the server refuses it if that listing is gone or was listed again
+(runtime/bazaar_apply.rs fill_request, bazaar_wanted.rs plan_fill).
 
 --]]
 

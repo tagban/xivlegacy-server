@@ -84,6 +84,9 @@ pub enum BazaarRefusal {
     /// A Unique item can't be sought: the asker holds the one they point
     /// at.
     UniqueWanted,
+    /// A wanted listing can't offer the same kind of item it seeks (1.0's
+    /// rule: the catalog id, whatever the quality).
+    SameItem,
 }
 
 /// One write, applied in order by the database layer. Every write names

@@ -152,6 +152,7 @@ async fn fill(
         filler,
         asker,
         FillRequest {
+            listing: reward.tag.bazaar_listing,
             reward_sid: reward.unique_id,
             reward_slot: reward.slot,
             give_slot: give.slot,
@@ -574,6 +575,7 @@ async fn a_failed_fill_commit_changes_nothing() {
             E,
             A,
             FillRequest {
+                listing: r.tag.bazaar_listing,
                 reward_sid: r.unique_id,
                 reward_slot: r.slot,
                 give_slot: give.slot,
@@ -603,4 +605,84 @@ async fn a_relog_sends_the_wanted_rows_again() {
     assert_eq!(rows.len(), 2);
     well_formed(&rows);
     assert!(db.bazaar_is_selling(A).await.unwrap());
+}
+
+/// A filler is never given less than they were shown. The asker takes a
+/// 99-stack listing down, cuts the stack to 1 and lists the same row again
+/// for the same item and count, in the same slot: the filler's window
+/// still says 99, so their fill is refused with nothing moved.
+#[tokio::test]
+async fn a_relisted_reward_is_not_the_listing_the_filler_was_shown() {
+    let db = open_w().await;
+    db.add_harvest_item(A, HELM, 1, 1).await.unwrap();
+    db.add_harvest_item(A, FLAX, 99, 1).await.unwrap();
+    db.add_harvest_item(B, HELM, 1, 1).await.unwrap();
+
+    let helm = first(&db, A, 0, HELM).await;
+    let flax = first(&db, A, 0, FLAX).await;
+    seek_item(&db, A, &helm, 1, &flax, 99).await.unwrap();
+    // What B's window shows.
+    let shown = rewards(&wire(&db, A).await)[0].clone();
+    assert_eq!((shown.item_id, shown.quantity), (FLAX, 99));
+    assert_ne!(shown.tag.bazaar_listing, 0);
+
+    db.bazaar_unlist(A, shown.unique_id, shown.slot)
+        .await
+        .unwrap()
+        .unwrap();
+    let flax = first(&db, A, 0, FLAX).await;
+    assert_eq!(flax.unique_id, shown.unique_id, "the stack keeps its row");
+    exec(
+        &db,
+        format!(
+            "UPDATE server_items SET quantity = 1 WHERE id = {}",
+            flax.unique_id
+        ),
+    )
+    .await;
+    let flax = first(&db, A, 0, FLAX).await;
+    seek_item(&db, A, &helm, 1, &flax, 1).await.unwrap();
+    let now = rewards(&wire(&db, A).await)[0].clone();
+    assert_eq!(
+        (now.unique_id, now.slot, now.quantity),
+        (shown.unique_id, shown.slot, 1),
+        "the same row, in the same slot"
+    );
+
+    let give = first(&db, B, 0, HELM).await;
+    assert_eq!(
+        fill(&db, B, A, &shown, &give, 1).await.unwrap_err(),
+        BazaarRefusal::Gone
+    );
+    assert!(pkg(&db, B, 0).await.iter().any(|r| r.item_id == HELM));
+    assert!(!pkg(&db, B, 0).await.iter().any(|r| r.item_id == FLAX));
+    assert_eq!(first(&db, A, 7, FLAX).await.quantity, 1);
+    assert_eq!(first(&db, A, 0, HELM).await.quantity, 1);
+
+    // Sent the new listing, B can fill it.
+    fill(&db, B, A, &now, &give, 1).await.unwrap();
+    assert_eq!(first(&db, B, 0, FLAX).await.quantity, 1);
+}
+
+/// Offered and sought can't be the same kind of item: another quality of
+/// it is refused too, and nothing moves.
+#[tokio::test]
+async fn a_seek_offering_the_sought_item_is_refused() {
+    let db = open_w().await;
+    db.add_harvest_item(A, FLAX, 5, 1).await.unwrap();
+    db.add_harvest_item(A, FLAX, 3, 2).await.unwrap();
+    let bag = pkg(&db, A, 0).await;
+    let nq = bag.iter().find(|r| r.quality == 1).unwrap().clone();
+    let hq = bag.iter().find(|r| r.quality == 2).unwrap().clone();
+    assert_eq!(
+        seek_item(&db, A, &nq, 2, &hq, 1).await.unwrap_err(),
+        BazaarRefusal::SameItem
+    );
+    assert_eq!(
+        seek_item(&db, A, &nq, 2, &nq, 1).await.unwrap_err(),
+        BazaarRefusal::SameItem
+    );
+    assert_eq!(pkg(&db, A, 0).await.len(), 2);
+    assert!(pkg(&db, A, 7).await.is_empty());
+    assert!(wire(&db, A).await.is_empty());
 }
