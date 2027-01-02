@@ -3268,23 +3268,31 @@ async fn mnk_tackle_dragon_kick_fists_of_wind_stances() {
     // Fists of Wind: MP drain, movement, weaponskill recast.
     let pummel = env.catalog.get(&27110).expect("pummel").clone();
     let wind = env.catalog.get(&27109).expect("fists_of_wind").clone();
-    let recast_after = |sc: &Scene| {
-        let reg = sc.registry.clone();
-        async move {
-            let h = reg.get(PLAYER).await.unwrap();
-            let c = h.character.read().await;
-            let end = c.chara.hotbar.first().map_or(0, |e| e.recast_time);
-            i64::from(end) - i64::from(common::utils::unix_timestamp())
+    // The recast a press starts, in whole seconds. The server stamps it
+    // as `now + recast` at some second inside the press, so the reading
+    // is only exact when the clock didn't tick over during the press:
+    // otherwise press again (#1012).
+    async fn recast_of(sc: &mut Scene, cmd: &BattleCommand) -> i64 {
+        for _ in 0..5 {
+            let before = i64::from(common::utils::unix_timestamp());
+            sc.press_tp = cmd.tp_cost as u16;
+            press(sc, cmd).await;
+            let after = i64::from(common::utils::unix_timestamp());
+            if before == after {
+                let h = sc.registry.get(PLAYER).await.unwrap();
+                let c = h.character.read().await;
+                let end = c.chara.hotbar.first().map_or(0, |e| e.recast_time);
+                return i64::from(end) - before;
+            }
         }
-    };
+        panic!("the clock ticked over during five presses of {}", cmd.name);
+    }
     let mut sc = real_scene(&env, &pummel, recipient(&pummel)).await;
     {
         let h = sc.registry.get(PLAYER).await.unwrap();
         h.character.write().await.chara.current_job = 15;
     }
-    sc.press_tp = pummel.tp_cost as u16;
-    press(&mut sc, &pummel).await;
-    let bare = recast_after(&sc).await;
+    let bare = recast_of(&mut sc, &pummel).await;
     let speed0 = mod_of(&sc, PLAYER, Modifier::MovementSpeed).await;
     let o = press(&mut sc, &wind).await;
     assert!(
@@ -3305,9 +3313,7 @@ async fn mnk_tackle_dragon_kick_fists_of_wind_stances() {
         let h = sc.registry.get(PLAYER).await.unwrap();
         h.character.write().await.chara.hotbar[0].recast_time = 0;
     }
-    sc.press_tp = pummel.tp_cost as u16;
-    press(&mut sc, &pummel).await;
-    let windy = recast_after(&sc).await;
+    let windy = recast_of(&mut sc, &pummel).await;
     println!("pummel recast {bare} s, with fists of wind {windy} s");
     assert!(
         windy < bare,

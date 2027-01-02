@@ -2465,11 +2465,7 @@ async fn quest_set_enpc_emits_event_status_and_quest_graphic_packets() {
 
     // Build a tmp script root with a quest that registers one ENPC on
     // sequence 0 via `onStateChange`.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let script_root = common::test_tmp::dir().join(format!("garlemald-phase-e-{nanos}"));
+    let script_root = common::test_tmp::unique_dir("garlemald-phase-e");
     std::fs::create_dir_all(script_root.join("quests/man")).unwrap();
     std::fs::write(
         script_root.join("quests/man/man0l0.lua"),
@@ -2648,11 +2644,7 @@ async fn zone_in_complete_resends_unchanged_quest_enpcs() {
     use crate::lua::command::LuaCommand;
     use crate::processor::PacketProcessor;
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let script_root = common::test_tmp::dir().join(format!("garlemald-reemit-{nanos}"));
+    let script_root = common::test_tmp::unique_dir("garlemald-reemit");
     std::fs::create_dir_all(script_root.join("quests/man")).unwrap();
     std::fs::write(
         script_root.join("quests/man/man200.lua"),
@@ -2821,11 +2813,7 @@ async fn zone_in_bundle_sends_quest_enpc_status_once() {
     use crate::packets::opcodes::{OP_ACTOR_SPECIAL_GRAPHIC, OP_SET_EVENT_STATUS};
     use crate::processor::PacketProcessor;
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let script_root = common::test_tmp::dir().join(format!("garlemald-once-{nanos}"));
+    let script_root = common::test_tmp::unique_dir("garlemald-once");
     std::fs::create_dir_all(script_root.join("quests/man")).unwrap();
     std::fs::write(
         script_root.join("quests/man/man200.lua"),
@@ -5671,13 +5659,7 @@ async fn command_actor_identity_threads_clicked_gather_node() {
     use crate::world_manager::GatherNodeMetadata;
     use std::collections::HashMap;
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-gather-cmd-identity-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-gather-cmd-identity");
     std::fs::create_dir_all(root.join("commands")).unwrap();
     // Probe command script: resolve the clicked node off `commandActor`
     // and echo the resolved template via an AddItem so the test can
@@ -6883,13 +6865,7 @@ async fn logout_and_quitgame_bindings_emit_lua_commands() {
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::{LuaPlayer, PlayerSnapshot};
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-logout-bindings-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-logout-bindings");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("test.lua"),
@@ -9285,13 +9261,7 @@ async fn lua_director_end_guildleve_binding_pushes_command() {
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::LuaDirectorHandle;
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-end-guildleve-binding-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-end-guildleve-binding");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("test.lua"),
@@ -9366,13 +9336,7 @@ async fn lua_director_remaining_leve_bindings_push_correct_commands() {
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::LuaDirectorHandle;
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-leve-bindings-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-leve-bindings");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(
         root.join("test.lua"),
@@ -9782,13 +9746,7 @@ async fn director_main_coroutine_wait_then_end_guildleve_drains_through_ticker()
     // time is 20+ seconds — test would timeout waiting for the
     // scheduler to advance. The synthetic script exercises the same
     // mechanics in a wait granularity the test can control.
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-director-main-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-director-main");
     std::fs::create_dir_all(root.join("directors/Guildleve")).unwrap();
     // The script needs `wait()` as a global — install it top-level so
     // the LuaEngine's per-script cache doesn't have to chase a
@@ -10001,13 +9959,7 @@ async fn director_main_coroutine_without_wait_completes_on_first_slice() {
     use crate::lua::userdata::LuaDirectorHandle;
     use crate::lua::{LuaCommandKind as LuaCommand, LuaEngine};
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-director-nowait-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-director-nowait");
     std::fs::create_dir_all(root.join("directors")).unwrap();
     std::fs::write(
         root.join("directors/InstantDirector.lua"),
@@ -10058,13 +10010,7 @@ async fn director_main_coroutine_missing_main_is_quiet_noop() {
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::LuaDirectorHandle;
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-director-nomain-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-director-nomain");
     std::fs::create_dir_all(root.join("directors")).unwrap();
     std::fs::write(
         root.join("directors/NoMainDirector.lua"),
@@ -12492,13 +12438,7 @@ async fn gc_promotion_helpers_drive_officer_logic_end_to_end() {
     use crate::lua::LuaEngine;
     use crate::lua::userdata::{LuaPlayer, PlayerSnapshot};
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-fc-helpers-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-fc-helpers");
     std::fs::create_dir_all(&root).unwrap();
     // Mini-script that asks every binding the FC scripts depend on
     // and writes the answers to globals so the test can read them
@@ -15547,13 +15487,7 @@ async fn ticker_survives_tutorial_state_and_drains_time_parks() {
     // Script root with the real bare-yield helpers + a director that
     // parks on wait() — the same shape the live SEQ_005 director is in
     // right after the F-press signal resume.
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-ticker-liveness-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-ticker-liveness");
     std::fs::create_dir_all(root.join("directors/Quest")).unwrap();
     std::fs::write(
         root.join("global.lua"),
@@ -16014,13 +15948,7 @@ async fn apply_content_finished_tears_down_content_state() {
 
     // Script root: a director parked on waitForSignal so the scheduler
     // holds a signal park owned by the player.
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-content-finished-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-content-finished");
     std::fs::create_dir_all(root.join("directors/Quest")).unwrap();
     std::fs::write(
         root.join("global.lua"),
@@ -16221,13 +16149,7 @@ async fn content_on_update_send_signal_resumes_parked_coroutine() {
     use crate::data::Session as MapSession;
     use crate::runtime::ticker::{GameTicker, TickerConfig};
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-onupdate-signal-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-onupdate-signal");
     std::fs::create_dir_all(root.join("content")).unwrap();
     std::fs::create_dir_all(root.join("directors/Quest")).unwrap();
     std::fs::write(
@@ -17646,14 +17568,7 @@ struct KillGateScene {
 async fn kill_gate_scene() -> KillGateScene {
     use crate::data::Session as MapSession;
 
-    let root = common::test_tmp::dir().join(format!(
-        "garlemald-killgate-{}-{:?}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        std::thread::current().id(),
-    ));
+    let root = common::test_tmp::unique_dir("garlemald-killgate");
     std::fs::create_dir_all(root.join("directors/Quest")).unwrap();
     std::fs::write(
         root.join("global.lua"),
@@ -20677,11 +20592,7 @@ async fn failed_linkpearl_call_closes_the_event_and_login_reminds() {
     use crate::packets::opcodes::OP_END_EVENT;
     use crate::processor::PacketProcessor;
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let script_root = common::test_tmp::dir().join(format!("garlemald-lscall-{nanos}"));
+    let script_root = common::test_tmp::unique_dir("garlemald-lscall");
     std::fs::create_dir_all(script_root.join("quests/man")).unwrap();
     std::fs::write(
         script_root.join("quests/man/man200.lua"),
@@ -23942,14 +23853,7 @@ async fn talk_to_an_npc_with_no_line_sends_one_end_event() {
 /// A script root with the NPC's base script `populace` and one open quest
 /// (Man2u0) whose onTalk ends the event whatever NPC it is.
 fn endevent_root(tag: &str, populace: &str) -> std::path::PathBuf {
-    let root = std::env::temp_dir().join(format!(
-        "endevent-{tag}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let root = common::test_tmp::unique_dir(&format!("endevent-{tag}"));
     std::fs::create_dir_all(root.join("base/Chara/Npc/Populace")).unwrap();
     std::fs::create_dir_all(root.join("quests/man")).unwrap();
     std::fs::write(

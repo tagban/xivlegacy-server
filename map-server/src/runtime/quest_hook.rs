@@ -237,11 +237,7 @@ mod tests {
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
 
     fn tmpdir() -> std::path::PathBuf {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = common::test_tmp::dir().join(format!("garlemald-onkillbnpc-{nanos}"));
+        let dir = common::test_tmp::unique_dir("garlemald-onkillbnpc");
         std::fs::create_dir_all(dir.join("quests/man")).unwrap();
         dir
     }

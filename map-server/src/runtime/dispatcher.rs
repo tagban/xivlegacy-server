@@ -55,7 +55,41 @@ struct ThreadRng;
 
 impl battle_utils::Rng for ThreadRng {
     fn next_f64(&mut self) -> f64 {
-        rand::random::<f64>()
+        #[cfg(test)]
+        {
+            test_dice::next_f64()
+        }
+        #[cfg(not(test))]
+        {
+            rand::random::<f64>()
+        }
+    }
+}
+
+/// Battle dice in tests: one seeded generator per test thread, so a test
+/// rolls the same numbers on every run instead of failing on a rare
+/// unlucky streak (#1012). `XIVLEGACY_TEST_SEED` picks another seed, to
+/// check that a test holds for other rolls too.
+#[cfg(test)]
+pub(crate) mod test_dice {
+    use rand::{Rng, SeedableRng, rngs::StdRng};
+    use std::cell::RefCell;
+
+    const DEFAULT_SEED: u64 = 1012;
+
+    thread_local! {
+        static DICE: RefCell<StdRng> = RefCell::new(StdRng::seed_from_u64(seed()));
+    }
+
+    fn seed() -> u64 {
+        std::env::var("XIVLEGACY_TEST_SEED")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(DEFAULT_SEED)
+    }
+
+    pub(crate) fn next_f64() -> f64 {
+        DICE.with(|d| d.borrow_mut().random::<f64>())
     }
 }
 
