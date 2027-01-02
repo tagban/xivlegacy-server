@@ -696,7 +696,15 @@ impl PacketProcessor {
         };
         let near = crate::runtime::quest_apply::player_xz(handle).await;
         let npc = self
-            .find_npc_by_class_id(zone_id, class_id, requester_area.as_ref(), Some(near))
+            .find_npc_by_class_id(
+                zone_id,
+                class_id,
+                requester_area.as_ref(),
+                Some(near),
+                crate::runtime::quest_apply::quest_view(handle)
+                    .await
+                    .as_ref(),
+            )
             .await?;
         let mut outbox = crate::event::outbox::EventOutbox::new();
         {

@@ -78,6 +78,8 @@ mod processor;
 mod quest_cast;
 mod quest_exp;
 pub mod quest_rewards;
+#[cfg(test)]
+mod quest_spawn_links_tests;
 mod raids;
 mod runtime;
 mod seasonal;
