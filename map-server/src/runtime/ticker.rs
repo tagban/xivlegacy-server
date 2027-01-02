@@ -50,7 +50,7 @@ use crate::battle::outbox::{BattleEvent, BattleOutbox};
 use crate::battle::target_find::{ActorArena, ActorView};
 use crate::database::Database;
 use crate::lua::LuaEngine;
-use crate::status::StatusOutbox;
+use crate::status::{StatusEvent, StatusOutbox};
 use crate::world_manager::WorldManager;
 use crate::zone::outbox::AreaOutbox;
 use crate::zone::zone::Zone;
@@ -757,8 +757,11 @@ impl GameTicker {
             let mut battle_outbox = BattleOutbox::new();
 
             // Drive status effects + AI while holding the character write lock.
+            let dot_source;
             let mut owner_view = {
                 let mut chara = handle.character.write().await;
+                // Before the tick: the effect may end with this very tick.
+                dot_source = damage_over_time_source(&chara, handle.is_player());
                 tick_status(&mut chara, now_ms, &mut status_outbox);
                 build_owner_view(&chara, handle.actor_id, zone_id)
             };
@@ -1016,8 +1019,24 @@ impl GameTicker {
             }
 
             for e in status_outbox.drain() {
+                let hurts = matches!(e, StatusEvent::HpTick { delta, .. } if delta < 0);
                 dispatch_status_event(&e, &self.registry, &self.world, &self.db, &self.catalogs)
                     .await;
+                if hurts
+                    && Box::pin(crate::runtime::dispatcher::die_if_tick_killed(
+                        handle.actor_id,
+                        dot_source,
+                        &self.registry,
+                        &self.world,
+                        zone,
+                        self.lua.as_ref(),
+                        Some(&self.db),
+                    ))
+                    .await
+                {
+                    // What it meant to do this tick dies with it.
+                    battle_outbox = BattleOutbox::new();
+                }
             }
             for e in battle_outbox.drain() {
                 dispatch_battle_event(
@@ -1294,6 +1313,34 @@ async fn apply_npc_movement_step(
             sub.to_bytes(),
         )
         .await;
+    }
+}
+
+/// Who a kill by damage over time belongs to: the caster of the newest
+/// effect behind the damage. A monster hurt by something nobody cast goes
+/// to whoever it hates most.
+fn damage_over_time_source(chara: &Character, is_player: bool) -> Option<u32> {
+    let regen_down = crate::actor::Modifier::RegenDown;
+    if chara.chara.mods.get(regen_down) <= 0.0 {
+        return None;
+    }
+    let caster = chara
+        .status_effects
+        .iter()
+        .filter(|e| {
+            e.source_actor_id != 0
+                && e.source_actor_id != e.owner_actor_id
+                && chara.status_mods.get(&e.id).is_some_and(|mods| {
+                    mods.iter()
+                        .any(|&(k, d)| k == regen_down.as_u32() && d > 0.0)
+                })
+        })
+        .max_by_key(|e| (e.start_time, e.id))
+        .map(|e| e.source_actor_id);
+    if is_player {
+        caster
+    } else {
+        caster.or_else(|| chara.hate.most_hated())
     }
 }
 
