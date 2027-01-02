@@ -7387,6 +7387,9 @@ impl PacketProcessor {
                 enpc.actor_class_id,
                 requester_area.as_ref(),
                 Some(crate::runtime::quest_apply::player_xz(&player_handle).await),
+                crate::runtime::quest_apply::quest_view(&player_handle)
+                    .await
+                    .as_ref(),
             )
             .await
         else {
@@ -7512,6 +7515,9 @@ impl PacketProcessor {
                 enpc.actor_class_id,
                 requester_area.as_ref(),
                 Some(crate::runtime::quest_apply::player_xz(&player_handle).await),
+                crate::runtime::quest_apply::quest_view(&player_handle)
+                    .await
+                    .as_ref(),
             )
             .await
         else {
@@ -7571,6 +7577,7 @@ impl PacketProcessor {
         class_id: u32,
         requester_area: Option<&(String, u32)>,
         near: Option<(f32, f32)>,
+        viewer: Option<&crate::quest_cast::QuestView>,
     ) -> Option<ActorHandle> {
         crate::runtime::quest_apply::find_npc_by_class_id(
             &self.registry,
@@ -7579,6 +7586,7 @@ impl PacketProcessor {
             class_id,
             requester_area,
             near,
+            viewer,
         )
         .await
     }

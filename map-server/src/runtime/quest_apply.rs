@@ -7708,6 +7708,7 @@ pub(crate) async fn broadcast_quest_enpc_update(
         enpc.actor_class_id,
         requester_area.as_ref(),
         Some(player_xz(&player_handle).await),
+        quest_view(&player_handle).await.as_ref(),
     )
     .await
     else {
@@ -8544,6 +8545,7 @@ async fn broadcast_quest_enpc_graphic(
         enpc.actor_class_id,
         requester_area.as_ref(),
         Some(player_xz(&player_handle).await),
+        quest_view(&player_handle).await.as_ref(),
     )
     .await
     else {
@@ -8620,6 +8622,7 @@ async fn broadcast_quest_enpc_clear(
         enpc.actor_class_id,
         requester_area.as_ref(),
         Some(player_xz(&player_handle).await),
+        quest_view(&player_handle).await.as_ref(),
     )
     .await
     else {
@@ -8682,6 +8685,7 @@ pub(crate) async fn find_npc_by_class_id(
     class_id: u32,
     requester_area: Option<&(String, u32)>,
     near: Option<(f32, f32)>,
+    viewer: Option<&crate::quest_cast::QuestView>,
 ) -> Option<ActorHandle> {
     // Search the session zone first, then its seamless partner zones. Split
     // towns (Gridania 155/206, Limsa 133/230) seed each half's NPCs in its
@@ -8697,6 +8701,12 @@ pub(crate) async fn find_npc_by_class_id(
     // Coliseum echo and Man2u0's sickroom. With `near` (the player's x/z)
     // the closest copy wins, so the marker lands on the one in front of
     // the player.
+    //
+    // With `viewer` (the player's quest view), a copy of quest cast that
+    // player isn't sent is never picked (#1042): Cid on the Royal
+    // Promenade is Gc?105/106's, and a Com0u6 player standing beside him
+    // must get the marker on the landing's Cid, not an update for an
+    // actor their client doesn't have (launcher #71).
     let mut zones = vec![zone_id];
     if let Some(z) = world.zone(zone_id).await {
         let region_id = z.read().await.core.region_id as u32;
@@ -8714,7 +8724,7 @@ pub(crate) async fn find_npc_by_class_id(
                     c.base.position_z,
                 )
             };
-            if !matches {
+            if !matches || viewer.is_some_and(|v| crate::quest_cast::hidden(h.actor_id, v)) {
                 continue;
             }
             let dist = near.map_or(0.0, |(px, pz)| (x - px).powi(2) + (z - pz).powi(2));
@@ -8734,6 +8744,17 @@ pub(crate) async fn find_npc_by_class_id(
         }
     }
     area_match.or(root_match).map(|(_, h)| h)
+}
+
+/// The player's quest view, for leaving out quest cast they aren't sent
+/// (None while no live actor carries gates).
+pub(crate) async fn quest_view(handle: &ActorHandle) -> Option<crate::quest_cast::QuestView> {
+    if !crate::quest_cast::any_tagged() {
+        return None;
+    }
+    Some(crate::quest_cast::QuestView::of(
+        &handle.character.read().await.quest_journal,
+    ))
 }
 
 /// The player's x/z, for picking the nearest of several same-class NPCs.
@@ -10284,7 +10305,7 @@ mod tests {
                 .await;
         }
         let pick = |near: Option<(f32, f32)>| {
-            find_npc_by_class_id(&registry, &world, 209, 1000037, Some(&area), near)
+            find_npc_by_class_id(&registry, &world, 209, 1000037, Some(&area), near, None)
         };
         assert_eq!(
             pick(Some((-218.0, 306.0))).await.map(|h| h.actor_id),
@@ -10298,10 +10319,56 @@ mod tests {
         // Another area's copy is never picked.
         let other = ("PrivateAreaMasterPast".to_string(), 3u32);
         assert!(
-            find_npc_by_class_id(&registry, &world, 209, 1000037, Some(&other), None)
+            find_npc_by_class_id(&registry, &world, 209, 1000037, Some(&other), None, None)
                 .await
                 .is_none()
         );
+    }
+
+    /// #1042: the nearest copy of a class can be quest cast this player
+    /// isn't sent (Cid on the Royal Promenade, opened by Gc?105/106 only).
+    /// The marker goes to the nearest copy they are sent.
+    #[tokio::test]
+    async fn find_npc_by_class_id_skips_copies_hidden_for_the_player() {
+        use crate::quest_cast::{QuestView, parse_gates, tag_actor};
+        const CID: u32 = 1_001_572;
+        let registry = ActorRegistry::new();
+        let world = WorldManager::new();
+        // ids far from any the spawner hands out, so tests don't collide
+        let (landing, promenade) = (0x7F52_0001u32, 0x7F52_0002u32);
+        for (id, x, z) in [(landing, -109.5f32, 168.0f32), (promenade, -106.0, 204.3)] {
+            let mut c = Character::new(id);
+            c.chara.actor_class_id = CID;
+            c.base.position_x = x;
+            c.base.position_z = z;
+            registry
+                .insert(ActorHandle::new(id, ActorKindTag::Npc, 209, 0, c))
+                .await;
+        }
+        tag_actor(landing, CID, &parse_gates("111806:step,111827:step"));
+        tag_actor(promenade, CID, &parse_gates("111831:step,111832:step"));
+        // a Com0u6 player standing beside the Promenade's Cid
+        let com0u6 = QuestView::from_parts(&[111_806], &[(111_806, CID)]);
+        let near = Some((-104.0, 215.0));
+        let pick = |v: Option<&QuestView>| {
+            let v = v.cloned();
+            let (registry, world) = (&registry, &world);
+            async move {
+                find_npc_by_class_id(registry, world, 209, CID, None, near, v.as_ref())
+                    .await
+                    .map(|h| h.actor_id)
+            }
+        };
+        assert_eq!(pick(Some(&com0u6)).await, Some(landing));
+        // no view: the nearest, as before
+        assert_eq!(pick(None).await, Some(promenade));
+        // a Gcu106 player gets the Promenade's
+        let gcu106 = QuestView::from_parts(&[111_832], &[(111_832, CID)]);
+        assert_eq!(pick(Some(&gcu106)).await, Some(promenade));
+        // nobody's step names Cid: no copy is theirs
+        assert_eq!(pick(Some(&QuestView::default())).await, None);
+        tag_actor(landing, CID, &[]);
+        tag_actor(promenade, CID, &[]);
     }
 
     #[tokio::test]
