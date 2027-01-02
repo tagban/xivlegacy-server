@@ -24,8 +24,8 @@
 
 use std::sync::Arc;
 
-use tokio::sync::RwLock;
 use tokio::sync::mpsc;
+use tokio::sync::RwLock;
 
 use crate::actor::Character;
 use crate::battle::command::{CommandResult, CommandType};
@@ -253,7 +253,7 @@ async fn seamless_boundary_moves_player_between_zones() {
 async fn spawner_populates_zone_and_ticker_drives_them() {
     use std::collections::{HashMap, HashSet};
 
-    use crate::npc::{ActorClass, SpawnContext, spawn_all_actors};
+    use crate::npc::{spawn_all_actors, ActorClass, SpawnContext};
     use crate::runtime::{GameTicker, TickerConfig};
     use crate::zone::SpawnLocation;
     use crate::zone::Zone;
@@ -350,7 +350,7 @@ async fn event_start_then_run_event_function_reaches_client() {
     use crate::actor::Character;
     use crate::data::ClientHandle;
     use crate::event::{
-        EventOutbox, EventSession, dispatch_event_event, translate_lua_commands_into_outbox,
+        dispatch_event_event, translate_lua_commands_into_outbox, EventOutbox, EventSession,
     };
     use crate::lua::command::{LuaCommand, LuaCommandArg};
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag, ActorRegistry};
@@ -438,10 +438,10 @@ async fn event_start_then_run_event_function_reaches_client() {
 async fn actor_added_fans_spawn_bundle_to_nearby_players() {
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::runtime::dispatcher::dispatch_area_event;
-    use crate::zone::Zone;
     use crate::zone::area::{ActorKind, StoredActor};
     use crate::zone::navmesh::StubNavmeshLoader;
     use crate::zone::outbox::AreaEvent;
+    use crate::zone::Zone;
     use tokio::sync::mpsc;
 
     let world = Arc::new(WorldManager::new());
@@ -1926,7 +1926,7 @@ async fn die_purges_lose_on_death_status_effects_and_broadcasts_clears() {
     use crate::lua::LuaEngine;
     use crate::runtime::dispatcher::dispatch_battle_event;
     use crate::status::ids::{STATUS_POISON, STATUS_RAMPART};
-    use crate::status::{DEFAULT_GAIN_TEXT_ID, StatusEffect, StatusEffectFlags, StatusOutbox};
+    use crate::status::{StatusEffect, StatusEffectFlags, StatusOutbox, DEFAULT_GAIN_TEXT_ID};
 
     let world = Arc::new(WorldManager::new());
     let registry = Arc::new(ActorRegistry::new());
@@ -2236,9 +2236,9 @@ async fn hate_add_event_updates_attacker_hate_container() {
 #[tokio::test]
 async fn quest_set_enpc_emits_event_status_and_quest_graphic_packets() {
     use crate::actor::event_conditions::{EventConditionList, TalkCondition};
-    use crate::actor::quest::{Quest, quest_actor_id};
-    use crate::lua::LuaEngine;
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::lua::command::LuaCommand;
+    use crate::lua::LuaEngine;
     use crate::processor::PacketProcessor;
 
     // Build a tmp script root with a quest that registers one ENPC on
@@ -2421,9 +2421,9 @@ async fn quest_set_enpc_emits_event_status_and_quest_graphic_packets() {
 #[tokio::test]
 async fn zone_in_complete_resends_unchanged_quest_enpcs() {
     use crate::actor::event_conditions::{EventConditionList, TalkCondition};
-    use crate::actor::quest::{Quest, quest_actor_id};
-    use crate::lua::LuaEngine;
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::lua::command::LuaCommand;
+    use crate::lua::LuaEngine;
     use crate::processor::PacketProcessor;
 
     let nanos = std::time::SystemTime::now()
@@ -3349,7 +3349,7 @@ async fn set_quest_complete_flips_bitstream_both_directions() {
 
 #[tokio::test]
 async fn runtime_drain_fans_out_quest_commands_across_arms() {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::lua::LuaCommandKind;
     use crate::runtime::quest_apply::apply_runtime_lua_commands;
 
@@ -4021,7 +4021,7 @@ async fn addexp_past_threshold_levels_up_and_persists() {
 #[tokio::test]
 async fn equipped_mainhand_weapon_populates_modifiers_and_damage() {
     use crate::actor::modifier::Modifier;
-    use crate::battle::utils::{CombatView, FixedRng, attack_calculate_base_damage};
+    use crate::battle::utils::{attack_calculate_base_damage, CombatView, FixedRng};
     use crate::data::{ItemData, WeaponAttributes};
     use crate::runtime::dispatcher::dispatch_status_event;
     use crate::status::outbox::StatusEvent;
@@ -4633,12 +4633,10 @@ async fn gather_spawns_attach_to_zones_and_metadata() {
 
     // Unknown keys return None.
     assert!(world.gather_metadata(170, "does_not_exist").await.is_none());
-    assert!(
-        world
-            .gather_metadata(999, "mine_black_brush_1")
-            .await
-            .is_none()
-    );
+    assert!(world
+        .gather_metadata(999, "mine_black_brush_1")
+        .await
+        .is_none());
 }
 
 /// Parse-all smoke: the rewritten `DummyCommand.lua` still loads
@@ -4707,10 +4705,9 @@ async fn lua_gather_node_metadata_binding_resolves_installed_key() {
     assert_eq!(logging.harvest_node_id, 2001);
     assert_eq!(logging.harvest_type, crate::gathering::HARVEST_TYPE_LOG);
     assert!(cats.gather_node_metadata(180, "does_not_exist").is_none());
-    assert!(
-        cats.gather_node_metadata(999, "logging_bramble_gridania_1")
-            .is_none()
-    );
+    assert!(cats
+        .gather_node_metadata(999, "logging_bramble_gridania_1")
+        .is_none());
 
     // Lua binding surfaces the same tuple as a table and nil for a miss.
     let probe = script_root.join("commands/__probe_gather_meta.lua");
@@ -4749,9 +4746,9 @@ async fn lua_gather_node_metadata_binding_resolves_installed_key() {
 /// (Wave 3 gather partial.)
 #[tokio::test]
 async fn command_actor_identity_threads_clicked_gather_node() {
-    use crate::lua::LuaEngine;
     use crate::lua::command::LuaCommand;
     use crate::lua::userdata::PlayerSnapshot;
+    use crate::lua::LuaEngine;
     use crate::world_manager::GatherNodeMetadata;
     use std::collections::HashMap;
 
@@ -4878,12 +4875,11 @@ async fn retainer_catalog_seeds_load() {
         .expect("seeded row 1003");
     assert_eq!(lyngsath.name, "Lyngsath");
     // Non-seeded id resolves to None, not an error.
-    assert!(
-        db.get_retainer_template(999_999)
-            .await
-            .expect("lookup shouldn't error")
-            .is_none()
-    );
+    assert!(db
+        .get_retainer_template(999_999)
+        .await
+        .expect("lookup shouldn't error")
+        .is_none());
 }
 
 /// Hire / list / dismiss round-trip. Mirrors Meteor's
@@ -5606,7 +5602,7 @@ async fn logout_purges_lose_on_logout_status_effects() {
     use crate::lua::LuaCommandKind as LuaCommand;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::status::ids::{STATUS_POISON, STATUS_RAMPART};
-    use crate::status::{DEFAULT_GAIN_TEXT_ID, StatusEffect, StatusEffectFlags, StatusOutbox};
+    use crate::status::{StatusEffect, StatusEffectFlags, StatusOutbox, DEFAULT_GAIN_TEXT_ID};
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
@@ -5690,7 +5686,7 @@ async fn do_zone_change_purges_lose_on_zoning_status_effects() {
     use crate::lua::LuaCommandKind as LuaCommand;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::status::ids::{STATUS_POISON, STATUS_RAMPART};
-    use crate::status::{DEFAULT_GAIN_TEXT_ID, StatusEffect, StatusEffectFlags, StatusOutbox};
+    use crate::status::{StatusEffect, StatusEffectFlags, StatusOutbox, DEFAULT_GAIN_TEXT_ID};
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
@@ -5834,7 +5830,7 @@ async fn quitgame_purges_lose_on_logout_status_effects() {
     use crate::lua::LuaCommandKind as LuaCommand;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::status::ids::STATUS_POISON;
-    use crate::status::{DEFAULT_GAIN_TEXT_ID, StatusEffect, StatusEffectFlags, StatusOutbox};
+    use crate::status::{StatusEffect, StatusEffectFlags, StatusOutbox, DEFAULT_GAIN_TEXT_ID};
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
@@ -5963,9 +5959,9 @@ async fn quitgame_command_emits_quit_packet_to_owner_session() {
 /// the `:QuitGame()` / `:Logout()` methods exist on `LuaPlayer`.
 #[tokio::test]
 async fn logout_and_quitgame_bindings_emit_lua_commands() {
-    use crate::lua::LuaEngine;
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::{LuaPlayer, PlayerSnapshot};
+    use crate::lua::LuaEngine;
 
     let root = common::test_tmp::dir().join(format!(
         "garlemald-logout-bindings-{}",
@@ -6556,7 +6552,7 @@ async fn modifier_raise_auto_revives_dead_player_on_next_tick() {
 async fn battle_npc_respawns_after_default_delay() {
     use crate::actor::Character;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
-    use crate::runtime::ticker::{BNPC_DEFAULT_RESPAWN_SECS, GameTicker, TickerConfig};
+    use crate::runtime::ticker::{GameTicker, TickerConfig, BNPC_DEFAULT_RESPAWN_SECS};
     use crate::zone::zone::Zone;
     use std::sync::Arc;
 
@@ -6795,7 +6791,7 @@ async fn inn_auto_accrual_tick_grows_rest_bonus() {
     use crate::actor::Character;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::runtime::ticker::{
-        GameTicker, INN_REST_BONUS_CAP, INN_REST_INTERVAL_SECS, TickerConfig,
+        GameTicker, TickerConfig, INN_REST_BONUS_CAP, INN_REST_INTERVAL_SECS,
     };
     use crate::zone::zone::Zone;
     use std::sync::Arc;
@@ -7532,9 +7528,9 @@ async fn dispatch_guildleve_ended_awards_seals_only_on_completion() {
 /// trap the QuitGame/Logout audit caught earlier.
 #[tokio::test]
 async fn lua_director_end_guildleve_binding_pushes_command() {
-    use crate::lua::LuaEngine;
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::LuaDirectorHandle;
+    use crate::lua::LuaEngine;
 
     let root = common::test_tmp::dir().join(format!(
         "garlemald-end-guildleve-binding-{}",
@@ -7613,9 +7609,9 @@ async fn lua_director_end_guildleve_binding_pushes_command() {
 /// methods) the QuitGame audit caught earlier.
 #[tokio::test]
 async fn lua_director_remaining_leve_bindings_push_correct_commands() {
-    use crate::lua::LuaEngine;
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::LuaDirectorHandle;
+    use crate::lua::LuaEngine;
 
     let root = common::test_tmp::dir().join(format!(
         "garlemald-leve-bindings-{}",
@@ -8305,9 +8301,9 @@ async fn director_main_coroutine_without_wait_completes_on_first_slice() {
 /// only have `init` / `onEventStarted`.
 #[tokio::test]
 async fn director_main_coroutine_missing_main_is_quiet_noop() {
-    use crate::lua::LuaEngine;
     use crate::lua::command::CommandQueue;
     use crate::lua::userdata::LuaDirectorHandle;
+    use crate::lua::LuaEngine;
 
     let root = common::test_tmp::dir().join(format!(
         "garlemald-director-nomain-{}",
@@ -10101,8 +10097,8 @@ async fn promote_gc_salute_broadcasts_to_nearby_player() {
     use crate::zone::navmesh::StubNavmeshLoader;
     use crate::zone::outbox::AreaOutbox;
     use crate::zone::zone::Zone;
-    use common::Vector3;
     use common::db::ConnCallExt;
+    use common::Vector3;
     use std::sync::Arc;
     use tokio::sync::mpsc;
 
@@ -10740,8 +10736,8 @@ async fn promote_gc_passes_sergeant_tier_shift_when_quest_completed() {
 /// chains all four together.
 #[tokio::test]
 async fn gc_promotion_helpers_drive_officer_logic_end_to_end() {
-    use crate::lua::LuaEngine;
     use crate::lua::userdata::{LuaPlayer, PlayerSnapshot};
+    use crate::lua::LuaEngine;
 
     let root = common::test_tmp::dir().join(format!(
         "garlemald-fc-helpers-{}",
@@ -10961,11 +10957,10 @@ async fn retainer_bazaar_add_list_remove_round_trip() {
     // the backing server_items row (so `server_items` storage doesn't
     // leak for bought-out stacks).
     let target_sid = rows[0].server_item_id;
-    assert!(
-        db.remove_retainer_bazaar_item(1001, target_sid)
-            .await
-            .unwrap()
-    );
+    assert!(db
+        .remove_retainer_bazaar_item(1001, target_sid)
+        .await
+        .unwrap());
     assert!(
         !db.remove_retainer_bazaar_item(1001, target_sid)
             .await
@@ -11131,8 +11126,8 @@ async fn runtime_drain_handles_do_emote() {
 /// as wired above.
 #[tokio::test]
 async fn lua_retainer_add_bazaar_item_binding_queues_command() {
-    use crate::lua::LuaCommandQueue;
     use crate::lua::userdata::LuaRetainer;
+    use crate::lua::LuaCommandQueue;
     use mlua::Lua;
 
     let lua = Lua::new();
@@ -11234,7 +11229,7 @@ async fn regional_leve_catalog_seed_round_trips() {
 /// through `Database::save_quest` on the same hop.
 #[tokio::test]
 async fn fieldcraft_leve_progress_ticks_on_add_item() {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::leve::{ACCEPTED_FLAG_BIT, FIELDCRAFT_LEVE_ID_MIN};
     use crate::lua::LuaCommandKind;
     use crate::runtime::quest_apply::apply_runtime_lua_commands;
@@ -11373,7 +11368,7 @@ async fn fieldcraft_leve_progress_ticks_on_add_item() {
 /// journal but hasn't accepted it at a levemete must not tick.
 #[tokio::test]
 async fn fieldcraft_leve_progress_gated_on_accepted_flag() {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::lua::LuaCommandKind;
     use crate::runtime::quest_apply::apply_runtime_lua_commands;
     use common::db::ConnCallExt;
@@ -11450,7 +11445,7 @@ async fn fieldcraft_leve_progress_gated_on_accepted_flag() {
 /// a full BattleNpc + zone setup.
 #[tokio::test]
 async fn battlecraft_leve_progress_ticks_on_kill() {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::leve::ACCEPTED_FLAG_BIT;
     use crate::runtime::quest_apply::advance_battlecraft_leves;
     use common::db::ConnCallExt;
@@ -12141,7 +12136,7 @@ async fn setup_completed_leve(
     Arc<ActorRegistry>,
     Arc<crate::lua::LuaEngine>,
 ) {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::leve::{ACCEPTED_FLAG_BIT, COMPLETED_FLAG_BIT};
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use common::db::ConnCallExt;
@@ -12277,7 +12272,7 @@ async fn hand_in_battlecraft_enlisted_grants_gil_and_seals() {
 /// no-op — no rewards, journal untouched.
 #[tokio::test]
 async fn hand_in_incomplete_leve_is_noop() {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::leve::ACCEPTED_FLAG_BIT;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::runtime::quest_apply::apply_regional_leve_hand_in;
@@ -13678,8 +13673,8 @@ async fn apply_login_lua_command_routes_run_event_function_through_outbox() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ticker_survives_tutorial_state_and_drains_time_parks() {
     use crate::data::{ClientHandle, Session as MapSession};
-    use crate::lua::LuaEngine;
     use crate::lua::command::{CommandQueue, LuaCommand};
+    use crate::lua::LuaEngine;
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag, ActorRegistry};
     use crate::runtime::ticker::{GameTicker, TickerConfig};
     use crate::world_manager::WorldManager;
@@ -14875,10 +14870,10 @@ fn event_start_body(
     v.extend_from_slice(&0x2680_0000u32.to_le_bytes()); // serverCodes
     v.extend_from_slice(&0u32.to_le_bytes()); // unknown
     v.push(0); // event_type
-    // The client packs eventName into a FIXED 0x20-byte field; the LuaParam
-    // tail begins at name_start + 0x20 (see EventStartPacket::parse /
-    // read_fixed_field_ascii). Write it the same way so the synthetic packet
-    // matches the real wire format. (Garlemald-Server #46.)
+               // The client packs eventName into a FIXED 0x20-byte field; the LuaParam
+               // tail begins at name_start + 0x20 (see EventStartPacket::parse /
+               // read_fixed_field_ascii). Write it the same way so the synthetic packet
+               // matches the real wire format. (Garlemald-Server #46.)
     let mut name_field = [0u8; 0x20];
     let name_bytes = event_name.as_bytes();
     let n = name_bytes.len().min(0x1f); // leave room for the NUL terminator
@@ -16609,7 +16604,7 @@ async fn s4_2_real_director_full_sequence_kill_gate_to_warp() {
 ///     advances the quest to SEQ_005.
 #[tokio::test]
 async fn man0u0_seq000_tutorial_flags_and_exit_gate() {
-    use crate::actor::quest::{Quest, quest_actor_id};
+    use crate::actor::quest::{quest_actor_id, Quest};
     use crate::runtime::quest_apply::{
         apply_quest_start_sequence, fire_quest_on_push_via_command, fire_quest_on_talk_via_command,
     };
@@ -17918,8 +17913,8 @@ async fn reload_latch_holds_stale_position_updates_until_zone_in_ack() {
 /// condition; the stream-in must include its 0x0136 enable.
 #[tokio::test]
 async fn send_instance_update_enables_talk_condition() {
-    use crate::actor::Character;
     use crate::actor::event_conditions::{EventConditionList, TalkCondition};
+    use crate::actor::Character;
     use crate::data::{ClientHandle, Session as MapSession};
     use crate::runtime::actor_registry::{ActorHandle, ActorKindTag};
     use crate::zone::area::{ActorKind, StoredActor};
@@ -18125,8 +18120,8 @@ async fn runtime_drain_applies_player_set_npc_ls_glow() {
 /// fan-out (no-op for a non-quest object) and nothing happened.
 #[test]
 fn real_aetheryte_parent_on_event_started_opens_menu() {
-    use crate::lua::LuaEngine;
     use crate::lua::userdata::PlayerSnapshot;
+    use crate::lua::LuaEngine;
 
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
     let script_path = root.join("base/chara/npc/object/aetheryte/AetheryteParent.lua");
@@ -18183,8 +18178,8 @@ fn real_aetheryte_parent_on_event_started_opens_menu() {
 /// 110002 (the second-quest name-table entry added with this fix).
 #[test]
 fn real_aetheryte_parent_attunement_advances_man0l1() {
-    use crate::lua::LuaEngine;
     use crate::lua::userdata::{PlayerSnapshot, QuestStateSnapshot};
+    use crate::lua::LuaEngine;
 
     let root = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lua"));
     let script_path = root.join("base/chara/npc/object/aetheryte/AetheryteParent.lua");
@@ -18816,10 +18811,9 @@ async fn put_status(
         crate::status::StatusEffect::from_template(id, name, flags, 2, 0, false, true, true, 0, 0);
     e.duration = 600;
     let mut ob = crate::status::StatusOutbox::new();
-    assert!(
-        c.status_effects
-            .add_status_effect(e, source, 1_000, 0, &mut ob)
-    );
+    assert!(c
+        .status_effects
+        .add_status_effect(e, source, 1_000, 0, &mut ob));
 }
 
 async fn hp_of(registry: &ActorRegistry, id: u32) -> i16 {
@@ -19717,6 +19711,64 @@ async fn forget_actor_for_all_sessions_drops_respawned_monster() {
         rx2.try_recv().is_err(),
         "a session without it hears nothing"
     );
+}
+
+/// #1047: a monster that respawns while a player's zone-in bundle is still
+/// deferred (they just left its zone) is dropped from their list, but they
+/// get no RemoveActor in the middle of the load. A player still in the
+/// zone gets it as before.
+#[tokio::test]
+async fn forget_actor_sends_no_remove_during_deferred_zone_in() {
+    use crate::data::{ClientHandle, PendingZoneIn, Session as MapSession};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    let world = Arc::new(WorldManager::new());
+    let monster = 0x440A_00DB;
+
+    let (tx1, mut rx1) = mpsc::channel::<Vec<u8>>(8);
+    world.register_client(1, ClientHandle::new(1, tx1)).await;
+    let mut leaving = MapSession::new(1);
+    leaving.actor_instance_list.insert(monster);
+    leaving.pending_zone_in = Some(PendingZoneIn {
+        fire_at_unix_ms: u64::MAX,
+        spawn_type: 0,
+        commit_keep_list: true,
+        notify_private_area: false,
+    });
+    world.upsert_session(leaving).await;
+
+    let (tx2, mut rx2) = mpsc::channel::<Vec<u8>>(8);
+    world.register_client(2, ClientHandle::new(2, tx2)).await;
+    let mut staying = MapSession::new(2);
+    staying.actor_instance_list.insert(monster);
+    world.upsert_session(staying).await;
+
+    world.forget_actor_for_all_sessions(monster).await;
+
+    assert!(
+        !world
+            .session(1)
+            .await
+            .unwrap()
+            .actor_instance_list
+            .contains(&monster),
+        "the loading player forgets it too"
+    );
+    assert!(
+        rx1.try_recv().is_err(),
+        "no RemoveActor inside the deferred zone-in window"
+    );
+    assert!(
+        !world
+            .session(2)
+            .await
+            .unwrap()
+            .actor_instance_list
+            .contains(&monster),
+        "the player in the zone forgets it"
+    );
+    assert!(rx2.try_recv().is_ok(), "and gets the RemoveActor");
 }
 
 /// A Toto-Rak copy entered as a party: the owner and one of the copy's
