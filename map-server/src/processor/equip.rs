@@ -173,6 +173,16 @@ fn graphic_slots(equip_slot: u16) -> &'static [(usize, Option<&'static str>)] {
     }
 }
 
+/// The gear slots to redraw for changed ones. The off hand goes with the main
+/// hand: its model can be the main hand's second one.
+fn slots_to_redraw(changed: &[u16]) -> Vec<u16> {
+    let mut slots = changed.to_vec();
+    if slots.contains(&SLOT_MAINHAND) && !slots.contains(&SLOT_OFFHAND) {
+        slots.push(SLOT_OFFHAND);
+    }
+    slots
+}
+
 /// Pack item graphics into an appearance id (Meteor `Player.GraphicChange`).
 fn pack_graphic((weapon, equipment, variant, color): (u32, u32, u32, u32)) -> u32 {
     let mixed = if weapon == 0 {
@@ -636,7 +646,8 @@ impl PacketProcessor {
     }
 
     /// The graphic a gear slot shows now: its item, or what shows through
-    /// when it's empty (the undershirt under no body, bare hands and feet).
+    /// when it's empty (the undershirt under no body, bare hands and feet,
+    /// the second model of a main hand drawn as two).
     async fn gear_graphic(&self, player_id: u32, class_id: u8, equip_slot: u16) -> u32 {
         let item_graphic = |slot: u16| async move {
             match self.db.equipped_item(player_id, class_id, slot).await {
@@ -657,6 +668,11 @@ impl PacketProcessor {
             SLOT_BODY => item_graphic(SLOT_UNDERSHIRT).await.unwrap_or(0),
             SLOT_LEGS => item_graphic(SLOT_UNDERGARMENT).await.unwrap_or(0),
             SLOT_HANDS | SLOT_FEET => BARE_GRAPHIC,
+            // Fist weapons and bows are one item drawn as two models (#777).
+            SLOT_OFFHAND => item_graphic(SLOT_MAINHAND)
+                .await
+                .and_then(common::weapon_model::second_weapon_model)
+                .unwrap_or(0),
             _ => 0,
         }
     }
@@ -665,7 +681,7 @@ impl PacketProcessor {
     /// 0x00D6 appearance broadcast.
     async fn redraw_gear(&self, player_id: u32, class_id: u8, equip_slots: &[u16]) {
         let mut changes: Vec<(usize, Option<&'static str>, u32)> = Vec::new();
-        for &equip_slot in equip_slots {
+        for equip_slot in slots_to_redraw(equip_slots) {
             let targets = match equip_slot {
                 SLOT_UNDERSHIRT => graphic_slots(SLOT_BODY),
                 SLOT_UNDERGARMENT => graphic_slots(SLOT_LEGS),
@@ -764,6 +780,45 @@ mod tests {
         assert_eq!(pack_graphic((1, 2, 3, 4)), 1 << 20 | 2 << 10 | 3);
         // gear folds the color into the variant
         assert_eq!(pack_graphic((0, 2, 3, 4)), 2 << 10 | (3 << 5 | 4));
+    }
+
+    #[test]
+    fn a_new_main_hand_redraws_the_off_hand_too() {
+        assert_eq!(
+            slots_to_redraw(&[SLOT_MAINHAND]),
+            [SLOT_MAINHAND, SLOT_OFFHAND]
+        );
+        assert_eq!(slots_to_redraw(&[SLOT_HEAD]), [SLOT_HEAD]);
+        assert_eq!(slots_to_redraw(&DRAWN_SLOTS), DRAWN_SLOTS);
+    }
+
+    /// Every fist weapon in the item table is drawn as a right and a left
+    /// model, every bow with a quiver, and no other weapon with a second
+    /// model (#777).
+    #[tokio::test]
+    async fn every_fist_weapon_and_bow_has_its_second_model() {
+        use common::weapon_model::second_weapon_model;
+        let db = open_db().await;
+        let (mut fists, mut bows) = (0, 0);
+        for r in db.load_gear_rows().await.expect("gear rows").iter() {
+            let Some(graphic) = db.item_graphics(r.catalog_id).await.expect("graphics") else {
+                continue;
+            };
+            let main = pack_graphic(graphic);
+            let second = second_weapon_model(main);
+            match weapon_class(r.catalog_id) {
+                Some(2) => {
+                    fists += 1;
+                    assert_eq!(second, Some(main + (1 << 20)), "fists {}", r.catalog_id);
+                }
+                Some(7) => {
+                    bows += 1;
+                    assert_eq!(second.map(|s| s >> 20), Some(226), "bow {}", r.catalog_id);
+                }
+                _ => assert_eq!(second, None, "{}", r.catalog_id),
+            }
+        }
+        assert!(fists > 50 && bows > 50, "fists {fists} bows {bows}");
     }
 
     /// Every class and job (`player.lua` `initClassItems`), with its

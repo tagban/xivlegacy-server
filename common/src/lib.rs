@@ -48,6 +48,7 @@ pub mod subpacket;
 pub mod test_db;
 pub mod test_tmp;
 pub mod utils;
+pub mod weapon_model;
 
 pub use blowfish::Blowfish;
 pub use error::PacketError;

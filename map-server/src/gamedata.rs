@@ -240,7 +240,8 @@ impl AppearanceFull {
             | ((self.hair_style as u32) << 10); // HIGHLIGHT_HAIR
         ids[4] = self.voice as u32; // VOICE
         ids[5] = self.main_hand; // MAINHAND
-        ids[6] = self.off_hand; // OFFHAND
+        // OFFHAND: the left fist or quiver goes with the main hand (#777)
+        ids[6] = common::weapon_model::off_hand_graphic(self.main_hand, self.off_hand);
         // 7..11 unused in the load path (SPMAINHAND..POUCH)
         ids[12] = self.head; // HEADGEAR
         ids[13] = self.body; // BODYGEAR
