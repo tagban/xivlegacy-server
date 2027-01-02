@@ -36,11 +36,13 @@ AIRSHIP_PASS_ITEMID	= 11000209;
 LIMSA_LANDING		= {133, -442.0, 21.0, 179.0, 1.57};
 
 function onStart(player, quest)	
+	player:GetItemPackage(INVENTORY_KEYITEMS):AddItem(AIRSHIP_PASS_ITEMID, 1, 1);
 	player:SendGameMessage(GetWorldMaster(), 25117, 0x20, AIRSHIP_PASS_ITEMID); -- You obtain a Airship Pass (ULD-LMS).
 	quest:StartSequence(SEQ_000);
 end
 
-function onFinish(player, quest)
+function onFinish(player, quest, completed)
+	returnQuestItems(player, quest, completed);
 end
 
 function onStateChange(player, quest, sequence)	
@@ -78,6 +80,8 @@ function onTalk(player, quest, npc, eventName)
 			-- He takes the pass ("Your vessel will arrive shortly") and you
 			-- fly to Limsa, as a bought ticket does.
             callClientFunction(player, "delegateEvent", player, quest, "processEvent_005");
+			-- A save from before the pass was a real item holds none: it flies all the same.
+			player:GetItemPackage(INVENTORY_KEYITEMS):RemoveItem(AIRSHIP_PASS_ITEMID, 1);
 			quest:StartSequence(SEQ_001);
 			player:EndEvent();
 			GetWorldManager():DoZoneChange(player, LIMSA_LANDING[1], nil, 0, SPAWN_LOADING1,
@@ -107,7 +111,8 @@ function onTalk(player, quest, npc, eventName)
 end
 
 function getJournalInformation(player, quest)
-	return quest:GetSequence() == SEQ_000 and 1 or 0, 0, 0, 0, 0;
+	-- Quest Items (#995): slot 1 the pass while held.
+	return player:GetItemPackage(INVENTORY_KEYITEMS):HasItem(AIRSHIP_PASS_ITEMID) and 1 or 0, 0, 0, 0, 0;
 end
 
 function getJournalMapMarkerList(player, quest)
