@@ -1497,18 +1497,15 @@ INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`
 (27711, 1090327, 'com0l5_clearing', 130, '', 0, 1040.0, 52.6, -850.0, 0.0, 0, 0, NULL),
 (27712, 1001568, 'com0l5_merlwyb', 130, '', 0, 1030.0, 53.0, -852.0, 1.57, 0, 0, NULL),
 (27713, 1500204, 'com0l5_urianger', 130, '', 0, 1030.0, 54.0, -846.0, 1.57, 0, 0, NULL),
-(27714, 1000185, 'com0l5_thancred', 232, '', 0, 158.5, 0.0, -183.5, 1.57, 0, 0, NULL),
 (27715, 1000706, 'com0l5_corsair_free', 232, '', 0, 159.0, 0.0, -189.0, 1.57, 0, 0, NULL),
 (27716, 1000707, 'com0l5_corsair_saltwife', 232, '', 0, 162.0, 0.0, -189.0, 1.57, 0, 0, NULL),
 (27717, 1000095, 'com0l5_barracuda_knight', 232, '', 0, 153.0, 0.0, -177.0, 1.57, 0, 0, NULL);
 INSERT INTO `server_spawn_locations` (`id`, `actorClassId`, `uniqueId`, `zoneId`, `privateAreaName`, `privateAreaLevel`, `positionX`, `positionY`, `positionZ`, `rotation`, `actorState`, `animationId`, `customDisplayName`) VALUES
-(27718, 1000185, 'com0g5_thancred_stage', 206, '', 0, -96.5, 9.96, -1636.5, 0.0, 0, 0, NULL),
 (27719, 1000851, 'com0g5_stalwart_wailer', 206, '', 0, -89.56, 11.3, -1631.43, 3.14, 0, 0, NULL),
 (27720, 1001896, 'com0g5_serpent_captain', 206, '', 0, -86.71, 11.96, -1626.99, 3.14, 0, 0, NULL),
 (27721, 1000743, 'com0g5_wise_conjurer', 206, '', 0, -105.65, 13.4, -1621.75, 3.14, 0, 0, NULL),
 (27722, 1000422, 'com0g5_flustered_mother', 206, '', 0, -102.63, 11.96, -1626.77, 3.14, 0, 0, NULL),
 (27723, 1000424, 'com0g5_excited_child', 206, '', 0, -99.56, 11.79, -1626.44, 3.14, 0, 0, NULL),
-(27724, 1000185, 'com0g5_thancred_rootslake', 154, '', 0, 1416.5, -0.49, 1167.5, 1.57, 0, 0, NULL),
 (27725, 1500204, 'com0g5_urianger_rootslake', 154, '', 0, 1412.5, -0.29, 1172.0, 1.57, 0, 0, NULL),
 (27726, 1090328, 'com0u5_ferry_docks', 172, '', 0, -1620.0, 59.5, 248.0, 0.0, 0, 0, NULL),
 (27727, 1000185, 'com0u5_thancred_docks', 172, '', 0, -1614.0, 58.7, 248.5, -1.57, 0, 0, NULL),

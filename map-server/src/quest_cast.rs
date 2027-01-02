@@ -264,4 +264,75 @@ mod tests {
         tag_actor(lewin, LEWIN, &[]);
         assert!(!hidden(lewin, &nobody));
     }
+
+    /// No quest cast stands on another named NPC (#1033). Two spawns of the
+    /// same zone and private area closer than half a yalm, at least one of
+    /// them behind quest gates, are drawn one inside the other whenever
+    /// both show. Unnamed actors (push triggers, doors) may share a spot.
+    #[test]
+    fn no_quest_cast_stands_on_another_named_npc() {
+        let spawns = include_str!("../../common/sql/data/server_spawn_locations.sql");
+        let gates = include_str!("../../common/sql/data/server_spawn_location_quests.sql");
+        let classes = include_str!("../../common/sql/data/gamedata_actor_class.sql");
+
+        let named: HashSet<u32> = classes
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.strip_prefix('(')?.splitn(4, ", ").collect();
+                (f.len() == 4 && f[2] != "0").then(|| f[0].parse().ok())?
+            })
+            .collect();
+        let gated: HashSet<u32> = gates
+            .lines()
+            .filter_map(|l| l.strip_prefix('(')?.split(", ").next()?.parse().ok())
+            .collect();
+
+        struct Spawn<'a> {
+            id: u32,
+            name: &'a str,
+            place: (&'a str, &'a str, &'a str),
+            at: (f32, f32, f32),
+        }
+        let rows: Vec<Spawn> = spawns
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.strip_prefix('(')?.split(", ").collect();
+                let class: u32 = f.get(1)?.parse().ok()?;
+                if f.len() < 9 || !named.contains(&class) {
+                    return None;
+                }
+                let num = |s: &str| s.parse::<f32>().ok();
+                Some(Spawn {
+                    id: f[0].parse().ok()?,
+                    name: f[2],
+                    place: (f[3], f[4], f[5]),
+                    at: (num(f[6])?, num(f[7])?, num(f[8])?),
+                })
+            })
+            .collect();
+        assert!(rows.len() > 1000, "read the spawn rows ({})", rows.len());
+
+        let mut clashes = Vec::new();
+        for (i, a) in rows.iter().enumerate() {
+            for b in &rows[i + 1..] {
+                if a.place != b.place || !(gated.contains(&a.id) || gated.contains(&b.id)) {
+                    continue;
+                }
+                let d = ((a.at.0 - b.at.0).powi(2)
+                    + (a.at.1 - b.at.1).powi(2)
+                    + (a.at.2 - b.at.2).powi(2))
+                .sqrt();
+                if d < 0.5 {
+                    clashes.push(format!(
+                        "{} {} / {} {} ({d:.2})",
+                        a.id, a.name, b.id, b.name
+                    ));
+                }
+            }
+        }
+        assert!(
+            clashes.is_empty(),
+            "quest casts on other NPCs: {clashes:#?}"
+        );
+    }
 }
