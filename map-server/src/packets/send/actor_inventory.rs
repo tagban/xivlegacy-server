@@ -605,6 +605,11 @@ fn wire_tag(item: &InventoryItem) -> Option<crate::data::ItemTag> {
 const TAG_EXCLUSIVE: u8 = 0x03;
 /// Meteor's TAG_DEALING: the item is up for sale in a bazaar.
 const TAG_DEALING: u8 = 0xC9;
+/// Meteor's TAG_ATTACHED: the item a wanted listing asks for.
+const TAG_ATTACHED: u8 = 0xCA;
+/// Meteor's DEALINGMODE_REFERENCED: a wanted listing's reward, pointing
+/// at the wanted row.
+const DEALINGMODE_REFERENCED: u8 = 1;
 /// Meteor's DEALINGMODE_PRICED.
 const DEALINGMODE_PRICED: u8 = 2;
 
@@ -628,13 +633,29 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     // A bazaar listing goes out as Meteor's `SetSelling`: dealing mode 2
     // (priced), the price in dealingAttached2, tag 0xC9 with the bazaar
     // kind as its value.
+    // A wanted listing's reward goes out as Meteor's `SetAsOfferTo`:
+    // dealing mode 1 (referenced), the wanted row's `(package << 16) |
+    // slot` in dealingAttached1. The wanted row itself as `SetSeeking`:
+    // tag 0xCA and no dealing (#914 stage 2).
     let listed = item.tag.bazaar_mode != 0;
+    let offer = listed && item.tag.bazaar_attached != 0;
     c.write_u8(0).unwrap(); // dealingVal
-    c.write_u8(if listed { DEALINGMODE_PRICED } else { 0 })
-        .unwrap(); // dealingMode
-    c.write_u32::<LittleEndian>(0).unwrap(); // dealingAttached1
-    c.write_u32::<LittleEndian>(if listed { item.tag.bazaar_price } else { 0 })
-        .unwrap(); // dealingAttached2
+    c.write_u8(if offer {
+        DEALINGMODE_REFERENCED
+    } else if listed {
+        DEALINGMODE_PRICED
+    } else {
+        0
+    })
+    .unwrap(); // dealingMode
+    c.write_u32::<LittleEndian>(if offer { item.tag.bazaar_attached } else { 0 })
+        .unwrap(); // dealingAttached1
+    c.write_u32::<LittleEndian>(if listed && !offer {
+        item.tag.bazaar_price
+    } else {
+        0
+    })
+    .unwrap(); // dealingAttached2
     c.write_i32::<LittleEndian>(item.tag.trade_quantity)
         .unwrap(); // dealingAttached3
     // tags[4] + tagValues[4] — 8 bytes total. NOTE: pmeteor's
@@ -650,7 +671,14 @@ fn encode_item(item: &InventoryItem) -> Vec<u8> {
     //   Untradable (#915).
     // tags[2..3] = 0 (reserved per pmeteor's only-tags[0]/[1]-set
     //   convention).
-    c.write_u8(if listed { TAG_DEALING } else { 0 }).unwrap(); // tags[0]
+    c.write_u8(if item.tag.bazaar_wanted {
+        TAG_ATTACHED
+    } else if listed {
+        TAG_DEALING
+    } else {
+        0
+    })
+    .unwrap(); // tags[0]
     let exclusive = if is_exclusive_item(item.item_id) {
         TAG_EXCLUSIVE
     } else {
@@ -779,6 +807,8 @@ mod tests {
                 trade_quantity: 0,
                 bazaar_mode: 0,
                 bazaar_price: 0,
+                bazaar_attached: 0,
+                bazaar_wanted: false,
             },
             ..InventoryItem::default()
         };

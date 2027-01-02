@@ -40,6 +40,7 @@ mod atomos;
 mod autotranslate;
 mod battle;
 mod bazaar_plan;
+mod bazaar_wanted;
 mod bug_report;
 mod command_actors;
 mod command_permissions;

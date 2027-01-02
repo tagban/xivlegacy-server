@@ -20,6 +20,9 @@
 //!
 //! The buyer pays the listed total; the seller gets the total less
 //! `floor(total * tax / 100)`, worked out once on the total, in i64.
+//!
+//! Wanted listings (stage 2, kind 20) are planned in
+//! [`crate::bazaar_wanted`] with the same writes.
 
 use crate::data::InventoryItem;
 use crate::inventory::CAP_BAZAAR;
@@ -44,8 +47,9 @@ pub enum BazaarRefusal {
     /// (another item, fewer than asked, not listed, another kind or price):
     /// the window is out of date.
     Gone,
-    /// A kind that isn't a gil listing (the seek kinds 20/30/40 are
-    /// stage 2), or a quantity the kind doesn't allow.
+    /// A kind this path doesn't take (a wanted listing's reward through
+    /// the gil-listing path, or the seek kinds 30/40), or a quantity the
+    /// kind doesn't allow.
     BadRequest,
     /// A price of 0 or less, or a total past the gil cap.
     BadPrice,
@@ -67,6 +71,19 @@ pub enum BazaarRefusal {
     NotEnoughGil,
     /// The seller's gil would pass the cap.
     SellerGilCap,
+    /// Filling a wanted listing with another item, another quality or
+    /// another quantity than it seeks.
+    NotWanted,
+    /// Taking a gil-reward listing down would put the asker's gil past the
+    /// cap.
+    TakeDownGilCap,
+    /// Filling a gil-reward listing would put the filler's gil past the cap.
+    FillerGilCap,
+    /// The asker's bag has no room for the item they asked for.
+    AskerBagFull,
+    /// A Unique item can't be sought: the asker holds the one they point
+    /// at.
+    UniqueWanted,
 }
 
 /// One write, applied in order by the database layer. Every write names
@@ -139,6 +156,28 @@ pub enum Write {
         pkg: u16,
         reason: &'static str,
     },
+    /// A new wanted listing (`characters_bazaar_wanted`).
+    NewWanted {
+        owner: u32,
+        item_id: u32,
+        quality: u8,
+        quantity: i32,
+        reward_gil: i64,
+        reward: RewardRef,
+    },
+    /// A wanted listing leaves; it must be `owner`'s.
+    DeleteWanted { id: u64, owner: u32 },
+}
+
+/// The item reward of a new wanted listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RewardRef {
+    /// A gil reward.
+    None,
+    /// This row (moved whole into bag 7).
+    Row(u64),
+    /// The row the last `NewRow` of this change made (part of a stack).
+    LastNewRow,
 }
 
 /// One player's packages, read under lock.
@@ -151,6 +190,8 @@ pub struct Packages {
     pub bazaar: Vec<InventoryItem>,
     /// Currency (package 99).
     pub currency: Vec<InventoryItem>,
+    /// Wanted listings, oldest first.
+    pub wanted: Vec<crate::bazaar_wanted::Wanted>,
 }
 
 impl Packages {
@@ -162,14 +203,20 @@ impl Packages {
             .sum()
     }
 
-    fn gil_row(&self) -> Option<u64> {
+    /// Bag 7 rows the client is sent: the real rows and every wanted
+    /// listing's wire-only rows. At most [`CAP_BAZAAR`].
+    pub fn rows_used(&self) -> usize {
+        crate::bazaar_wanted::rows_used(self.bazaar.len(), &self.wanted)
+    }
+
+    pub(crate) fn gil_row(&self) -> Option<u64> {
         self.currency
             .iter()
             .find(|r| r.item_id == GIL_ITEM_ID)
             .map(|r| r.unique_id)
     }
 
-    fn free_currency_slot(&self) -> u16 {
+    pub(crate) fn free_currency_slot(&self) -> u16 {
         let mut used: Vec<u16> = self.currency.iter().map(|r| r.slot).collect();
         used.sort_unstable();
         (0u16..)
@@ -240,7 +287,7 @@ pub fn tax_on(total: i64, percent: u8) -> i64 {
 /// from, when it leaves its package whole (it moves in, or is deleted if
 /// the top-ups used it up); None makes a new row for the rest.
 #[allow(clippy::too_many_arguments)]
-fn place_into_bag(
+pub(crate) fn place_into_bag(
     bag: &[InventoryItem],
     owner: u32,
     item_id: u32,
@@ -322,7 +369,7 @@ fn place_into_bag(
 }
 
 /// Close the hole a row leaves in `rows` (owner's package `pkg`).
-fn pack(rows: &[InventoryItem], removed: u64, owner: u32, pkg: u16) -> Vec<Write> {
+pub(crate) fn pack(rows: &[InventoryItem], removed: u64, owner: u32, pkg: u16) -> Vec<Write> {
     realign_after_remove(rows, &[], &[removed])
         .moved
         .iter()
@@ -359,6 +406,10 @@ pub fn plan_list(
 
     // Already listed: a new kind and price for the whole listing.
     if let Some(row) = p.bazaar.iter().find(|r| r.unique_id == req.server_item_id) {
+        // A wanted listing's reward isn't for sale.
+        if row.tag.bazaar_mode == crate::bazaar_wanted::MODE_WANTED {
+            return Err(BazaarRefusal::BadRequest);
+        }
         if row.slot != req.slot || row.quantity != req.quantity {
             return Err(BazaarRefusal::Gone);
         }
@@ -387,7 +438,8 @@ pub fn plan_list(
     if !whole && row.tag.stored {
         return Err(BazaarRefusal::SplitWithModifiers);
     }
-    if p.bazaar.len() >= usize::from(CAP_BAZAAR) {
+    // Wanted listings' wire-only rows count: the client holds 10 rows.
+    if p.rows_used() >= usize::from(CAP_BAZAAR) {
         return Err(BazaarRefusal::BazaarFull);
     }
     let slot = p.bazaar.len() as u16;
@@ -442,6 +494,11 @@ pub fn plan_unlist(
         .iter()
         .find(|r| r.unique_id == server_item_id && r.slot == slot)
         .ok_or(BazaarRefusal::Gone)?;
+    // A wanted listing's reward comes down with its listing
+    // (`bazaar_wanted::plan_unseek`), never alone.
+    if row.tag.bazaar_mode == crate::bazaar_wanted::MODE_WANTED {
+        return Err(BazaarRefusal::BadRequest);
+    }
     let pkg7 = crate::inventory::PKG_BAZAAR;
     let mut writes = vec![Write::ClearDealing {
         server_item_id: row.unique_id,
@@ -655,6 +712,7 @@ mod tests {
                 listed(21, FLAX, 4, 1, MODE_UNIT, 50),
             ],
             currency: vec![gil(90, 1000)],
+            wanted: vec![],
         }
     }
 
@@ -664,6 +722,7 @@ mod tests {
             bag: vec![row(30, FLAX, 98, 0, 0)],
             bazaar: vec![],
             currency: vec![gil(91, 10_000)],
+            wanted: vec![],
         }
     }
 

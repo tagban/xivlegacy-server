@@ -8,6 +8,12 @@
 //! takes down, `BazaarTradeCommand` buys, `BazaarCheckCommand` opens the
 //! browse window (`processChackBazaar`), which then asks for the seller's
 //! bag 7 itself (0x0131, answered by [`show`]).
+//!
+//! Wanted listings (stage 2, kind 20; [`crate::bazaar_wanted`]): the same
+//! `BazaarDealCommand` lists one ([`seek`]), `BazaarUndealCommand` takes it
+//! down, and `BazaarTradeCommand` with an item from the bag fills it
+//! ([`fill`]). Bag 7 always goes out through `Database::bazaar_wire_rows`,
+//! which adds their wire-only rows.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -15,6 +21,7 @@ use std::sync::Mutex;
 use crate::bazaar_plan::{
     BazaarRefusal, BuyRequest, ListRequest, MODE_SET, MODE_SINGLE, MODE_UNIT,
 };
+use crate::bazaar_wanted::{FillRequest, MODE_WANTED, SeekRequest, SeekReward};
 use crate::data::InventoryItem;
 use crate::database::{BazaarDone, Database};
 use crate::inventory::{CAP_BAZAAR, PKG_BAZAAR, PKG_CURRENCY_CRYSTALS, PKG_NORMAL};
@@ -33,9 +40,21 @@ const MSG_CANT_TAKE_DOWN: u32 = 25112;
 const MSG_NOT_ENOUGH_GIL: u32 = 40252;
 const LOG_SYSTEM: u8 = 0x20;
 /// The line every bazaar command gives while bazaars are off, and for the
-/// seek kinds (stage 2). The same text as `BAZAAR_NOT_AVAILABLE` in
+/// seek kinds 30 and 40. The same text as `BAZAAR_NOT_AVAILABLE` in
 /// scripts/lua/global.lua.
 pub const NOT_YET: &str = "The bazaar isn't available yet.";
+/// A wanted listing's take-down past the gil cap.
+const TAKE_DOWN_GIL_CAP: &str =
+    "You can't take this listing down: its gil would put you over the gil limit.";
+/// A fill that would put the filler past the gil cap.
+const FILL_GIL_CAP: &str = "You can't fill this listing: its gil would put you over the gil limit.";
+/// A fill with another item, quality or count than sought.
+const NOT_WANTED: &str =
+    "That isn't what this listing seeks. The item, its quality and the count must all match.";
+/// The asker can't hold the item.
+const ASKER_BAG_FULL: &str = "That player can't hold any more items.";
+/// A Unique item can't be sought.
+const UNIQUE_WANTED: &str = "A unique item can't be sought in a bazaar.";
 
 /// Players whose bazaar has listings (the seller flag), kept as they log
 /// in, list, take down and sell.
@@ -217,7 +236,7 @@ pub async fn show(
         return;
     }
     let rows: Vec<InventoryItem> = match reachable(registry, world, viewer, seller).await {
-        Ok(()) => match db.get_item_package(seller, u32::from(PKG_BAZAAR)).await {
+        Ok(()) => match db.bazaar_wire_rows(seller).await {
             Ok(r) => r,
             Err(e) => {
                 tracing::error!(viewer, seller, error = %e, "bazaar: couldn't read the listings");
@@ -347,7 +366,7 @@ pub async fn deal(
         return;
     }
     let Some(req) = list_request(&a) else {
-        // A seek kind (20/30/40) or something else: not in stage 1.
+        // The seek kinds 30/40, or something else: not yet.
         tracing::info!(player, ?a, "bazaar: listing kind not supported yet");
         say(registry, world, player, NOT_YET).await;
         return;
@@ -379,6 +398,210 @@ pub async fn deal(
     }
 }
 
+/// What `BazaarDealCommand` passed for a wanted listing (kind 20),
+/// unchecked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SeekArgs {
+    pub mode: Option<i64>,
+    pub wanted_sid: Option<i64>,
+    pub wanted_package: Option<i64>,
+    pub wanted_slot: Option<i64>,
+    pub wanted_quantity: Option<i64>,
+    /// An item reward; None for gil.
+    pub reward_sid: Option<i64>,
+    pub reward_package: Option<i64>,
+    pub reward_slot: Option<i64>,
+    pub reward_quantity: Option<i64>,
+    /// A gil reward.
+    pub reward_gil: Option<i64>,
+}
+
+/// The wanted listing from the client's values: the item sought and an
+/// item reward both from the bag. None for anything else.
+pub fn seek_request(a: &SeekArgs) -> Option<SeekRequest> {
+    if a.mode? != i64::from(MODE_WANTED) || a.wanted_package? != i64::from(PKG_NORMAL) {
+        return None;
+    }
+    let reward = match (a.reward_sid, a.reward_gil) {
+        (None, Some(g)) => SeekReward::Gil(g),
+        (Some(sid), None) => {
+            if a.reward_package? != i64::from(PKG_NORMAL) {
+                return None;
+            }
+            SeekReward::Item {
+                sid: u64::try_from(sid).ok()?,
+                slot: u16::try_from(a.reward_slot?).ok()?,
+                quantity: i32::try_from(a.reward_quantity?).ok()?,
+            }
+        }
+        _ => return None,
+    };
+    Some(SeekRequest {
+        wanted_sid: u64::try_from(a.wanted_sid?).ok()?,
+        wanted_slot: u16::try_from(a.wanted_slot?).ok()?,
+        quantity: i32::try_from(a.wanted_quantity?).ok()?,
+        reward,
+    })
+}
+
+/// The line for a refusal, as a client text id or our own text.
+enum Line {
+    Text(u32),
+    Say(String),
+}
+
+fn refusal_line(why: &BazaarRefusal, verb: &str) -> Line {
+    match why {
+        BazaarRefusal::BazaarFull => Line::Text(MSG_BAZAAR_FULL),
+        BazaarRefusal::BagFull => Line::Text(MSG_CANT_TAKE_DOWN),
+        BazaarRefusal::NotEnoughGil => Line::Text(MSG_NOT_ENOUGH_GIL),
+        BazaarRefusal::Equipped(classes) => Line::Say(
+            crate::runtime::quest_apply::equipped_by_message(classes, verb),
+        ),
+        BazaarRefusal::TakeDownGilCap => Line::Say(TAKE_DOWN_GIL_CAP.into()),
+        BazaarRefusal::FillerGilCap => Line::Say(FILL_GIL_CAP.into()),
+        BazaarRefusal::NotWanted => Line::Say(NOT_WANTED.into()),
+        BazaarRefusal::AskerBagFull => Line::Say(ASKER_BAG_FULL.into()),
+        BazaarRefusal::UniqueWanted => Line::Say(UNIQUE_WANTED.into()),
+        _ => Line::Text(MSG_UNABLE),
+    }
+}
+
+async fn refuse(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    to: u32,
+    why: &BazaarRefusal,
+    verb: &str,
+) {
+    match refusal_line(why, verb) {
+        Line::Text(t) => tell(registry, world, to, t).await,
+        Line::Say(s) => say(registry, world, to, &s).await,
+    }
+}
+
+/// List a wanted listing (kind 20).
+pub async fn seek(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    player: u32,
+    a: SeekArgs,
+) {
+    if !crate::gameplay::current().player_bazaar {
+        say(registry, world, player, NOT_YET).await;
+        return;
+    }
+    let Some(req) = seek_request(&a) else {
+        tracing::info!(player, ?a, "bazaar: wanted listing with bad values");
+        tell(registry, world, player, MSG_UNABLE).await;
+        return;
+    };
+    match db.bazaar_seek(player, req).await {
+        Ok(Ok(done)) => {
+            tracing::info!(player, ?req, "bazaar: wanted listed");
+            resend(registry, world, db, &done, true, true).await;
+            update_flag(registry, world, db, player).await;
+        }
+        Ok(Err(why)) => {
+            tracing::info!(player, ?req, ?why, "bazaar: wanted listing refused");
+            refuse(registry, world, player, &why, "offered").await;
+        }
+        Err(e) => {
+            tracing::error!(player, ?req, error = %e, "bazaar: wanted listing failed");
+            tell(registry, world, player, MSG_UNABLE).await;
+            resend_owner(registry, world, db, player, true, true).await;
+        }
+    }
+}
+
+/// What `BazaarTradeCommand` passed when the buyer gives an item (filling
+/// a wanted listing), unchecked.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FillArgs {
+    pub asker: Option<i64>,
+    pub reward_sid: Option<i64>,
+    pub reward_slot: Option<i64>,
+    pub give_package: Option<i64>,
+    pub give_slot: Option<i64>,
+    pub quantity: Option<i64>,
+}
+
+/// Fill another player's wanted listing from the bag.
+pub async fn fill(
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    db: &Database,
+    player: u32,
+    a: FillArgs,
+) {
+    if !crate::gameplay::current().player_bazaar {
+        say(registry, world, player, NOT_YET).await;
+        return;
+    }
+    let parsed = (|| {
+        if a.give_package? != i64::from(PKG_NORMAL) {
+            return None;
+        }
+        Some((
+            u32::try_from(a.asker?).ok()?,
+            FillRequest {
+                reward_sid: u64::try_from(a.reward_sid?).ok()?,
+                reward_slot: u16::try_from(a.reward_slot?).ok()?,
+                give_slot: u16::try_from(a.give_slot?).ok()?,
+                quantity: i32::try_from(a.quantity?).ok()?,
+            },
+        ))
+    })();
+    let Some((asker, req)) = parsed else {
+        tracing::info!(player, ?a, "bazaar: fill with missing values");
+        tell(registry, world, player, MSG_UNABLE).await;
+        return;
+    };
+    if let Err(why) = reachable(registry, world, player, asker).await {
+        tracing::info!(
+            player,
+            asker,
+            ?why,
+            "bazaar: fill for a player who can't be browsed"
+        );
+        tell(registry, world, player, MSG_UNABLE).await;
+        show(registry, world, db, player, asker).await;
+        return;
+    }
+    match db.bazaar_fill(player, asker, req).await {
+        Ok(Ok(done)) => {
+            if let Some(p) = &done.fill {
+                tracing::info!(
+                    filler = player,
+                    asker,
+                    listing = p.listing.id,
+                    item = p.listing.item_id,
+                    quantity = p.listing.quantity,
+                    reward_gil = p.listing.reward_gil,
+                    reward_item = ?p.reward_item,
+                    "bazaar: wanted filled"
+                );
+            }
+            resend(registry, world, db, &done, true, true).await;
+            show(registry, world, db, player, asker).await;
+            update_flag(registry, world, db, asker).await;
+        }
+        Ok(Err(why)) => {
+            tracing::info!(filler = player, asker, ?req, ?why, "bazaar: fill refused");
+            refuse(registry, world, player, &why, "given").await;
+            show(registry, world, db, player, asker).await;
+        }
+        Err(e) => {
+            tracing::error!(filler = player, asker, ?req, error = %e, "bazaar: fill failed");
+            tell(registry, world, player, MSG_UNABLE).await;
+            resend_owner(registry, world, db, player, true, true).await;
+            resend_owner(registry, world, db, asker, true, true).await;
+            show(registry, world, db, player, asker).await;
+        }
+    }
+}
+
 /// Take a listing down. Works while bazaars are off, so nothing stays
 /// stuck in bag 7.
 pub async fn undeal(
@@ -399,17 +622,13 @@ pub async fn undeal(
     match db.bazaar_unlist(player, sid, slot).await {
         Ok(Ok(done)) => {
             tracing::info!(player, sid, "bazaar: taken down");
-            resend(registry, world, db, &done, true, false).await;
+            // Currency too: a wanted listing's held gil comes back.
+            resend(registry, world, db, &done, true, true).await;
             update_flag(registry, world, db, player).await;
         }
         Ok(Err(why)) => {
             tracing::info!(player, sid, ?why, "bazaar: take-down refused");
-            let text = if why == BazaarRefusal::BagFull {
-                MSG_CANT_TAKE_DOWN
-            } else {
-                MSG_UNABLE
-            };
-            tell(registry, world, player, text).await;
+            refuse(registry, world, player, &why, "taken down").await;
         }
         Err(e) => {
             tracing::error!(player, sid, error = %e, "bazaar: take-down failed");
@@ -590,7 +809,12 @@ async fn send_packages(
     }
     let mut subs = Vec::new();
     for (pkg, old_len) in wanted {
-        let rows = match db.get_item_package(owner, u32::from(pkg)).await {
+        let rows = if pkg == PKG_BAZAAR {
+            db.bazaar_wire_rows(owner).await
+        } else {
+            db.get_item_package(owner, u32::from(pkg)).await
+        };
+        let rows = match rows {
             Ok(r) => r,
             Err(e) => {
                 tracing::error!(owner, pkg, error = %e, "bazaar: couldn't re-read a package; not sent");
@@ -756,6 +980,82 @@ mod tests {
         row.tag.bazaar_mode = MODE_UNIT;
         remember_seen(9_001, 2, &[row]);
         assert_eq!(seen(9_001, 2, 486), Some((MODE_UNIT, 300)));
+    }
+
+    fn seek_args(reward_sid: Option<i64>, reward_gil: Option<i64>) -> SeekArgs {
+        SeekArgs {
+            mode: Some(20),
+            wanted_sid: Some(331),
+            wanted_package: Some(0),
+            wanted_slot: Some(48),
+            wanted_quantity: Some(3),
+            reward_sid,
+            reward_package: Some(0),
+            reward_slot: Some(7),
+            reward_quantity: Some(1),
+            reward_gil,
+        }
+    }
+
+    #[test]
+    fn a_wanted_listing_is_kind_20_from_the_bag_with_gil_or_an_item() {
+        assert_eq!(
+            seek_request(&seek_args(None, Some(200))).map(|r| r.reward),
+            Some(SeekReward::Gil(200))
+        );
+        assert_eq!(
+            seek_request(&seek_args(Some(284), None)).map(|r| r.reward),
+            Some(SeekReward::Item {
+                sid: 284,
+                slot: 7,
+                quantity: 1
+            })
+        );
+        // both, neither, another kind, another package
+        assert!(seek_request(&seek_args(Some(284), Some(200))).is_none());
+        assert!(seek_request(&seek_args(None, None)).is_none());
+        for m in [11, 30, 40] {
+            let a = SeekArgs {
+                mode: Some(m),
+                ..seek_args(None, Some(1))
+            };
+            assert!(seek_request(&a).is_none(), "{m}");
+        }
+        let key_item = SeekArgs {
+            wanted_package: Some(100),
+            ..seek_args(None, Some(1))
+        };
+        assert!(seek_request(&key_item).is_none());
+        let reward_from_gear = SeekArgs {
+            reward_package: Some(7),
+            ..seek_args(Some(284), None)
+        };
+        assert!(seek_request(&reward_from_gear).is_none());
+    }
+
+    /// Every refusal the player can cause gets a line that says why.
+    #[test]
+    fn wanted_refusals_say_why() {
+        for (why, text) in [
+            (BazaarRefusal::TakeDownGilCap, TAKE_DOWN_GIL_CAP),
+            (BazaarRefusal::FillerGilCap, FILL_GIL_CAP),
+            (BazaarRefusal::NotWanted, NOT_WANTED),
+            (BazaarRefusal::AskerBagFull, ASKER_BAG_FULL),
+            (BazaarRefusal::UniqueWanted, UNIQUE_WANTED),
+        ] {
+            assert!(
+                matches!(refusal_line(&why, "x"), Line::Say(s) if s == text),
+                "{why:?}"
+            );
+        }
+        assert!(matches!(
+            refusal_line(&BazaarRefusal::BazaarFull, "x"),
+            Line::Text(MSG_BAZAAR_FULL)
+        ));
+        assert!(matches!(
+            refusal_line(&BazaarRefusal::NotEnoughGil, "x"),
+            Line::Text(MSG_NOT_ENOUGH_GIL)
+        ));
     }
 
     #[test]

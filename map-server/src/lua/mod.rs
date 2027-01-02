@@ -1786,8 +1786,9 @@ mod tests {
     }
 
     /// The bazaar commands (#914) pass the client's values to the server
-    /// unchanged, and end the event. Seek listings (stage 2) get the "not
-    /// yet" line and nothing else. (The server's checks are tested in
+    /// unchanged, and end the event: listings for gil and wanted listings
+    /// (kind 20) alike. Kinds 30 and 40 get the "not yet" line and nothing
+    /// else. (The server's checks are tested in
     /// `bazaar_plan`, `database::bazaar` and `runtime::bazaar_apply`.)
     #[test]
     fn bazaar_commands_hand_the_client_values_to_the_server() {
@@ -1866,7 +1867,7 @@ mod tests {
             ),
             "{cmds:?}"
         );
-        for seek in [20, 30, 40] {
+        for seek in [30, 40] {
             let cmds = deal(seek);
             assert_eq!(cmds.len(), 2, "{seek}: {cmds:?}");
             assert!(
@@ -1878,6 +1879,90 @@ mod tests {
                 "{seek}: {cmds:?}"
             );
         }
+
+        // Wanted (kind 20) for gil, as the client sent it: 3 of the Flax at
+        // bag slot 48 for 200 gil (type9ItemIds.item1 = the Flax's id).
+        let ids2 = |lua: &mlua::Lua, a: i64, b: i64| {
+            let t = lua.create_table().unwrap();
+            t.set("item1", a).unwrap();
+            t.set("item2", b).unwrap();
+            mlua::Value::Table(t)
+        };
+        let cmds = run("BazaarDealCommand", &|lua| {
+            mlua::MultiValue::from_vec(vec![
+                int(1_000_001),
+                item_ref(lua, 0, 48),
+                int(20),
+                nil.clone(),
+                int(7),
+                int(200),
+                int(3),
+                nil.clone(),
+                nil.clone(),
+                ids2(lua, 331, 0),
+            ])
+        });
+        assert!(
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::BazaarSeek {
+                        player_id: 7,
+                        args: crate::runtime::bazaar_apply::SeekArgs {
+                            mode: Some(20),
+                            wanted_sid: Some(331),
+                            wanted_package: Some(0),
+                            wanted_slot: Some(48),
+                            wanted_quantity: Some(3),
+                            reward_sid: None,
+                            reward_gil: Some(200),
+                            ..
+                        },
+                    },
+                    LuaCommand::EndEvent { .. }
+                ]
+            ),
+            "{cmds:?}"
+        );
+        // ... and for an item: the earring at slot 7 (id 284) for 1 Flax.
+        let cmds = run("BazaarDealCommand", &|lua| {
+            mlua::MultiValue::from_vec(vec![
+                item_ref(lua, 0, 7),
+                item_ref(lua, 0, 48),
+                int(20),
+                nil.clone(),
+                int(7),
+                int(1),
+                int(1),
+                nil.clone(),
+                nil.clone(),
+                ids2(lua, 284, 331),
+            ])
+        });
+        assert!(
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::BazaarSeek {
+                        player_id: 7,
+                        args: crate::runtime::bazaar_apply::SeekArgs {
+                            mode: Some(20),
+                            wanted_sid: Some(331),
+                            wanted_slot: Some(48),
+                            wanted_quantity: Some(1),
+                            reward_sid: Some(284),
+                            reward_package: Some(0),
+                            reward_slot: Some(7),
+                            reward_quantity: Some(1),
+                            reward_gil: None,
+                            ..
+                        },
+                    },
+                    LuaCommand::EndEvent { .. }
+                ]
+            ),
+            "{cmds:?}"
+        );
 
         // Buy: 1 of a unit listing at 50, seller 2.
         let cmds = run("BazaarTradeCommand", &|lua| {
@@ -1911,12 +1996,40 @@ mod tests {
             ),
             "{cmds:?}"
         );
-        // Selling an item to a seek listing: not yet.
+        // Filling a wanted listing: the reward row {seller 2, bag 7, slot 1}
+        // (id 487), 3 of the item at the filler's bag slot 3.
         let cmds = run("BazaarTradeCommand", &|lua| {
-            mlua::MultiValue::from_vec(vec![item_ref(lua, 7, 1), item_ref(lua, 0, 3)])
+            mlua::MultiValue::from_vec(vec![
+                item_ref(lua, 7, 1),
+                item_ref(lua, 0, 3),
+                int(3),
+                nil.clone(),
+                int(2),
+                int(1),
+                int(1_000_001),
+                int(1),
+                nil.clone(),
+                ids(lua, 487),
+            ])
         });
         assert!(
-            matches!(&cmds[0], LuaCommand::SendMessage { text, .. } if text == "The bazaar isn't available yet."),
+            matches!(
+                &cmds[..],
+                [
+                    LuaCommand::BazaarFill {
+                        player_id: 7,
+                        args: crate::runtime::bazaar_apply::FillArgs {
+                            asker: Some(2),
+                            reward_sid: Some(487),
+                            reward_slot: Some(1),
+                            give_package: Some(0),
+                            give_slot: Some(3),
+                            quantity: Some(3),
+                        },
+                    },
+                    LuaCommand::EndEvent { .. }
+                ]
+            ),
             "{cmds:?}"
         );
         assert!(

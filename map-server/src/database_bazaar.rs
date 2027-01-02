@@ -14,6 +14,9 @@
 //! change is planned from those rows by [`crate::bazaar_plan`], and every
 //! write checks the row it changes. The dealing row (the price) is written
 //! and removed in the same transaction as the move.
+//!
+//! Wanted listings (stage 2) are `characters_bazaar_wanted` rows, locked
+//! with the packages and planned by [`crate::bazaar_wanted`].
 
 use std::collections::{HashMap, HashSet};
 
@@ -25,7 +28,11 @@ use common::sql::{OptionalExtension, named_params};
 use super::{Database, read_package_rows};
 use crate::bazaar_plan::{
     BazaarRefusal, BuyPlan, BuyRequest, DEALING_MODE_PRICED, DEALING_TAG, ListRequest, Packages,
-    Write, plan_buy, plan_list, plan_unlist,
+    RewardRef, Write, plan_buy, plan_list, plan_unlist,
+};
+use crate::bazaar_wanted::{
+    FillPlan, FillRequest, SeekRequest, SeekReward, Wanted, names_listing, plan_fill, plan_seek,
+    plan_unseek,
 };
 use crate::inventory::{PKG_BAZAAR, PKG_CURRENCY_CRYSTALS, PKG_NORMAL};
 use crate::trade::GIL_ITEM_ID;
@@ -35,10 +42,13 @@ use crate::trade_swap::CatalogInfo;
 /// player (so the caller can clear slots past the new ends).
 #[derive(Debug, Clone, Default)]
 pub struct BazaarDone {
-    /// (owner, bag length, bazaar length) before the change.
+    /// (owner, bag length, bag 7 rows as the client has them) before the
+    /// change.
     pub before: Vec<(u32, usize, usize)>,
     /// For a buy: what was bought.
     pub buy: Option<BuyPlan>,
+    /// For a fill of a wanted listing: what changed hands.
+    pub fill: Option<FillPlan>,
 }
 
 type Outcome = std::result::Result<BazaarDone, BazaarRefusal>;
@@ -56,7 +66,28 @@ fn lock_packages(c: &common::sql::Conn, owner: u32) -> common::sql::Result<Packa
         bag: read_package_rows(c, owner, u32::from(PKG_NORMAL), true)?,
         bazaar: read_package_rows(c, owner, u32::from(PKG_BAZAAR), true)?,
         currency: read_package_rows(c, owner, u32::from(PKG_CURRENCY_CRYSTALS), true)?,
+        wanted: read_wanted(c, owner, true)?,
     })
+}
+
+/// `owner`'s wanted listings, oldest first (locked with `lock`).
+fn read_wanted(c: &common::sql::Conn, owner: u32, lock: bool) -> common::sql::Result<Vec<Wanted>> {
+    let lock = if lock { " FOR UPDATE" } else { "" };
+    let mut stmt = c.prepare(&format!(
+        r"SELECT id, itemId, quality, quantity, rewardGil, rewardServerItemId
+          FROM characters_bazaar_wanted WHERE characterId = :c ORDER BY id{lock}"
+    ))?;
+    stmt.query_map(named_params! { ":c": owner }, |r| {
+        Ok(Wanted {
+            id: r.get::<_, i64>(0)? as u64,
+            item_id: r.get::<_, i64>(1)? as u32,
+            quality: r.get::<_, i64>(2)? as u8,
+            quantity: r.get::<_, i64>(3)? as i32,
+            reward_gil: r.get::<_, i64>(4)?,
+            reward_row: r.get::<_, Option<i64>>(5)?.map(|v| v as u64),
+        })
+    })?
+    .collect()
 }
 
 fn catalog(c: &common::sql::Conn, item_id: u32) -> common::sql::Result<CatalogInfo> {
@@ -127,6 +158,8 @@ fn apply(
     let one = |n: usize| if n == 1 { Ok(()) } else { Err(changed()) };
     // A gil row made by an earlier write of this change.
     let mut new_gil_rows: HashMap<u32, u64> = HashMap::new();
+    // The row the last NewRow made (a wanted listing's split reward).
+    let mut last_new_row: Option<u64> = None;
     for w in writes {
         match w {
             Write::Relink {
@@ -187,6 +220,7 @@ fn apply(
                 if let Some((mode, price)) = dealing {
                     set_dealing(c, sid as u64, *mode, *price)?;
                 }
+                last_new_row = Some(sid as u64);
             }
             Write::DeleteRow {
                 server_item_id,
@@ -301,6 +335,38 @@ fn apply(
                 *pkg,
                 reason,
             )?,
+            Write::NewWanted {
+                owner,
+                item_id,
+                quality,
+                quantity,
+                reward_gil,
+                reward,
+            } => {
+                let reward_row = match reward {
+                    RewardRef::None => None,
+                    RewardRef::Row(sid) => Some(*sid),
+                    RewardRef::LastNewRow => Some(last_new_row.ok_or_else(changed)?),
+                };
+                c.execute(
+                    "INSERT INTO characters_bazaar_wanted \
+                     (characterId, itemId, quality, quantity, rewardGil, rewardServerItemId, createdAt) \
+                     VALUES (:o, :i, :ql, :q, :g, :r, :t)",
+                    named_params! {
+                        ":o": *owner,
+                        ":i": *item_id,
+                        ":ql": *quality,
+                        ":q": *quantity,
+                        ":g": *reward_gil,
+                        ":r": reward_row.map(|v| v as i64),
+                        ":t": common::utils::unix_timestamp() as i64,
+                    },
+                )?;
+            }
+            Write::DeleteWanted { id, owner } => one(c.execute(
+                "DELETE FROM characters_bazaar_wanted WHERE id = :id AND characterId = :o",
+                named_params! { ":id": *id as i64, ":o": *owner },
+            )?)?,
         }
     }
     Ok(())
@@ -362,8 +428,8 @@ impl Database {
                 apply(&tx, &writes, HashMap::from([(owner, p.gil())]), cap)?;
                 commit(tx, owner)?;
                 Ok(Ok(BazaarDone {
-                    before: vec![(owner, p.bag.len(), p.bazaar.len())],
-                    buy: None,
+                    before: vec![(owner, p.bag.len(), p.rows_used())],
+                    ..Default::default()
                 }))
             })
             .await?;
@@ -385,24 +451,41 @@ impl Database {
             .call_db(move |c| {
                 let tx = c.transaction()?;
                 let p = lock_packages(&tx, owner)?;
-                let Some(item_id) = p
-                    .bazaar
-                    .iter()
-                    .find(|r| r.unique_id == server_item_id)
-                    .map(|r| r.item_id)
-                else {
-                    return Ok(Err(BazaarRefusal::Gone));
+                let cap = gil_cap(&tx)?;
+                let writes = if names_listing(&p, server_item_id) {
+                    // A wanted listing, named by its reward or wanted row.
+                    let reward_item = crate::bazaar_wanted::find_listing(&p, server_item_id, slot)
+                        .and_then(|(w, _)| w.reward_row)
+                        .and_then(|sid| p.bazaar.iter().find(|r| r.unique_id == sid))
+                        .map(|r| r.item_id);
+                    let cat = match reward_item {
+                        Some(i) => catalog(&tx, i)?,
+                        None => catalog(&tx, GIL_ITEM_ID)?,
+                    };
+                    match plan_unseek(&p, server_item_id, slot, cat, bag_slots, cap) {
+                        Ok(w) => w,
+                        Err(why) => return Ok(Err(why)),
+                    }
+                } else {
+                    let Some(item_id) = p
+                        .bazaar
+                        .iter()
+                        .find(|r| r.unique_id == server_item_id)
+                        .map(|r| r.item_id)
+                    else {
+                        return Ok(Err(BazaarRefusal::Gone));
+                    };
+                    let cat = catalog(&tx, item_id)?;
+                    match plan_unlist(&p, server_item_id, slot, cat, bag_slots) {
+                        Ok(w) => w,
+                        Err(why) => return Ok(Err(why)),
+                    }
                 };
-                let cat = catalog(&tx, item_id)?;
-                let writes = match plan_unlist(&p, server_item_id, slot, cat, bag_slots) {
-                    Ok(w) => w,
-                    Err(why) => return Ok(Err(why)),
-                };
-                apply(&tx, &writes, HashMap::new(), gil_cap(&tx)?)?;
+                apply(&tx, &writes, HashMap::from([(owner, p.gil())]), cap)?;
                 commit(tx, owner)?;
                 Ok(Ok(BazaarDone {
-                    before: vec![(owner, p.bag.len(), p.bazaar.len())],
-                    buy: None,
+                    before: vec![(owner, p.bag.len(), p.rows_used())],
+                    ..Default::default()
                 }))
             })
             .await?;
@@ -461,20 +544,146 @@ impl Database {
                 commit(tx, buyer)?;
                 Ok(Ok(BazaarDone {
                     before: vec![
-                        (buyer, b.bag.len(), b.bazaar.len()),
-                        (seller, s.bag.len(), s.bazaar.len()),
+                        (buyer, b.bag.len(), b.rows_used()),
+                        (seller, s.bag.len(), s.rows_used()),
                     ],
                     buy: Some(plan),
+                    fill: None,
                 }))
             })
             .await?;
         Ok(out)
     }
 
-    /// Whether `owner` has anything listed (the seller flag).
+    /// Whether `owner` has anything listed, for sale or wanted (the
+    /// seller flag).
     pub async fn bazaar_is_selling(&self, owner: u32) -> Result<bool> {
-        let rows = self.get_item_package(owner, u32::from(PKG_BAZAAR)).await?;
-        Ok(rows.iter().any(|r| r.tag.bazaar_mode != 0))
+        Ok(self
+            .bazaar_wire_rows(owner)
+            .await?
+            .iter()
+            .any(|r| r.tag.bazaar_mode != 0 || r.tag.bazaar_wanted))
+    }
+
+    /// `owner`'s bag 7 as the client is sent it: the real rows and every
+    /// wanted listing's wire-only rows ([`crate::bazaar_wanted::layout`]).
+    pub async fn bazaar_wire_rows(&self, owner: u32) -> Result<Vec<crate::data::InventoryItem>> {
+        let out = self
+            .conn
+            .call_db(move |c| {
+                let real = read_package_rows(c, owner, u32::from(PKG_BAZAAR), false)?;
+                let wanted = read_wanted(c, owner, false)?;
+                Ok(crate::bazaar_wanted::layout(&real, &wanted))
+            })
+            .await?;
+        Ok(out)
+    }
+
+    /// List a wanted listing in `owner`'s bazaar (#914 stage 2).
+    pub async fn bazaar_seek(&self, owner: u32, req: SeekRequest) -> Result<Outcome> {
+        let out = self
+            .conn
+            .call_db(move |c| {
+                let tx = c.transaction()?;
+                let p = lock_packages(&tx, owner)?;
+                let Some(want) = p.bag.iter().find(|r| r.unique_id == req.wanted_sid) else {
+                    return Ok(Err(BazaarRefusal::Gone));
+                };
+                let wanted_cat = catalog(&tx, want.item_id)?;
+                let (reward_cat, equipped) = match req.reward {
+                    SeekReward::Gil(_) => (catalog(&tx, GIL_ITEM_ID)?, Vec::new()),
+                    SeekReward::Item { sid, .. } => {
+                        let Some(r) = p.bag.iter().find(|r| r.unique_id == sid) else {
+                            return Ok(Err(BazaarRefusal::Gone));
+                        };
+                        (catalog(&tx, r.item_id)?, equipped_classes(&tx, owner, sid)?)
+                    }
+                };
+                let cap = gil_cap(&tx)?;
+                let writes = match plan_seek(&p, &req, wanted_cat, reward_cat, &equipped, cap) {
+                    Ok(w) => w,
+                    Err(why) => return Ok(Err(why)),
+                };
+                apply(&tx, &writes, HashMap::from([(owner, p.gil())]), cap)?;
+                commit(tx, owner)?;
+                Ok(Ok(BazaarDone {
+                    before: vec![(owner, p.bag.len(), p.rows_used())],
+                    ..Default::default()
+                }))
+            })
+            .await?;
+        Ok(out)
+    }
+
+    /// `filler` fills `asker`'s wanted listing (#914 stage 2): the item
+    /// sought from the filler's bag slot, the reward to the filler, in one
+    /// transaction.
+    pub async fn bazaar_fill(&self, filler: u32, asker: u32, req: FillRequest) -> Result<Outcome> {
+        let bag_slots = crate::gameplay::current()
+            .bag_slots
+            .min(crate::inventory::CAP_NORMAL);
+        let out = self
+            .conn
+            .call_db(move |c| {
+                let tx = c.transaction()?;
+                let (first, second) = if filler <= asker {
+                    (filler, asker)
+                } else {
+                    (asker, filler)
+                };
+                let pf = lock_packages(&tx, first)?;
+                let ps = if second == first {
+                    pf.clone()
+                } else {
+                    lock_packages(&tx, second)?
+                };
+                let (f, a) = if first == filler { (pf, ps) } else { (ps, pf) };
+                if filler == asker {
+                    return Ok(Err(BazaarRefusal::OwnBazaar));
+                }
+                let Some((w, _)) =
+                    crate::bazaar_wanted::find_listing(&a, req.reward_sid, req.reward_slot)
+                else {
+                    return Ok(Err(BazaarRefusal::Gone));
+                };
+                let wanted_cat = catalog(&tx, w.item_id)?;
+                let reward_cat = match w
+                    .reward_row
+                    .and_then(|sid| a.bazaar.iter().find(|r| r.unique_id == sid))
+                {
+                    Some(r) => catalog(&tx, r.item_id)?,
+                    None => catalog(&tx, GIL_ITEM_ID)?,
+                };
+                let equipped = match f.bag.iter().find(|r| r.slot == req.give_slot) {
+                    Some(r) => equipped_classes(&tx, filler, r.unique_id)?,
+                    None => Vec::new(),
+                };
+                let held = holds(&tx, filler)?;
+                let cap = gil_cap(&tx)?;
+                let plan = match plan_fill(
+                    &f, &a, &req, wanted_cat, reward_cat, &equipped, &held, cap, bag_slots,
+                ) {
+                    Ok(p) => p,
+                    Err(why) => return Ok(Err(why)),
+                };
+                apply(
+                    &tx,
+                    &plan.writes,
+                    HashMap::from([(filler, f.gil()), (asker, a.gil())]),
+                    cap,
+                )?;
+                commit(tx, filler)?;
+                Ok(Ok(BazaarDone {
+                    before: vec![
+                        (filler, f.bag.len(), f.rows_used()),
+                        (asker, a.bag.len(), a.rows_used()),
+                    ],
+                    buy: None,
+                    fill: Some(plan),
+                }))
+            })
+            .await?;
+        Ok(out)
     }
 }
 
@@ -1185,6 +1394,11 @@ mod tests {
         let mut held = db.listed_item_ids(A).await.unwrap();
         held.sort_unstable();
         assert_eq!(held, vec![ORE, HELM]);
+    }
+
+    /// Wanted listings (#914 stage 2).
+    mod wanted {
+        include!("database_bazaar_wanted_tests.rs");
     }
 
     #[tokio::test]
