@@ -335,4 +335,52 @@ mod tests {
             "quest casts on other NPCs: {clashes:#?}"
         );
     }
+
+    /// Thancred stands only where a quest meets him (#1037). A `step` gate
+    /// opens whenever the quest's step names his class, wherever the spawn
+    /// stands, so a spawn linked to every quest with Thancred showed him at
+    /// the camp, the docks, the promenade and the Fane at once. Each spawn
+    /// keeps the quests whose steps meet him at its spot; a new Thancred
+    /// spawn needs its row here.
+    #[test]
+    fn each_thancred_spawn_is_linked_only_to_its_own_quests() {
+        const THANCRED: &str = "1000185";
+        let spawns = include_str!("../../common/sql/data/server_spawn_locations.sql");
+        let gates = include_str!("../../common/sql/data/server_spawn_location_quests.sql");
+        let gc = [111_431, 111_433, 111_631, 111_633, 111_831, 111_833];
+        let want: HashMap<u32, Vec<u32>> = HashMap::from([
+            (2438, vec![110_010]),  // Man0u1 step 65, Camp Black Brush
+            (27727, vec![111_805]), // Com0u5 steps 10-15, Vesper Bay docks
+            (27733, vec![111_805]), // Com0u5 step 30, Royal Promenade
+            (27831, gc.to_vec()),   // Gc?105 steps 55-60, Gc?107 from 10
+        ]);
+        let thancred: Vec<u32> = spawns
+            .lines()
+            .filter_map(|l| {
+                let f: Vec<&str> = l.strip_prefix('(')?.splitn(3, ", ").collect();
+                (f.len() == 3 && f[1] == THANCRED).then(|| f[0].parse().ok())?
+            })
+            .collect();
+        assert!(!thancred.is_empty(), "read the spawn rows");
+        let mut have: HashMap<u32, Vec<u32>> = HashMap::new();
+        for l in gates.lines() {
+            let Some(rest) = l.strip_prefix('(') else {
+                continue;
+            };
+            let f: Vec<&str> = rest.split(", ").collect();
+            let (Some(Ok(spawn)), Some(Ok(quest))) = (
+                f.first().map(|v| v.parse::<u32>()),
+                f.get(1).map(|v| v.parse::<u32>()),
+            ) else {
+                continue;
+            };
+            if thancred.contains(&spawn) {
+                have.entry(spawn).or_default().push(quest);
+            }
+        }
+        for v in have.values_mut() {
+            v.sort_unstable();
+        }
+        assert_eq!(have, want, "Thancred's quest links by spawn");
+    }
 }
