@@ -73,6 +73,18 @@ pub(crate) fn note_event_open(player: u32, owner: u32, name: &str) {
     }
 }
 
+/// The client answered (0x012E EventUpdate): whatever the server sent in
+/// between, its event is still open, so the next EndEvent for it must go
+/// out. The guard may only ever fail towards sending an EndEvent: one the
+/// client needed and never got freezes it for good.
+pub(crate) fn note_event_answered(player: u32) {
+    if let Ok(mut m) = OPEN_EVENT.lock()
+        && let Some(e) = m.get_mut(&player)
+    {
+        e.ended = false;
+    }
+}
+
 /// May an EndEvent for `owner`/`name` go to `player`? False only when that
 /// same event was already ended since it was opened; true otherwise (and it
 /// counts as the end). An EndEvent for another event than the open one is
@@ -294,6 +306,7 @@ pub async fn dispatch_event_event(
                 lua_params,
             );
             sub.set_target_id(*player_actor_id);
+            note_event_open(*player_actor_id, *owner_actor_id, event_name);
             tracing::debug!(
                 player = *player_actor_id,
                 target = *target_actor_id,

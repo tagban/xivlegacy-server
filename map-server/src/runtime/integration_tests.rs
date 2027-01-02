@@ -24035,3 +24035,159 @@ async fn a_push_or_notice_with_no_script_sends_one_end_event() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+use crate::event::{EventEvent as GuardEvent, dispatch_event_event as guard_dispatch};
+
+/// A player in zone 100 with a client on session `session`, for the #1029
+/// guard tests that drive the dispatcher and the processor directly.
+async fn guard_rig(
+    pid: u32,
+    session: u32,
+) -> (
+    crate::processor::PacketProcessor,
+    mpsc::Receiver<Vec<u8>>,
+    Arc<ActorRegistry>,
+    Arc<WorldManager>,
+    Arc<crate::database::Database>,
+) {
+    let db = Arc::new(
+        crate::database::Database::open(tempdb())
+            .await
+            .expect("db stub"),
+    );
+    let world = Arc::new(WorldManager::new());
+    let registry = Arc::new(ActorRegistry::new());
+    let mut zone = Zone::new(
+        100,
+        "test",
+        1,
+        "/Area/Zone/Test",
+        0,
+        0,
+        0,
+        false,
+        false,
+        false,
+        false,
+        false,
+        Some(&StubNavmeshLoader),
+    );
+    let mut ob = AreaOutbox::new();
+    zone.core.add_actor(
+        StoredActor {
+            actor_id: pid,
+            kind: ActorKind::Player,
+            position: Vector3::new(0.0, 0.0, 0.0),
+            grid: (0, 0),
+            is_alive: true,
+        },
+        &mut ob,
+    );
+    world.register_zone(zone).await;
+    registry
+        .insert(ActorHandle::new(
+            pid,
+            ActorKindTag::Player,
+            100,
+            session,
+            Character::new(pid),
+        ))
+        .await;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(512);
+    world
+        .register_client(session, ClientHandle::new(session, tx))
+        .await;
+    world
+        .upsert_session(crate::data::Session {
+            id: session,
+            current_zone_id: 100,
+            ..crate::data::Session::default()
+        })
+        .await;
+    let processor = crate::processor::PacketProcessor {
+        db: db.clone(),
+        world: world.clone(),
+        registry: registry.clone(),
+        lua: None,
+        cmd: None,
+    };
+    (processor, rx, registry, world, db)
+}
+
+fn run_fn(pid: u32, owner: u32) -> GuardEvent {
+    GuardEvent::RunEventFunction {
+        player_actor_id: pid,
+        trigger_actor_id: pid,
+        owner_actor_id: owner,
+        event_name: "talkDefault".into(),
+        event_type: 1,
+        function_name: "delegateEvent".into(),
+        lua_params: vec![],
+    }
+}
+
+fn end_ev(pid: u32, owner: u32) -> GuardEvent {
+    GuardEvent::EndEvent {
+        player_actor_id: pid,
+        owner_actor_id: owner,
+        event_name: "talkDefault".into(),
+        event_type: 1,
+    }
+}
+
+/// #1029 safety: a scene goes out, another quest's tail EndEvent goes out
+/// while it plays, the client answers (EventUpdate) — the scene's own
+/// EndEvent must still be sent, or the client is left in the event.
+#[tokio::test]
+async fn an_end_event_after_the_client_answers_is_sent() {
+    let (pid, owner) = (0x0311_0001, 0x4688_00B9);
+    let (processor, mut rx, registry, world, db) = guard_rig(pid, 43).await;
+    for e in [run_fn(pid, owner), end_ev(pid, owner)] {
+        guard_dispatch(&e, &registry, &world, &db, None).await;
+    }
+    // The client's answer: trigger, server codes, two unknowns, event type.
+    let mut body = Vec::new();
+    for v in [pid, 0u32, 0, 0] {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    body.push(1);
+    body.push(0x0F); // end of the (empty) param list
+    processor.handle_event_update(43, &body).await.unwrap();
+    guard_dispatch(&end_ev(pid, owner), &registry, &world, &db, None).await;
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        count_end_events(&parse_all_subpackets(&mut rx)),
+        2,
+        "the stray tail and the scene's own EndEvent"
+    );
+}
+
+/// #1029 safety: a KickEvent on an event that was ended opens it again, so
+/// the kicked event's own EndEvent goes out.
+#[tokio::test]
+async fn an_end_event_after_a_kick_is_sent() {
+    let (pid, owner) = (0x0311_0002, 0x4688_00BA);
+    let (_processor, mut rx, registry, world, db) = guard_rig(pid, 44).await;
+    let kick = GuardEvent::KickEvent {
+        player_actor_id: pid,
+        target_actor_id: pid,
+        owner_actor_id: owner,
+        event_name: "talkDefault".into(),
+        event_type: 1,
+        lua_params: vec![],
+    };
+    for e in [
+        run_fn(pid, owner),
+        end_ev(pid, owner),
+        kick,
+        end_ev(pid, owner),
+    ] {
+        guard_dispatch(&e, &registry, &world, &db, None).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        count_end_events(&parse_all_subpackets(&mut rx)),
+        2,
+        "the first end and the kicked event's end"
+    );
+}
