@@ -54,7 +54,6 @@ pub const NOT_YET: &str = "The bazaar isn't available yet.";
 /// A wanted listing's take-down past the gil cap.
 const TAKE_DOWN_GIL_CAP: &str =
     "You can't take this listing down: its gil would put you over the gil limit.";
-/// A fill that would put the filler past the gil cap.
 /// A fill with another item, quality or count than sought.
 const NOT_WANTED: &str =
     "That isn't what this listing seeks. The item, its quality and the count must all match.";
@@ -570,7 +569,7 @@ pub struct FillArgs {
     pub quantity: Option<i64>,
 }
 
-/// Fill another player's wanted listing from the bag.
+/// Why a fill's arguments name no listing the filler can fill.
 #[derive(Debug, PartialEq, Eq)]
 enum FillParse {
     Missing,
@@ -607,6 +606,7 @@ fn fill_request(player: u32, a: &FillArgs) -> Result<(u32, FillRequest), FillPar
     ))
 }
 
+/// Fill another player's wanted listing from the bag.
 pub async fn fill(
     registry: &ActorRegistry,
     world: &WorldManager,
