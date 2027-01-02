@@ -5462,8 +5462,9 @@ pub async fn send_hotbar_slot_update(
 ///   * class bar: first open slot 0..30 — the ACTIVE class scans the
 ///     live in-memory `chara.hotbar` mirror (pmeteor
 ///     `FindFirstCommandSlotById(0)` on `charaWork.command`); a parked
-///     class asks the DB (`db.find_first_command_slot`, pmeteor
+///     class reads its rows from the DB (pmeteor
 ///     `Database.FindFirstCommandSlot`).
+///   * an action already on the bar is left where it is (#1048).
 ///   * job mirror: `convert_class_id_to_job_id` — when the job id
 ///     differs, the same command also lands in the JOB's first open
 ///     slot (Player.cs:2987-2989). Whichever of the two bars is live
@@ -5529,22 +5530,34 @@ pub async fn equip_abilities_at_level(
 
         for &bar in bars {
             let live = bar == live_bar;
-            let slot = if live {
-                let c = handle.character.read().await;
-                first_free_hotbar_slot(&c.chara.hotbar)
+            let on_bar = if live {
+                handle.character.read().await.chara.hotbar.clone()
             } else {
-                match db.find_first_command_slot(actor_id, bar).await {
-                    Ok(s) => s,
+                match db.load_hotbar(actor_id, bar).await {
+                    Ok(b) => b,
                     Err(e) => {
                         tracing::warn!(
                             actor = actor_id, bar, command_id,
                             err = %e,
-                            "EquipAbilitiesAtLevel: find_first_command_slot failed",
+                            "EquipAbilitiesAtLevel: load_hotbar failed",
                         );
                         continue;
                     }
                 }
             };
+            // Reaching the level a second time (a level set down and up
+            // again) must not add the action again: the bar filled up with
+            // copies (#1048).
+            if crate::runtime::action_bar::is_on_bar(&on_bar, command_id) {
+                tracing::debug!(
+                    actor = actor_id,
+                    bar,
+                    command_id,
+                    "EquipAbilitiesAtLevel: already on the bar",
+                );
+                continue;
+            }
+            let slot = first_free_hotbar_slot(&on_bar);
             if slot >= HOTBAR_SLOTS {
                 // Keep the learn message (emit_exp_property_updates owns it) —
                 // only the auto-equip is skipped.

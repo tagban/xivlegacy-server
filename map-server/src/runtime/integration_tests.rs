@@ -23340,6 +23340,57 @@ async fn a_level_up_on_a_job_equips_into_the_live_job_bar() {
     assert_eq!(hotbar_row(&db, 1203, 3, 1).await.map(|r| r.0), Some(27152));
 }
 
+/// #1048 — reaching a level again (its level set down and up) leaves the
+/// action where it is: one copy on the live class bar, in memory and in
+/// the DB, and one on the job's stored bar.
+#[tokio::test]
+async fn a_level_reached_again_adds_no_second_copy_to_the_bar() {
+    use common::db::ConnCallExt;
+
+    let (world, registry, db, lua, _rx) = setup_level_up_equip_scene(1204).await;
+    for _ in 0..3 {
+        crate::runtime::quest_apply::equip_abilities_at_level(
+            1204,
+            crate::gamedata::CLASSID_GLA,
+            2,
+            &registry,
+            &db,
+            Some(&world),
+            &lua,
+        )
+        .await;
+    }
+
+    let copies = |class: u8| {
+        let db = db.clone();
+        async move {
+            db.conn_for_test()
+                .call_db(move |c| {
+                    c.query_row(
+                        r"SELECT COUNT(*) FROM characters_hotbar
+                          WHERE characterId = 1204 AND classId = :class AND commandId = 27142",
+                        common::sql::named_params! { ":class": class },
+                        |r| r.get::<_, i64>(0),
+                    )
+                })
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(copies(3).await, 1, "class bar rows");
+    assert_eq!(copies(16).await, 1, "job bar rows");
+
+    let handle = registry.get(1204).await.unwrap();
+    let c = handle.character.read().await;
+    let live = c
+        .chara
+        .hotbar
+        .iter()
+        .filter(|e| e.command_id & 0xFFFF == 27142)
+        .count();
+    assert_eq!(live, 1, "live bar entries");
+}
+
 /// Gcl103's Aleport push at SEQ_005 plays the betrayal scene, then enters
 /// the duty in place (0x16). The client scene fades back in where you stand
 /// only when its argument is `true`; anything else waits for a warp that

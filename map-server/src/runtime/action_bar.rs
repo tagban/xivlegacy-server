@@ -133,6 +133,11 @@ fn slot_of(bar: &[HotbarEntry], command: u16) -> Option<u16> {
         .map(|e| e.hotbar_slot)
 }
 
+/// True when `command` is in one of `bar`'s slots.
+pub fn is_on_bar(bar: &[HotbarEntry], command: u16) -> bool {
+    slot_of(bar, command).is_some()
+}
+
 fn first_empty(bar: &[HotbarEntry]) -> Option<u16> {
     (0..BAR_SLOTS).find(|s| command_at(bar, *s).is_none())
 }
