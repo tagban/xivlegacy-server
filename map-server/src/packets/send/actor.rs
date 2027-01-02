@@ -987,7 +987,6 @@ pub fn build_player_property_init(
     // of "the id->command lookup returned nil". pmeteor ships these exact
     // bytes to the same 1.23b client without crashing.
     // (Garlemald-Server #28.)
-    const SYNTHESIZE_COMMAND: u32 = 22001;
     const STARTER_COMMANDS: [u32; 16] = [
         21001, 21001, 21002, 12004, 21005, 21006, 21007, 12009, 12010, 12005, 12007, 12011, 22012,
         22013, 29497, 22015,
@@ -1011,8 +1010,11 @@ pub fn build_player_property_init(
     // Crafting classes (29 Carpenter .. 36 Culinarian) get Synthesize
     // (22001) as a ready command; the client's main menu lists it from
     // the ready commands and opens CraftCommand with it.
-    if (29..=36).contains(&main_skill) {
-        b.add_int("charaWork.command[16]", 0xA0F0_0000 | SYNTHESIZE_COMMAND);
+    if is_crafting_class(main_skill) {
+        b.add_int(
+            &format!("charaWork.command[{SYNTHESIZE_COMMAND_SLOT}]"),
+            0xA0F0_0000 | SYNTHESIZE_COMMAND,
+        );
     }
     // Equipped hotbar — pmeteor `Player.GetInitPackets` (Player.cs:484-487)
     // pairs every populated `command[i >= 32]` with that slot's
@@ -1172,6 +1174,30 @@ pub fn build_player_journal_property(
             *quest_actor_id,
         );
     }
+    b.done()
+}
+
+/// Synthesize, the crafting classes' ready command (the anvil icon left of
+/// the target icons): `charaWork.command[16]`.
+pub const SYNTHESIZE_COMMAND: u32 = 22001;
+pub const SYNTHESIZE_COMMAND_SLOT: usize = 16;
+
+/// Carpenter (29) to Culinarian (36).
+pub fn is_crafting_class(class_id: u8) -> bool {
+    (29..=36).contains(&class_id)
+}
+
+/// The Synthesize slot after a class change (#1034): login fills it only
+/// for a crafting class, so a change to a crafter sets it and a change
+/// away clears it, without a relog.
+pub fn build_synthesize_slot_update(actor_id: u32, class_id: u8) -> Vec<SubPacket> {
+    let id = if is_crafting_class(class_id) {
+        0xA0F0_0000 | SYNTHESIZE_COMMAND
+    } else {
+        0
+    };
+    let mut b = ActorPropertyPacketBuilder::new(actor_id, "charaWork/command");
+    b.add_int(&format!("charaWork.command[{SYNTHESIZE_COMMAND_SLOT}]"), id);
     b.done()
 }
 

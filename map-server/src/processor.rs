@@ -6803,6 +6803,16 @@ impl PacketProcessor {
         .await;
 
         self.send_class_line(handle.actor_id, class_id, level).await;
+        // Synthesize comes and goes with the crafting classes (#1034).
+        for sub in crate::packets::send::actor::build_synthesize_slot_update(actor_id, class_id) {
+            crate::runtime::dispatcher::send_to_self_if_player(
+                &self.registry,
+                &self.world,
+                actor_id,
+                sub.to_bytes(),
+            )
+            .await;
+        }
 
         // Full-bar refresh — pmeteor `DoClassChange` tail
         // (Player.cs:1276+ `Database.LoadHotbar(this)` + the Set Hotbar
@@ -13454,6 +13464,90 @@ mod change_job_tests {
         );
         processor.apply_change_job(PLAYER, 2).await;
         assert_eq!(sent_jobs(&mut rx), vec![0], "leaving the job: job 0 only");
+    }
+
+    /// Every subpacket body the client got.
+    fn sent_bodies(rx: &mut tokio::sync::mpsc::Receiver<Vec<u8>>) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        while let Ok(bytes) = rx.try_recv() {
+            let mut offset = 0;
+            while offset < bytes.len() {
+                let Ok(sub) = common::subpacket::SubPacket::parse(&bytes, &mut offset) else {
+                    break;
+                };
+                out.push(sub.data.clone());
+            }
+        }
+        out
+    }
+
+    /// #1034 — Synthesize (`charaWork.command[16]`) used to come only with
+    /// the login packets: after a class change to a crafter the anvil icon
+    /// was missing until a relog. Each change now sets or clears it.
+    #[tokio::test]
+    async fn class_change_sets_and_clears_synthesize() {
+        const PLAYER: u32 = 11;
+        let db = Arc::new(
+            Database::open(common::test_db::fresh_blocking())
+                .await
+                .expect("db"),
+        );
+        db.conn_for_test()
+            .call_db(|c| {
+                c.execute(
+                    r"INSERT INTO characters (id, userId, slot, serverId, name)
+                      VALUES (11, 0, 0, 0, 'Crafter')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .expect("seed character");
+        let registry = Arc::new(ActorRegistry::new());
+        let world = Arc::new(WorldManager::new());
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1024);
+        world
+            .register_client(43, crate::data::ClientHandle::new(43, tx))
+            .await;
+        let mut player = Character::new(PLAYER);
+        player.chara.class = 41; // fisher
+        player.chara.level = 50;
+        registry
+            .insert(ActorHandle::new(
+                PLAYER,
+                ActorKindTag::Player,
+                0,
+                43,
+                player,
+            ))
+            .await;
+        let processor = PacketProcessor {
+            db: db.clone(),
+            world,
+            registry: registry.clone(),
+            lua: None,
+            cmd: None,
+        };
+        let body = |class: u8| {
+            crate::packets::send::actor::build_synthesize_slot_update(PLAYER, class)[0]
+                .data
+                .clone()
+        };
+        let (set, clear) = (body(30), body(3));
+        assert_ne!(set, clear);
+        for (class, want, what) in [
+            (30u8, &set, "gatherer to crafter"),
+            (36, &set, "crafter to crafter"),
+            (39, &clear, "crafter to gatherer"),
+            (29, &set, "gatherer to crafter again"),
+            (3, &clear, "crafter to fighter"),
+        ] {
+            processor.apply_do_class_change(PLAYER, class).await;
+            let sent = sent_bodies(&mut rx);
+            assert!(sent.contains(want), "{what}: Synthesize slot sent");
+            let other = if want == &set { &clear } else { &set };
+            assert!(!sent.contains(other), "{what}: not the other way");
+        }
     }
 }
 
