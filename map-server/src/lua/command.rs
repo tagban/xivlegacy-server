@@ -956,6 +956,18 @@ pub enum LuaCommand {
         quantity: Option<i64>,
         price: Option<i64>,
     },
+    /// List a wanted listing, kind 20 (crate::runtime::bazaar_apply::seek).
+    /// The client's values, unchecked.
+    BazaarSeek {
+        player_id: u32,
+        args: crate::runtime::bazaar_apply::SeekArgs,
+    },
+    /// Fill `asker`'s wanted listing from the bag
+    /// (crate::runtime::bazaar_apply::fill). The client's values, unchecked.
+    BazaarFill {
+        player_id: u32,
+        args: crate::runtime::bazaar_apply::FillArgs,
+    },
     /// Take a listing down (crate::runtime::bazaar_apply::undeal).
     BazaarUndeal {
         player_id: u32,

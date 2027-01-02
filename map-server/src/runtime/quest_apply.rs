@@ -422,6 +422,14 @@ pub async fn apply_runtime_lua_command(
             .await;
             true
         }
+        LC::BazaarSeek { player_id, args } => {
+            crate::runtime::bazaar_apply::seek(registry, world, db, player_id, args).await;
+            true
+        }
+        LC::BazaarFill { player_id, args } => {
+            crate::runtime::bazaar_apply::fill(registry, world, db, player_id, args).await;
+            true
+        }
         LC::BazaarUndeal {
             player_id,
             server_item_id,

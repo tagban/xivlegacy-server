@@ -491,13 +491,24 @@ pub async fn character(
     let _ = write!(b, "{}</h1>", esc(&name));
     b.push_str(SEARCH_FORM);
     b.push_str("</header>");
-    let Some((chara_id, gil, events)) = found else {
+    let Some(CharacterReport {
+        id: chara_id,
+        gil,
+        held_gil,
+        events,
+    }) = found
+    else {
         b.push_str(r#"<p class="muted">No character by that name.</p>"#);
         return Html(page("Character", &b)).into_response();
     };
+    let held = if held_gil > 0 {
+        format!(" + {} gil held in wanted listings", num(held_gil))
+    } else {
+        String::new()
+    };
     let _ = write!(
         b,
-        r#"<p class="muted">Character {chara_id} · {} gil now</p><nav class="range">"#,
+        r#"<p class="muted">Character {chara_id} · {} gil now{held}</p><nav class="range">"#,
         num(gil)
     );
     let base = format!("/reports/character?name={}", crate::handlers::pct(&name));
@@ -724,7 +735,7 @@ impl crate::database::Database {
         &self,
         name: &str,
         kind: Option<String>,
-    ) -> anyhow::Result<Option<(i64, i64, Vec<Event>)>> {
+    ) -> anyhow::Result<Option<CharacterReport>> {
         let name = name.to_owned();
         self.conn()
             .call_db(move |c| {
@@ -746,6 +757,13 @@ impl crate::database::Database {
                         named_params! { ":c": id },
                         |r| r.get(0),
                     )?;
+                // Gil held in open bazaar wanted listings (#914): out of
+                // the purse, still the character's.
+                let held_gil: i64 = c.query_row(
+                    "SELECT COALESCE(SUM(rewardGil), 0) FROM characters_bazaar_wanted WHERE characterId = :c",
+                    named_params! { ":c": id },
+                    |r| r.get(0),
+                )?;
                 // One SELECT per log table, each already shaped as
                 // (at, id, kind, text), so the page is one sorted list.
                 let parts: [(&str, &str); 7] = [
@@ -789,10 +807,25 @@ impl crate::database::Database {
                         Ok(Event { at: r.get(0)?, kind: r.get(2)?, text: r.get(3)? })
                     })?
                     .collect::<common::sql::Result<_>>()?;
-                Ok(Some((id, gil, events)))
+                Ok(Some(CharacterReport {
+                    id,
+                    gil,
+                    held_gil,
+                    events,
+                }))
             })
             .await
     }
+}
+
+/// One character's report page.
+pub struct CharacterReport {
+    pub id: i64,
+    /// Carried gil (package 99).
+    pub gil: i64,
+    /// Gil held in open wanted listings.
+    pub held_gil: i64,
+    pub events: Vec<Event>,
 }
 
 // ---------------------------------------------------------------------------
@@ -940,11 +973,13 @@ mod tests {
             .unwrap();
         let o = db.report_overview(0).await.unwrap();
         assert_eq!((o.kills, o.deaths), (1, 1));
-        let (_, _, events) = db
+        let r = db
             .report_character("Hunter", Some("combat".into()))
             .await
             .unwrap()
             .unwrap();
+        assert_eq!(r.held_gil, 0);
+        let events = r.events;
         let texts: Vec<_> = events.iter().map(|e| e.text.clone()).collect();
         assert_eq!(texts.len(), 2, "{texts:?}");
         assert!(texts[0].starts_with("killed by "), "{texts:?}");
@@ -952,6 +987,32 @@ mod tests {
             texts[1].starts_with("defeated ") && texts[1].ends_with("(level 12)"),
             "{texts:?}"
         );
+    }
+
+    /// Gil held in an open wanted listing shows beside the purse, so it
+    /// doesn't read as missing.
+    #[tokio::test]
+    async fn held_gil_shows_beside_carried_gil() {
+        use common::db::ConnCallExt;
+        let db = crate::database::Database::open(common::test_db::fresh().await.unwrap())
+            .await
+            .unwrap();
+        db.conn()
+            .call_db(|c| {
+                c.execute(
+                    "INSERT INTO characters (id, userId, slot, serverId, name) VALUES (7103, 0, 0, 0, 'Asker')",
+                    (),
+                )?;
+                c.execute(
+                    "INSERT INTO characters_bazaar_wanted (characterId, itemId, quality, quantity, rewardGil, createdAt) \
+                     VALUES (7103, 10001001, 1, 2, 300, 0), (7103, 10001002, 1, 1, 150, 0)",
+                    (),
+                )
+            })
+            .await
+            .unwrap();
+        let r = db.report_character("Asker", None).await.unwrap().unwrap();
+        assert_eq!((r.gil, r.held_gil), (0, 450));
     }
 
     #[tokio::test]

@@ -492,6 +492,18 @@ pub struct ItemTag {
     /// price) and that price. 0 when the item isn't listed.
     pub bazaar_mode: u8,
     pub bazaar_price: u32,
+    /// A wanted listing's reward (#914 stage 2): the bazaar row of the item
+    /// wanted in return, as `(package << 16) | slot`, sent as Meteor's
+    /// `SetAsOfferTo` (dealing mode 1, referenced). 0 for a gil listing.
+    /// Set on the wire copy only, never stored.
+    pub bazaar_attached: u32,
+    /// The wanted item of a wanted listing, sent as Meteor's `SetSeeking`
+    /// (tag 0xCA, attached). A wire-only row: it has no item row anywhere.
+    pub bazaar_wanted: bool,
+    /// Both rows of a wanted listing: the listing's id, so a fill names
+    /// the very listing the filler was shown (a row id can be listed
+    /// again with another count). Server-side only, never sent.
+    pub bazaar_listing: u64,
 }
 
 /// Mainhand/offhand weapon stats ported from `gamedata_items_weapon`.

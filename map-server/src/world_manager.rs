@@ -3236,12 +3236,17 @@ impl WorldManager {
             (4, 5),
             (10, 4),
         ] {
-            let rows = db
-                .get_item_package(actor_id, code as u32)
-                .await
-                .unwrap_or_default();
+            // Bag 7 with wanted listings' wire-only rows (#914 stage 2).
+            let rows = if code == crate::inventory::PKG_BAZAAR {
+                db.bazaar_wire_rows(actor_id).await
+            } else {
+                db.get_item_package(actor_id, code as u32).await
+            }
+            .unwrap_or_default();
             if code == crate::inventory::PKG_BAZAAR {
-                bazaar_selling = rows.iter().any(|r| r.tag.bazaar_mode != 0);
+                bazaar_selling = rows
+                    .iter()
+                    .any(|r| r.tag.bazaar_mode != 0 || r.tag.bazaar_wanted);
             }
             subpackets.push(tx::actor_inventory::build_inventory_set_begin(
                 actor_id, cap, code,
