@@ -30,6 +30,9 @@
 --       (27702) or Gc?105, which meets them at Mor Dhona and the Fane.
 --     27772 gcl102_rashaht (135), 27858 gcl303_rhiki (128): Gcl102's and Gcl303's own; Gc?106 meets Rhiki at
 --       Jagged Crest Cave (27836).
+-- Thancred's spawns for the old Com0g5 and Com0l5 casts (27718 at the Gridania stage, 27724 at the Rootslake,
+--   27714 in Maelstrom Command) are gone: those steps are Papalymo's and Y'shtola's (31988-31990, on the same
+--   spots), and no other quest meets Thancred in those places (Gc?105/107 use 27831 at the Fane; #1033).
 -- Not 27655 (Niellefresne at Arrzaneth Ossuary) for Man0u1: its step 15 names her for the Coliseum echo,
 -- where it has its own spawn (2424); she stood at the Ossuary all through the guild visits.
 --
@@ -180,38 +183,14 @@ INSERT INTO `server_spawn_location_quests` (`spawnId`, `questId`, `gate`) VALUES
 (27713, 111405, 'step'),
 (27713, 111605, 'step'),
 (27713, 111805, 'step'),
-(27714, 110010, 'step'),
-(27714, 111431, 'step'),
-(27714, 111433, 'step'),
-(27714, 111605, 'step'),
-(27714, 111631, 'step'),
-(27714, 111633, 'step'),
-(27714, 111805, 'step'),
-(27714, 111831, 'step'),
-(27714, 111833, 'step'),
 (27715, 111405, 'step'),
 (27716, 111405, 'step'),
 (27717, 111405, 'step'),
-(27718, 110010, 'step'),
-(27718, 111405, 'step'),
-(27718, 111433, 'step'),
-(27718, 111633, 'step'),
-(27718, 111805, 'step'),
-(27718, 111833, 'step'),
 (27719, 111605, 'step'),
 (27720, 111605, 'step'),
 (27721, 111605, 'step'),
 (27722, 111605, 'step'),
 (27723, 111605, 'step'),
-(27724, 110010, 'step'),
-(27724, 111405, 'step'),
-(27724, 111431, 'step'),
-(27724, 111433, 'step'),
-(27724, 111631, 'step'),
-(27724, 111633, 'step'),
-(27724, 111805, 'step'),
-(27724, 111831, 'step'),
-(27724, 111833, 'step'),
 (27725, 111405, 'step'),
 (27725, 111431, 'step'),
 (27725, 111605, 'step'),
