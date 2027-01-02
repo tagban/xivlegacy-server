@@ -3248,6 +3248,13 @@ async fn complete(
             crate::leve::faction::add_credits(p, faction, credits, registry, db).await;
         }
     }
+    // The Leve History window (#1026), after the rewards: a failed write
+    // is logged and costs nobody anything.
+    for &p in &paid {
+        if let Err(e) = db.record_leve_win(p, leve.guildleve_id).await {
+            tracing::warn!(player = p, gl_id = leve.guildleve_id, error = %e, "leve history: win not recorded");
+        }
+    }
     tracing::info!(
         player = player_id,
         gl_id = leve.guildleve_id,

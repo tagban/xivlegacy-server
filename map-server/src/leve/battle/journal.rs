@@ -37,6 +37,28 @@ const GIL_ITEM: i32 = 1_000_001;
 /// (Retry sends 4).
 pub const ABANDON: i32 = 2;
 
+/// Cards in the Leve History window.
+pub const HISTORY_CARDS: u32 = 8;
+
+/// The `requestedData` values for the Leve History window (#1026): the
+/// `glHist` tag, one spacer the client skips (where `activegl` puts its leve
+/// id), then the card ids in card order. The client's `setDetailData` takes
+/// exactly eight; 0 leaves a card empty. A regional leve's id (up to 120000)
+/// and a local leve's quest id (above) both work. Newest first is ours: the
+/// window shows them as sent.
+pub fn history_params(newest_first: &[u32]) -> Vec<LuaParam> {
+    let mut p = vec![
+        LuaParam::String("requestedData".to_string()),
+        LuaParam::String("glHist".to_string()),
+        LuaParam::Int32(0),
+    ];
+    p.extend(
+        (0..HISTORY_CARDS as usize)
+            .map(|i| LuaParam::Int32(newest_first.get(i).copied().unwrap_or(0) as i32)),
+    );
+    p
+}
+
 /// The `requestedData` values for the leve's journal page: the tag, the
 /// leve id and the eight values in the module docs. `gil` is the reward
 /// the leve pays (0 hides the reward line).
@@ -145,6 +167,25 @@ pub async fn abandon_held(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn history_is_eight_cards_after_the_spacer() {
+        let p = history_params(&[12422, 120_101]);
+        assert_eq!(p.len(), 11);
+        assert_eq!(p[1], LuaParam::String("glHist".to_string()));
+        assert_eq!(p[2], LuaParam::Int32(0));
+        assert_eq!(p[3], LuaParam::Int32(12422));
+        assert_eq!(p[4], LuaParam::Int32(120_101));
+        assert!(p[5..].iter().all(|v| *v == LuaParam::Int32(0)));
+        // nothing won yet: still eight zeros
+        let empty = history_params(&[]);
+        assert_eq!(empty.len(), 11);
+        assert!(empty[3..].iter().all(|v| *v == LuaParam::Int32(0)));
+        // more than eight: only the newest eight
+        let many: Vec<u32> = (1..=10).collect();
+        assert_eq!(history_params(&many)[10], LuaParam::Int32(8));
+    }
+
     use super::*;
 
     fn entry(slot: u16, id: u16) -> GuildleveRegionalEntry {
