@@ -143,7 +143,12 @@ pub fn build_for_chara_list(chara: &Character, appearance: &Appearance) -> Strin
         c.write_u32::<LittleEndian>(appearance.voice as u32)
             .unwrap();
         c.write_u32::<LittleEndian>(appearance.main_hand).unwrap();
-        c.write_u32::<LittleEndian>(appearance.off_hand).unwrap();
+        // The left fist or quiver goes with the main hand.
+        c.write_u32::<LittleEndian>(common::weapon_model::off_hand_graphic(
+            appearance.main_hand,
+            appearance.off_hand,
+        ))
+        .unwrap();
 
         for _ in 0..5 {
             c.write_u32::<LittleEndian>(0).unwrap();
