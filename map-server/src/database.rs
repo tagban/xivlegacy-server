@@ -3647,7 +3647,6 @@ impl Database {
                 .collect::<common::sql::Result<Vec<u32>>>()
             })
             .await
-            .map_err(Into::into)
     }
 
     /// A character's faction credits, by faction (1..=3 in the table).
