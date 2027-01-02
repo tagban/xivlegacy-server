@@ -914,6 +914,31 @@ type BazaarDealLuaArgs = (
     Option<i64>,
     Option<i64>,
 );
+/// `player:BazaarSeek(mode, wantedServerItemId, wantedPackage, wantedSlot,
+/// wantedCount, rewardServerItemId, rewardPackage, rewardSlot, rewardCount,
+/// rewardGil)`: a wanted listing (#914 stage 2), as the client sent it.
+type BazaarSeekLuaArgs = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+/// `player:BazaarFill(asker, rewardServerItemId, rewardSlot, givePackage,
+/// giveSlot, count)`.
+type BazaarFillLuaArgs = (
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
 /// `player:BazaarBuy(seller, serverItemId, slot, price, quantity)`.
 type BazaarBuyLuaArgs = (
     Option<i64>,
@@ -2402,6 +2427,65 @@ impl UserData for LuaPlayer {
                         mode,
                         quantity,
                         price,
+                    },
+                );
+                Ok(())
+            },
+        );
+        methods.add_method(
+            "BazaarSeek",
+            |_,
+             this,
+             (
+                mode,
+                wanted_sid,
+                wanted_package,
+                wanted_slot,
+                wanted_quantity,
+                reward_sid,
+                reward_package,
+                reward_slot,
+                reward_quantity,
+                reward_gil,
+            ): BazaarSeekLuaArgs| {
+                push(
+                    &this.queue,
+                    LuaCommand::BazaarSeek {
+                        player_id: this.snapshot.actor_id,
+                        args: crate::runtime::bazaar_apply::SeekArgs {
+                            mode,
+                            wanted_sid,
+                            wanted_package,
+                            wanted_slot,
+                            wanted_quantity,
+                            reward_sid,
+                            reward_package,
+                            reward_slot,
+                            reward_quantity,
+                            reward_gil,
+                        },
+                    },
+                );
+                Ok(())
+            },
+        );
+        methods.add_method(
+            "BazaarFill",
+            |_,
+             this,
+             (asker, reward_sid, reward_slot, give_package, give_slot, quantity): BazaarFillLuaArgs| {
+                push(
+                    &this.queue,
+                    LuaCommand::BazaarFill {
+                        player_id: this.snapshot.actor_id,
+                        args: crate::runtime::bazaar_apply::FillArgs {
+                            asker,
+                            reward_sid,
+                            reward_slot,
+                            give_package,
+                            give_slot,
+                            quantity,
+                        },
                     },
                 );
                 Ok(())
