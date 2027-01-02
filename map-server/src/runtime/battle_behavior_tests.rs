@@ -964,6 +964,89 @@ async fn battle_behavior_status_stat_changes() {
     assert!(problems.is_empty(), "status stat changes:\n{problems:#?}");
 }
 
+/// The actor's main state and the player's EXP on their class.
+async fn state_and_exp(sc: &Scene, id: u32) -> (u16, i32) {
+    let state = {
+        let h = sc.registry.get(id).await.unwrap();
+        h.character.read().await.base.current_main_state
+    };
+    let h = sc.registry.get(PLAYER).await.unwrap();
+    let c = h.character.read().await;
+    (state, c.battle_save.skill_point[c.chara.class as usize])
+}
+
+/// #1053: an Aero tick that takes a monster's last HP kills it, and the
+/// kill pays whoever cast Aero. It used to stand there at 0 HP for good.
+#[tokio::test]
+async fn battle_behavior_dot_tick_kills_and_pays_the_caster() {
+    let env = env().await;
+    let aero = by_name(&env, "aero").clone();
+    let mut sc = real_scene(&env, &aero, Recipient::Enemy).await;
+    hostile_enemy(&sc, 2.0).await;
+    reset_enemy(&sc).await;
+    for _ in 0..12 {
+        press(&mut sc, &aero).await;
+        if has_status(&sc, ENEMY, aero.status_id).await {
+            break;
+        }
+    }
+    assert!(
+        has_status(&sc, ENEMY, aero.status_id).await,
+        "Aero's bleed lands"
+    );
+    {
+        let h = sc.registry.get(ENEMY).await.unwrap();
+        h.character.write().await.chara.hp = 1;
+    }
+    let (state, exp) = state_and_exp(&sc, ENEMY).await;
+    assert_ne!(
+        state,
+        crate::actor::MAIN_STATE_DEAD,
+        "alive before the tick"
+    );
+    tick_for(&sc, 6_100).await;
+    let (state, paid) = state_and_exp(&sc, ENEMY).await;
+    assert_eq!(hp(&sc.registry, ENEMY).await, 0, "stays at 0 HP");
+    assert_eq!(state, crate::actor::MAIN_STATE_DEAD, "the tick kills");
+    assert!(paid > exp, "the caster gets the EXP: {exp} -> {paid}");
+    let h = sc.registry.get(ENEMY).await.unwrap();
+    assert_ne!(
+        h.character.read().await.chara.time_of_death_utc,
+        0,
+        "the respawn timer runs"
+    );
+}
+
+/// A poisoned player falls to the last tick too, unless a scene holds
+/// their HP at 1.
+#[tokio::test]
+async fn battle_behavior_dot_tick_kills_a_player_unless_hp_is_held() {
+    let env = env().await;
+    let aero = by_name(&env, "aero").clone();
+    for held in [true, false] {
+        let sc = real_scene(&env, &aero, Recipient::Enemy).await;
+        {
+            let h = sc.registry.get(PLAYER).await.unwrap();
+            let mut c = h.character.write().await;
+            c.chara.hp = 2;
+            if held {
+                c.chara.mods.set(Modifier::MinimumHpLock, 1.0);
+            }
+        }
+        give_status(&env, &sc, PLAYER, aero.status_id, 30, 50.0).await;
+        tick_for(&sc, 6_100).await;
+        let (state, _) = state_and_exp(&sc, PLAYER).await;
+        let left = hp(&sc.registry, PLAYER).await;
+        if held {
+            assert_eq!(left, 1, "held at 1 HP");
+            assert_ne!(state, crate::actor::MAIN_STATE_DEAD, "held: still up");
+        } else {
+            assert_eq!(left, 0, "no healing after the killing tick");
+            assert_eq!(state, crate::actor::MAIN_STATE_DEAD, "knocked out");
+        }
+    }
+}
+
 /// Aero's bleed takes HP every 3 s and stops when it wears off; Invigorate
 /// gives TP every tick.
 #[tokio::test]

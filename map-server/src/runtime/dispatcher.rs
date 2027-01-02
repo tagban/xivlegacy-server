@@ -186,6 +186,14 @@ pub async fn dispatch_status_event(
             delta,
         } => {
             tracing::debug!(owner = owner_actor_id, delta, "status: hp tick");
+            // The same regen tick can carry damage and healing: once the
+            // damage has killed, the healing must not stand the body up.
+            if *delta > 0
+                && let Some(handle) = registry.get(*owner_actor_id).await
+                && handle.character.read().await.is_dead()
+            {
+                return;
+            }
             if apply_hp_delta(registry, *owner_actor_id, *delta).await {
                 sync_pools_after_tick(registry, world, *owner_actor_id).await;
             }
@@ -5629,6 +5637,36 @@ pub(crate) async fn emit_change_state_trio(
         recipients,
         "state trio applied (0x134 + X00/X01)",
     );
+}
+
+/// A damage-over-time tick that took the last HP kills like a blow does
+/// (pmeteor `Character.DelHP` → `Die`), and the kill is its caster's.
+/// Returns whether the actor died here.
+pub(crate) async fn die_if_tick_killed(
+    actor_id: u32,
+    source_actor_id: Option<u32>,
+    registry: &ActorRegistry,
+    world: &WorldManager,
+    zone: &Arc<RwLock<Zone>>,
+    lua: Option<&Arc<crate::lua::LuaEngine>>,
+    db: Option<&Arc<crate::database::Database>>,
+) -> bool {
+    let Some(handle) = registry.get(actor_id).await else {
+        return false;
+    };
+    let fell = {
+        let c = handle.character.read().await;
+        c.is_dead() && c.base.current_main_state != crate::actor::MAIN_STATE_DEAD
+    };
+    if fell {
+        tracing::debug!(
+            actor = actor_id,
+            source = source_actor_id,
+            "status: tick took the last HP"
+        );
+        die_if_defender_fell(actor_id, source_actor_id, registry, world, zone, lua, db).await;
+    }
+    fell
 }
 
 pub(crate) async fn die_if_defender_fell(
