@@ -18,6 +18,7 @@
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 static DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -50,6 +51,21 @@ pub fn dir() -> PathBuf {
         dir
     })
     .clone()
+}
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// A new, empty folder inside [`dir`] that no other test in this process
+/// is given: `<prefix>-<n>`, numbered in order. Use it in place of a name
+/// made from the clock, which two tests running at once can both get
+/// (the clock ticks in microseconds on macOS), so they wrote and removed
+/// each other's files (#1012).
+pub fn unique_dir(prefix: &str) -> PathBuf {
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = self::dir().join(format!("{prefix}-{n}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("make a test folder");
+    dir
 }
 
 fn sweep_stale(root: &std::path::Path) {

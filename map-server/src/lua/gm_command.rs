@@ -178,19 +178,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_script(name: &str, body: &str) -> PathBuf {
-        let dir = common::test_tmp::dir().join(format!("garlemald-lua-{}", uuid_like()));
+        let dir = common::test_tmp::unique_dir("garlemald-lua");
         std::fs::create_dir_all(dir.join("commands/gm")).unwrap();
         let path = dir.join(format!("commands/gm/{name}.lua"));
         std::fs::write(&path, body).unwrap();
         dir
-    }
-
-    fn uuid_like() -> String {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        format!("{nanos:x}")
     }
 
     #[test]
