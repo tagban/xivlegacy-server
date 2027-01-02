@@ -4938,11 +4938,19 @@ impl WorldManager {
     /// client, and the respawn's state change alone leaves it invisible
     /// (and untargetable) until the player relogs.
     pub async fn forget_actor_for_all_sessions(&self, actor_id: u32) {
+        // A session whose zone-in bundle is still deferred (`pending_zone_in`)
+        // holds its OLD zone's actors until the bundle's mass delete. It
+        // forgets the id too, but gets no RemoveActor: the actor belongs to
+        // the zone it is leaving, and a packet in the middle of the load is
+        // one the bundle would have wiped anyway (#1047).
         let holders: Vec<u32> = {
             let mut sessions = self.sessions.write().await;
             sessions
                 .iter_mut()
-                .filter_map(|(id, s)| s.actor_instance_list.remove(&actor_id).then_some(*id))
+                .filter_map(|(id, s)| {
+                    (s.actor_instance_list.remove(&actor_id) && s.pending_zone_in.is_none())
+                        .then_some(*id)
+                })
                 .collect()
         };
         for session_id in holders {

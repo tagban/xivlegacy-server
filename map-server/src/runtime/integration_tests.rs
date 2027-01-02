@@ -22392,6 +22392,64 @@ async fn forget_actor_for_all_sessions_drops_respawned_monster() {
     );
 }
 
+/// #1047: a monster that respawns while a player's zone-in bundle is still
+/// deferred (they just left its zone) is dropped from their list, but they
+/// get no RemoveActor in the middle of the load. A player still in the
+/// zone gets it as before.
+#[tokio::test]
+async fn forget_actor_sends_no_remove_during_deferred_zone_in() {
+    use crate::data::{ClientHandle, PendingZoneIn, Session as MapSession};
+    use std::sync::Arc;
+    use tokio::sync::mpsc;
+
+    let world = Arc::new(WorldManager::new());
+    let monster = 0x440A_00DB;
+
+    let (tx1, mut rx1) = mpsc::channel::<Vec<u8>>(8);
+    world.register_client(1, ClientHandle::new(1, tx1)).await;
+    let mut leaving = MapSession::new(1);
+    leaving.actor_instance_list.insert(monster);
+    leaving.pending_zone_in = Some(PendingZoneIn {
+        fire_at_unix_ms: u64::MAX,
+        spawn_type: 0,
+        commit_keep_list: true,
+        notify_private_area: false,
+    });
+    world.upsert_session(leaving).await;
+
+    let (tx2, mut rx2) = mpsc::channel::<Vec<u8>>(8);
+    world.register_client(2, ClientHandle::new(2, tx2)).await;
+    let mut staying = MapSession::new(2);
+    staying.actor_instance_list.insert(monster);
+    world.upsert_session(staying).await;
+
+    world.forget_actor_for_all_sessions(monster).await;
+
+    assert!(
+        !world
+            .session(1)
+            .await
+            .unwrap()
+            .actor_instance_list
+            .contains(&monster),
+        "the loading player forgets it too"
+    );
+    assert!(
+        rx1.try_recv().is_err(),
+        "no RemoveActor inside the deferred zone-in window"
+    );
+    assert!(
+        !world
+            .session(2)
+            .await
+            .unwrap()
+            .actor_instance_list
+            .contains(&monster),
+        "the player in the zone forgets it"
+    );
+    assert!(rx2.try_recv().is_ok(), "and gets the RemoveActor");
+}
+
 /// A Toto-Rak copy entered as a party: the owner and one of the copy's
 /// monsters on the director's roster, then the member joined to it.
 /// Session ids are the actor ids. Returns (world, registry, the owner's
