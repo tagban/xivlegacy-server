@@ -3232,6 +3232,12 @@ async fn mnk_tackle_dragon_kick_fists_of_wind_stances() {
         punch.combo_next_command_id.contains(&i32::from(kick.id)),
         "sucker punch doesn't lead to dragon kick"
     );
+    // The hit counts the 1.0 texts give ("a twofold melee attack"...):
+    // Dragon Kick was the one row left at a single hit (#1045).
+    for (id, hits) in [(27112, 9), (27118, 2), (27155, 5), (27195, 3), (27276, 6)] {
+        let c = env.catalog.get(&id).expect("multi-hit weaponskill");
+        assert_eq!(c.num_hits, hits, "{} hits {} times", c.name, c.num_hits);
+    }
     let mut sc = real_scene(&env, &kick, recipient(&kick)).await;
     {
         let h = sc.registry.get(PLAYER).await.unwrap();
