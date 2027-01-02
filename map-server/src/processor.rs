@@ -10488,7 +10488,9 @@ impl PacketProcessor {
     /// `RequestInformationCommand` `("activegl", slot)`: the journal page of
     /// the regional leve in the player's 1-based journal slot. Replies with
     /// the page values (crate::leve::battle::journal) and ends the event.
-    /// False for any other request (`glHist`), which the script handles.
+    /// `("glHist")` is the Leve History window: the newest eight leves the
+    /// player has won (#1026). False for any other request, which the
+    /// script handles.
     async fn send_leve_journal_detail(
         &self,
         handle: &ActorHandle,
@@ -10497,14 +10499,16 @@ impl PacketProcessor {
         lua_params: &[common::luaparam::LuaParam],
     ) -> bool {
         use common::luaparam::LuaParam;
-        let is_active = lua_params
-            .iter()
-            .find_map(|p| match p {
-                LuaParam::String(s) => Some(s == "activegl"),
-                _ => None,
-            })
-            .unwrap_or(false);
-        if !is_active {
+        let request = lua_params.iter().find_map(|p| match p {
+            LuaParam::String(s) => Some(s.as_str()),
+            _ => None,
+        });
+        if request == Some("glHist") {
+            self.send_leve_history(handle, command_actor_id, event_name)
+                .await;
+            return true;
+        }
+        if request != Some("activegl") {
             return false;
         }
         let slot = lua_params.iter().find_map(|p| match p {
@@ -10548,6 +10552,45 @@ impl PacketProcessor {
         end.set_target_id(actor_id);
         client.send_bytes(end.to_bytes()).await;
         true
+    }
+
+    /// The Leve History window's answer (#1026): the newest eight wins,
+    /// zero-padded, then the EndEvent. An empty history still gets eight
+    /// zeros; a failed read is logged and answered as empty.
+    async fn send_leve_history(
+        &self,
+        handle: &ActorHandle,
+        command_actor_id: u32,
+        event_name: &str,
+    ) {
+        let actor_id = handle.actor_id;
+        let Some(client) = self.world.client(handle.session_id).await else {
+            return;
+        };
+        let ids = match self
+            .db
+            .leve_history(actor_id, crate::leve::battle::journal::HISTORY_CARDS)
+            .await
+        {
+            Ok(ids) => ids,
+            Err(e) => {
+                tracing::warn!(player = actor_id, error = %e, "leve history: read failed");
+                Vec::new()
+            }
+        };
+        let params = crate::leve::battle::journal::history_params(&ids);
+        let mut pkt = crate::packets::send::player::build_generic_data(actor_id, &params);
+        pkt.set_target_id(actor_id);
+        client.send_bytes(pkt.to_bytes()).await;
+        tracing::debug!(player = actor_id, leves = ?ids, "leve history sent");
+        let mut end = crate::packets::send::events::build_end_event(
+            actor_id,
+            command_actor_id,
+            event_name,
+            0,
+        );
+        end.set_target_id(actor_id);
+        client.send_bytes(end.to_bytes()).await;
     }
 
     /// `JournalCommand` (id, choice) for a regional leve the player holds:

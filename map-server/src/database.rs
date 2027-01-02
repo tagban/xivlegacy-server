@@ -3612,35 +3612,42 @@ impl Database {
         Ok(())
     }
 
-    pub async fn mark_guildleve(
-        &self,
-        chara_id: u32,
-        gl_id: u32,
-        is_abandoned: bool,
-        is_completed: bool,
-    ) -> Result<()> {
+    /// A won leve for one player paid for it (#1026): a history row, and a
+    /// `complete` in log_quests so a win is told apart from an abandon
+    /// (both end in `remove_guildleve`).
+    pub async fn record_leve_win(&self, chara_id: u32, leve_id: u32) -> Result<()> {
+        let at = activity::now();
         self.conn
             .call_db(move |c| {
                 c.execute(
-                    r"UPDATE characters_quest_guildleve_regional
-                      SET abandoned = :ab, completed = :cmp
-                      WHERE characterId = :cid AND guildleveId = :gid",
-                    named_params! {
-                        ":ab": is_abandoned as i64,
-                        ":cmp": is_completed as i64,
-                        ":cid": chara_id,
-                        ":gid": gl_id,
-                    },
+                    r"INSERT INTO characters_leve_history (characterId, leveId, completedAt)
+                      VALUES (:cid, :lid, :at)",
+                    named_params! { ":cid": chara_id, ":lid": leve_id, ":at": at },
                 )?;
-                if is_completed {
-                    activity::quest(c, chara_id, "leve", gl_id, "complete", 0);
-                } else if is_abandoned {
-                    activity::quest(c, chara_id, "leve", gl_id, "abandon", 0);
-                }
+                activity::quest(c, chara_id, "leve", leve_id, "complete", 0);
                 Ok(())
             })
             .await?;
         Ok(())
+    }
+
+    /// The newest `n` leves the character has won, newest first (#1026).
+    pub async fn leve_history(&self, chara_id: u32, n: u32) -> Result<Vec<u32>> {
+        self.conn
+            .call_db(move |c| {
+                let mut st = c.prepare(
+                    r"SELECT leveId FROM characters_leve_history
+                      WHERE characterId = :cid
+                      ORDER BY completedAt DESC, id DESC LIMIT :n",
+                )?;
+                st.query_map(named_params! { ":cid": chara_id, ":n": n }, |r| {
+                    r.get::<_, i64>(0)
+                })?
+                .map(|r| r.map(|v| v as u32))
+                .collect::<common::sql::Result<Vec<u32>>>()
+            })
+            .await
+            .map_err(Into::into)
     }
 
     /// A character's faction credits, by faction (1..=3 in the table).
@@ -9409,6 +9416,36 @@ mod activity_log_tests {
             })
             .await
             .unwrap()
+    }
+
+    /// Leve wins (#1026): every one is kept, read newest first up to the
+    /// limit, and each logs `complete` (an abandon only logs `remove`).
+    #[tokio::test]
+    async fn leve_wins_are_kept_and_read_newest_first() {
+        let db = Database::open(common::test_db::fresh().await.unwrap())
+            .await
+            .unwrap();
+        assert!(db.leve_history(7002, 8).await.unwrap().is_empty());
+        for id in 1..=10u32 {
+            db.record_leve_win(7002, 12_400 + id).await.unwrap();
+        }
+        db.record_leve_win(7003, 120_101).await.unwrap();
+        // the same second: the later row counts as newer
+        let newest = db.leve_history(7002, 8).await.unwrap();
+        assert_eq!(
+            newest,
+            (3..=10).rev().map(|i| 12_400 + i).collect::<Vec<_>>()
+        );
+        assert_eq!(db.leve_history(7002, 100).await.unwrap().len(), 10);
+        assert_eq!(db.leve_history(7003, 8).await.unwrap(), vec![120_101]);
+        assert_eq!(
+            rows(
+                &db,
+                "SELECT event, COUNT(*) FROM log_quests WHERE characterId = 7002 AND kind = 'leve' GROUP BY event"
+            )
+            .await,
+            vec![("complete".into(), 10)]
+        );
     }
 
     /// The save paths write their log rows: gil with the balance after,
